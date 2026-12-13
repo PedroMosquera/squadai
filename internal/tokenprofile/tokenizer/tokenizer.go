@@ -175,14 +175,6 @@ var (
 	ErrOverCeiling = errors.New("token count over ceiling")
 )
 
-// Measure is Encodings.Measure on the default, downloading loader.
-func Measure(model, text string) Result { return defaultEncodings.Measure(model, text) }
-
-// CheckCeiling is Encodings.CheckCeiling on the default, downloading loader.
-func CheckCeiling(model, text string, max int) (Result, error) {
-	return defaultEncodings.CheckCeiling(model, text, max)
-}
-
 // ForModel is Encodings.ForModel on the default, downloading loader.
 func ForModel(model string) Counter { return defaultEncodings.ForModel(model) }
 
