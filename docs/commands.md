@@ -225,7 +225,7 @@ On failure, the output includes the backup ID and instructions for manual restor
 
 ## `squadai verify`
 
-Run compliance checks and print a health report.
+Run compliance checks and print a health report. `verify` and `verify --ci` check the integrity of SquadAI-managed agent configuration; they do not build or test your project. Run your own test suite for that.
 
 ```sh
 squadai verify [--json] [--strict] [--ci]
@@ -263,7 +263,7 @@ Checks that the committed project files match what `apply` would write for every
 
 - Agents come from `.squadai/project.json` (and `policy.json`), not from detection. Disabled adapters are still checked for stale SquadAI content that `apply` would remove.
 - It plans against an empty scratch home, so `~/.squadai/config.json`, user-level files such as `~/.claude/CLAUDE.md`, agent binaries and environment variables (MCP tokens included) do not affect the result. The same checkout gives the same answer on a laptop and on a runner.
-- Files the project gitignores are skipped and counted in a `project-content-gitignored` line, since a checkout can never contain them. Outside a git work tree, or without `git` on PATH, nothing is skipped.
+- Files the project gitignores are skipped and named in a `project-content-gitignored` line, separate from the checked files, since a checkout can never contain them. Outside a git work tree, or without `git` on PATH, nothing is skipped.
 - MCP servers you added yourself to `.mcp.json` and the other MCP files are not drift; only the servers SquadAI owns are compared.
 
 Each drifted file is one failed result with a `path`: `project-file-missing` (apply would create it), `project-file-drift` (content differs, the diff is printed after the summary) or `project-file-stale` (apply would remove it). Policy overrides are reported as warnings. With `GITHUB_ACTIONS=true` each failure is also printed as a `::error file=<path>::` annotation, with paths relative to `GITHUB_WORKSPACE`; annotations are not printed with `--json`.
@@ -274,7 +274,7 @@ Exits 4 (`E-401`) on any drifted or missing file and 0 otherwise. When the polic
 
 ## `squadai scan`
 
-Read-only security scan of the agent config in the current project. Nothing is written or executed.
+Read-only security scan of the agent config in the current project, checked against policy. Nothing is written or executed, and the project's own code is not tested.
 
 ```sh
 squadai scan [--json] [--user] [--fail-on <info|low|medium|high|none>]

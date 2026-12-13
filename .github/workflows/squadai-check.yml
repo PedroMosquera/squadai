@@ -2,8 +2,27 @@ name: squadai-check
 
 on:
   pull_request:
+    # Every file verify --ci compares, plus the sources that render them, so a
+    # PR that edits only a managed file or a template still runs the check.
     paths:
       - '.squadai/**'
+      - 'AGENTS.md'
+      - 'CLAUDE.md'
+      - 'opencode.json'
+      - '.mcp.json'
+      - '.agents/**'
+      - '.claude/**'
+      - '.opencode/**'
+      - '.cursor/**'
+      - '.windsurf/**'
+      - '.pi/**'
+      - '.github/copilot-instructions.md'
+      - '.github/workflows/squadai-check.yml'
+      - 'internal/assets/**'
+      - 'internal/adapters/**'
+      - 'internal/components/**'
+      - 'internal/planner/**'
+      - 'internal/verify/**'
 
 jobs:
   squadai:

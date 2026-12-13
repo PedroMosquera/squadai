@@ -1,0 +1,2 @@
+# Pinned by SHA-256: line-ending conversion would break the digest check.
+internal/tokenprofile/tokenizer/testdata/*.tiktoken binary
