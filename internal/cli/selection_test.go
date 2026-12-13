@@ -232,9 +232,7 @@ func TestRunApply_AC_3_ZeroPreviewEntriesStillPrintsSelectionBeforeWriting(t *te
 
 	origHook, origTTY := ReviewPromptHook, IsTTYHook
 	t.Cleanup(func() { ReviewPromptHook, IsTTYHook = origHook, origTTY })
-	hookCalled := false
 	ReviewPromptHook = func([]domain.PreviewEntry, []AdapterSelection) (domain.ReviewDecision, error) {
-		hookCalled = true
 		return domain.ReviewDecision{Confirmed: true}, nil
 	}
 	IsTTYHook = func() bool { return true }
@@ -242,9 +240,6 @@ func TestRunApply_AC_3_ZeroPreviewEntriesStillPrintsSelectionBeforeWriting(t *te
 	var out bytes.Buffer
 	if err := RunApply([]string{"--agent=claude-code"}, &out); err != nil {
 		t.Fatalf("RunApply: %v\n%s", err, out.String())
-	}
-	if hookCalled {
-		t.Skip("preview had entries, so the review screen showed the selection instead")
 	}
 	text := out.String()
 	sel := strings.Index(text, "Agent selection:")
@@ -255,6 +250,39 @@ func TestRunApply_AC_3_ZeroPreviewEntriesStillPrintsSelectionBeforeWriting(t *te
 		if i := strings.Index(text, afterWrite); i >= 0 && sel > i {
 			t.Errorf("selection printed after %q:\n%s", afterWrite, text)
 		}
+	}
+}
+
+func TestRunApply_AC_3_ZeroPreviewEntriesStillHandsSelectionToReviewScreen(t *testing.T) {
+	initProjectForSelection(t, "opencode")
+	var seed bytes.Buffer
+	if err := RunApply([]string{"--no-review"}, &seed); err != nil {
+		t.Fatalf("seed apply: %v\n%s", err, seed.String())
+	}
+
+	origHook, origTTY := ReviewPromptHook, IsTTYHook
+	t.Cleanup(func() { ReviewPromptHook, IsTTYHook = origHook, origTTY })
+	called := false
+	var gotEntries []domain.PreviewEntry
+	var gotSel []AdapterSelection
+	ReviewPromptHook = func(entries []domain.PreviewEntry, sel []AdapterSelection) (domain.ReviewDecision, error) {
+		called, gotEntries, gotSel = true, entries, sel
+		return domain.ReviewDecision{Confirmed: true}, nil
+	}
+	IsTTYHook = func() bool { return true }
+
+	var out bytes.Buffer
+	if err := RunApply([]string{"--agent=claude-code"}, &out); err != nil {
+		t.Fatalf("RunApply: %v\n%s", err, out.String())
+	}
+	if !called {
+		t.Fatalf("zero-preview apply skipped the review screen, so a TUI caller never sees the selection before writing\n%s", out.String())
+	}
+	if len(gotEntries) != 0 {
+		t.Fatalf("fixture must reach review with zero preview entries, got %d", len(gotEntries))
+	}
+	if len(gotSel) == 0 {
+		t.Error("review screen got no agent selection to show")
 	}
 }
 

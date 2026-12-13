@@ -356,7 +356,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		if err != nil {
 			return fmt.Errorf("build review preview: %w", err)
 		}
-		if len(entries) > 0 {
+		if len(entries) > 0 || len(selection) > 0 {
 			decision, err := ReviewPromptHook(entries, selection)
 			if err != nil {
 				return fmt.Errorf("review prompt: %w", err)

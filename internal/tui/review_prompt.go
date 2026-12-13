@@ -19,10 +19,10 @@ import (
 // The caller is responsible for deciding whether to call this at all (e.g.,
 // skipping when --no-review is set or the process isn't attached to a TTY).
 func RunReviewPrompt(entries []domain.PreviewEntry, selection []cli.AdapterSelection) (domain.ReviewDecision, error) {
-	if len(entries) == 0 {
+	model, show := reviewPromptModel(entries, selection)
+	if !show {
 		return domain.ReviewDecision{Confirmed: true}, nil
 	}
-	model := newReviewModel(entries).WithSelection(selection)
 	p := tea.NewProgram(model, tea.WithAltScreen())
 	final, err := p.Run()
 	if err != nil {
@@ -36,6 +36,12 @@ func RunReviewPrompt(entries []domain.PreviewEntry, selection []cli.AdapterSelec
 		Confirmed: m.decision == reviewConfirmed,
 		Policy:    m.Policy(),
 	}, nil
+}
+
+// reviewPromptModel builds the review screen and reports whether there is
+// anything to show; when there is not, the caller confirms without a screen.
+func reviewPromptModel(entries []domain.PreviewEntry, selection []cli.AdapterSelection) (reviewModel, bool) {
+	return newReviewModel(entries).WithSelection(selection), len(entries) > 0 || len(selection) > 0
 }
 
 // IsTTY reports whether stdout is attached to a terminal. The review prompt
