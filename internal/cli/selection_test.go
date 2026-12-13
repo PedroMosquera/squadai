@@ -133,7 +133,7 @@ func initProjectForSelection(t *testing.T, agents string) (home, project string)
 	return home, project
 }
 
-func TestRunApply_AC_3_DryRunShowsRequestedUndetectedAndAutoIncluded(t *testing.T) {
+func TestRunApply_AC_3_DryRunShowsRequestedUndetectedAndDroppedAdapter(t *testing.T) {
 	initProjectForSelection(t, "opencode")
 
 	var out bytes.Buffer
@@ -146,8 +146,10 @@ func TestRunApply_AC_3_DryRunShowsRequestedUndetectedAndAutoIncluded(t *testing.
 		t.Errorf("claude-code line must say requested and unavailable, got %q\nfull output:\n%s", claude, out.String())
 	}
 	oc := selectionLine(t, out.String(), "opencode")
-	if !strings.Contains(oc, "auto-included") {
-		t.Errorf("opencode line must say auto-included, got %q\nfull output:\n%s", oc, out.String())
+	for _, claim := range []string{"auto-included", "always included", "will be applied"} {
+		if strings.Contains(oc, claim) {
+			t.Errorf("opencode is dropped by --agent and must not claim %q, got %q\nfull output:\n%s", claim, oc, out.String())
+		}
 	}
 }
 
