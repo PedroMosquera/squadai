@@ -1,0 +1,198 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/PedroMosquera/squadai/internal/domain"
+)
+
+func selectionByAgent(t *testing.T, sel []AdapterSelection, id string) AdapterSelection {
+	t.Helper()
+	for _, s := range sel {
+		if s.Agent == id {
+			return s
+		}
+	}
+	t.Fatalf("selection has no entry for %q (got %d entries): %+v", id, len(sel), sel)
+	return AdapterSelection{}
+}
+
+func mergedWith(adapters map[string]bool) *domain.MergedConfig {
+	m := &domain.MergedConfig{Adapters: map[string]domain.AdapterConfig{}}
+	for id, en := range adapters {
+		m.Adapters[id] = domain.AdapterConfig{Enabled: en}
+	}
+	return m
+}
+
+func TestComputeSelection_C_4_AC_3_RequestedUndetectedIsUnavailableNotDropped(t *testing.T) {
+	home := t.TempDir()
+	merged := mergedWith(map[string]bool{"opencode": true, "claude-code": true})
+
+	sel := ComputeSelection(home, merged, []string{"claude-code"})
+
+	c := selectionByAgent(t, sel, "claude-code")
+	if !c.Requested || c.Detected || !c.Unavailable {
+		t.Errorf("claude-code requested but not detected must be requested+unavailable, got %+v", c)
+	}
+	if strings.TrimSpace(c.Reason) == "" {
+		t.Errorf("unavailable adapter needs a reason, got %+v", c)
+	}
+}
+
+func TestComputeSelection_AC_3_OpenCodeAutoIncludedWithoutBeingRequested(t *testing.T) {
+	home := t.TempDir()
+	merged := mergedWith(map[string]bool{"opencode": true})
+
+	sel := ComputeSelection(home, merged, nil)
+
+	o := selectionByAgent(t, sel, "opencode")
+	if !o.AutoIncluded {
+		t.Errorf("opencode must be marked auto-included when not requested, got %+v", o)
+	}
+	if o.Requested || o.Unavailable {
+		t.Errorf("auto-included opencode is neither requested nor unavailable, got %+v", o)
+	}
+	c := selectionByAgent(t, sel, "claude-code")
+	if c.AutoIncluded || c.Detected || c.Unavailable || c.Requested {
+		t.Errorf("claude-code untouched and absent must have no flags set, got %+v", c)
+	}
+}
+
+func TestComputeSelection_AC_3_DisabledAdapterIsDetectedNotEnabled(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".cursor"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	merged := mergedWith(map[string]bool{"opencode": true, "cursor": false})
+
+	sel := ComputeSelection(home, merged, nil)
+
+	c := selectionByAgent(t, sel, "cursor")
+	if !c.Detected || c.Enabled || c.Unavailable {
+		t.Errorf("cursor present but disabled must be detected, not enabled, not unavailable, got %+v", c)
+	}
+}
+
+func TestComputeSelection_AC_3_RequestedDetectedEnabledAdapter(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	merged := mergedWith(map[string]bool{"opencode": true, "claude-code": true})
+
+	sel := ComputeSelection(home, merged, []string{"claude-code"})
+
+	c := selectionByAgent(t, sel, "claude-code")
+	if !c.Requested || !c.Detected || !c.Enabled || c.Unavailable || c.AutoIncluded {
+		t.Errorf("claude-code requested+detected+enabled expected, got %+v", c)
+	}
+}
+
+// selectionLine returns the output line naming the agent, or fails.
+func selectionLine(t *testing.T, out, agent string) string {
+	t.Helper()
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, agent) && !strings.Contains(l, "/") {
+			return strings.ToLower(l)
+		}
+	}
+	t.Fatalf("no selection line for %q in output:\n%s", agent, out)
+	return ""
+}
+
+func initProjectForSelection(t *testing.T, agents string) (home, project string) {
+	t.Helper()
+	home = t.TempDir()
+	project = t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".state"))
+	t.Chdir(project)
+	var out bytes.Buffer
+	if err := RunInit([]string{"--agents=" + agents, "--json"}, &out); err != nil {
+		t.Fatalf("RunInit: %v\n%s", err, out.String())
+	}
+	return home, project
+}
+
+func TestRunApply_AC_3_DryRunShowsRequestedUndetectedAndAutoIncluded(t *testing.T) {
+	initProjectForSelection(t, "opencode")
+
+	var out bytes.Buffer
+	if err := RunApply([]string{"--dry-run", "--agent=claude-code"}, &out); err != nil {
+		t.Fatalf("RunApply: %v\n%s", err, out.String())
+	}
+
+	claude := selectionLine(t, out.String(), "claude-code")
+	if !strings.Contains(claude, "requested") || !strings.Contains(claude, "unavailable") {
+		t.Errorf("claude-code line must say requested and unavailable, got %q\nfull output:\n%s", claude, out.String())
+	}
+	oc := selectionLine(t, out.String(), "opencode")
+	if !strings.Contains(oc, "auto-included") {
+		t.Errorf("opencode line must say auto-included, got %q\nfull output:\n%s", oc, out.String())
+	}
+}
+
+func TestRunApply_AC_3_DryRunShowsDisabledDetectedAdapter(t *testing.T) {
+	home, project := initProjectForSelection(t, "opencode,cursor")
+	if err := os.MkdirAll(filepath.Join(home, ".cursor"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	editProjectJSON(t, project, func(proj map[string]any) {
+		proj["adapters"].(map[string]any)["cursor"] = map[string]any{"enabled": false}
+	})
+
+	var out bytes.Buffer
+	if err := RunApply([]string{"--dry-run"}, &out); err != nil {
+		t.Fatalf("RunApply: %v\n%s", err, out.String())
+	}
+
+	cur := selectionLine(t, out.String(), "cursor")
+	if !strings.Contains(cur, "detected") || !strings.Contains(cur, "disabled") {
+		t.Errorf("cursor line must say detected and disabled, got %q\nfull output:\n%s", cur, out.String())
+	}
+}
+
+func TestRunApply_AC_3_DryRunJSONCarriesSelectionAndActions(t *testing.T) {
+	initProjectForSelection(t, "opencode")
+
+	var out bytes.Buffer
+	if err := RunApply([]string{"--dry-run", "--json", "--agent=claude-code"}, &out); err != nil {
+		t.Fatalf("RunApply: %v\n%s", err, out.String())
+	}
+
+	var doc struct {
+		Selection []AdapterSelection `json:"selection"`
+		Actions   []json.RawMessage  `json:"actions"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("dry-run --json must be an object with selection and actions: %v\n%s", err, out.String())
+	}
+	c := selectionByAgent(t, doc.Selection, "claude-code")
+	if !c.Requested || !c.Unavailable {
+		t.Errorf("json selection must carry claude-code requested+unavailable, got %+v", c)
+	}
+	if o := selectionByAgent(t, doc.Selection, "opencode"); !o.AutoIncluded {
+		t.Errorf("json selection must carry opencode auto_included, got %+v", o)
+	}
+}
+
+func TestRunApply_AC_3_NonDryRunPrintsSelectionBeforeWriting(t *testing.T) {
+	initProjectForSelection(t, "opencode")
+
+	var out bytes.Buffer
+	if err := RunApply([]string{"--no-review", "--agent=claude-code"}, &out); err != nil {
+		t.Fatalf("RunApply: %v\n%s", err, out.String())
+	}
+
+	claude := selectionLine(t, out.String(), "claude-code")
+	if !strings.Contains(claude, "unavailable") {
+		t.Errorf("plain apply must print claude-code as unavailable, got %q\nfull output:\n%s", claude, out.String())
+	}
+}
