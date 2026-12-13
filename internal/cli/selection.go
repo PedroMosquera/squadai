@@ -12,15 +12,16 @@ import (
 // AdapterSelection is how one agent fares in the effective selection for an
 // apply. Unavailable means the agent was asked for (by --agent or by being
 // enabled in config) but is not on this machine, so apply will not touch it.
-// Reason explains the outcome in words without path separators.
+// Skipped means an --agent list leaves the agent out, whatever its config says.
 type AdapterSelection struct {
-	Agent        string `json:"agent"`
-	Requested    bool   `json:"requested"`
-	Detected     bool   `json:"detected"`
-	Enabled      bool   `json:"enabled"`
-	AutoIncluded bool   `json:"auto_included"`
-	Unavailable  bool   `json:"unavailable"`
-	Reason       string `json:"reason"`
+	Agent        string
+	Requested    bool
+	Detected     bool
+	Enabled      bool
+	AutoIncluded bool
+	Unavailable  bool
+	Skipped      bool
+	Reason       string
 }
 
 // ComputeSelection lists every known agent, then any requested ID that is not
@@ -58,6 +59,7 @@ func ComputeSelection(homeDir string, merged *domain.MergedConfig, requested []s
 			s.Unavailable = true
 			s.Reason = "not detected on this machine"
 		case filtered && !s.Requested:
+			s.Skipped = true
 			s.Reason = "not in the --agent list"
 		case !s.Enabled:
 			if available {
@@ -103,6 +105,9 @@ func SelectionLabel(s AdapterSelection) string {
 	}
 	if s.Unavailable {
 		tags = append(tags, "unavailable")
+	}
+	if s.Skipped {
+		tags = append(tags, "skipped")
 	}
 	label := strings.Join(tags, ", ")
 	if s.Reason != "" {
