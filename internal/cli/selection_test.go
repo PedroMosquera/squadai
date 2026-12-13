@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -109,7 +110,7 @@ func TestComputeSelection_AC_3_RequestedDetectedEnabledAdapter(t *testing.T) {
 func selectionLine(t *testing.T, out, agent string) string {
 	t.Helper()
 	for _, l := range strings.Split(out, "\n") {
-		if strings.Contains(l, agent) && !strings.Contains(l, "/") {
+		if slices.Contains(strings.Fields(l), agent) {
 			return strings.ToLower(l)
 		}
 	}
@@ -150,6 +151,21 @@ func TestRunApply_AC_3_DryRunShowsRequestedUndetectedAndDroppedAdapter(t *testin
 		if strings.Contains(oc, claim) {
 			t.Errorf("opencode is dropped by --agent and must not claim %q, got %q\nfull output:\n%s", claim, oc, out.String())
 		}
+	}
+}
+
+func TestRunApply_AC_3_AdapterDroppedByAgentFilterIsTaggedSkipped(t *testing.T) {
+	initProjectForSelection(t, "opencode")
+
+	var out bytes.Buffer
+	if err := RunApply([]string{"--dry-run", "--agent=claude-code"}, &out); err != nil {
+		t.Fatalf("RunApply: %v\n%s", err, out.String())
+	}
+	if oc := selectionLine(t, out.String(), "opencode"); !strings.Contains(oc, "skipped") {
+		t.Errorf("opencode is enabled but dropped by --agent, so its line must say skipped, got %q", oc)
+	}
+	if claude := selectionLine(t, out.String(), "claude-code"); strings.Contains(claude, "skipped") {
+		t.Errorf("claude-code was requested and must not be tagged skipped, got %q", claude)
 	}
 }
 
