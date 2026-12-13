@@ -2,13 +2,10 @@ package assets_test
 
 import (
 	"errors"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
-
-	"github.com/pkoukk/tiktoken-go"
 
 	"github.com/PedroMosquera/squadai/internal/assets"
 	"github.com/PedroMosquera/squadai/internal/tokenprofile/tokenizer"
@@ -18,16 +15,12 @@ import (
 const sizeCeilingModel = "claude-sonnet-4-6"
 
 // Ceilings are measured against the vendored, digest-checked o200k_base so
-// they are repeatable offline. tiktoken caches encodings per process, so the
-// loader must be installed before any test loads one.
-func TestMain(m *testing.M) {
-	tiktoken.SetBpeLoader(tokenizer.PinnedLoader(filepath.Join("..", "tokenprofile", "tokenizer", "testdata")))
-	os.Exit(m.Run())
-}
+// they are repeatable offline.
+var pinnedEncodings = tokenizer.NewEncodings(tokenizer.PinnedLoader(filepath.Join("..", "tokenprofile", "tokenizer", "testdata")))
 
 func checkTokenCeiling(t *testing.T, path string, max int) {
 	t.Helper()
-	res, err := tokenizer.CheckCeiling(sizeCeilingModel, assets.MustRead(path), max)
+	res, err := pinnedEncodings.CheckCeiling(sizeCeilingModel, assets.MustRead(path), max)
 	switch {
 	case errors.Is(err, tokenizer.ErrUnavailable):
 		t.Errorf("%s: ceiling not checked, so it does not pass: %v", path, err)

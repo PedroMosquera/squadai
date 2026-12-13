@@ -85,9 +85,6 @@ func ApproxCount(text string) int {
 	return (n + 3) / 4
 }
 
-// encoderCache caches loaded tiktoken encoders keyed by encoding name.
-var encoderCache sync.Map // map[string]*tiktoken.Tiktoken
-
 // resolveEncoding maps a model name to a tiktoken encoding name. It
 // consults tiktoken's own model and prefix maps first, then the unified
 // model catalog (per-model encodings and encoding_prefixes, which cover
@@ -108,29 +105,48 @@ func resolveEncoding(model string) (name string, approx bool) {
 	return modelcatalog.Default().EncodingApprox(model)
 }
 
-// getEncoder returns a cached tiktoken encoder for the given encoding
-// name, loading it on first use. It returns nil if the BPE ranks cannot
-// be loaded (e.g. no network on first use).
-func getEncoder(encodingName string) *tiktoken.Tiktoken {
-	enc, _ := loadEncoder(encodingName)
-	return enc
+// Encodings builds tiktoken encoders from BPE ranks fetched through its own
+// loader and caches them per instance. It never reads or writes tiktoken's
+// process-wide loader or encoding cache, so data one instance loaded can never
+// mask another instance's failure to load.
+type Encodings struct {
+	loader tiktoken.BpeLoader
+	cache  sync.Map // encoding name -> *tiktoken.Tiktoken; failures are not cached
 }
 
-func loadEncoder(encodingName string) (*tiktoken.Tiktoken, error) {
-	if v, ok := encoderCache.Load(encodingName); ok {
-		if t, ok := v.(*tiktoken.Tiktoken); ok {
-			return t, nil
-		}
+// NewEncodings returns an Encodings that loads BPE ranks through loader.
+func NewEncodings(loader tiktoken.BpeLoader) *Encodings {
+	return &Encodings{loader: loader}
+}
+
+// defaultEncodings downloads ranks on first use and caches them on disk
+// (TIKTOKEN_CACHE_DIR), as tiktoken-go does by default.
+var defaultEncodings = NewEncodings(tiktoken.NewDefaultBpeLoader())
+
+func (e *Encodings) encoder(name string) (*tiktoken.Tiktoken, error) {
+	if v, ok := e.cache.Load(name); ok {
+		return v.(*tiktoken.Tiktoken), nil
 	}
-	enc, err := tiktoken.GetEncoding(encodingName)
+	spec, ok := encodingSpecs[name]
+	if !ok {
+		return nil, fmt.Errorf("unknown encoding %q", name)
+	}
+	ranks, err := e.loader.LoadTiktokenBpe(spec.source)
 	if err != nil {
 		return nil, err
 	}
-	actual, _ := encoderCache.LoadOrStore(encodingName, enc)
-	if t, ok := actual.(*tiktoken.Tiktoken); ok {
-		return t, nil
+	enc := spec.enc
+	enc.MergeableRanks = ranks
+	bpe, err := tiktoken.NewCoreBPE(enc.MergeableRanks, enc.SpecialTokens, enc.PatStr)
+	if err != nil {
+		return nil, fmt.Errorf("build %s: %w", name, err)
 	}
-	return enc, nil
+	special := make(map[string]any, len(enc.SpecialTokens))
+	for k := range enc.SpecialTokens {
+		special[k] = true
+	}
+	actual, _ := e.cache.LoadOrStore(name, tiktoken.NewTiktoken(bpe, &enc, special))
+	return actual.(*tiktoken.Tiktoken), nil
 }
 
 // Kind says how trustworthy a token count is.
@@ -159,20 +175,31 @@ var (
 	ErrOverCeiling = errors.New("token count over ceiling")
 )
 
+// Measure is Encodings.Measure on the default, downloading loader.
+func Measure(model, text string) Result { return defaultEncodings.Measure(model, text) }
+
+// CheckCeiling is Encodings.CheckCeiling on the default, downloading loader.
+func CheckCeiling(model, text string, max int) (Result, error) {
+	return defaultEncodings.CheckCeiling(model, text, max)
+}
+
+// ForModel is Encodings.ForModel on the default, downloading loader.
+func ForModel(model string) Counter { return defaultEncodings.ForModel(model) }
+
 // Measure counts text for model and labels the count. It never fails: when
 // no encoding can be loaded it returns a heuristic estimate.
-func Measure(model, text string) Result {
-	r, _ := measure(model, text)
+func (e *Encodings) Measure(model, text string) Result {
+	r, _ := e.measure(model, text)
 	return r
 }
 
 // measure also returns why the count fell back to the heuristic.
-func measure(model, text string) (Result, error) {
+func (e *Encodings) measure(model, text string) (Result, error) {
 	name, proxy := resolveEncoding(model)
 	if name == "" {
 		return heuristic(model, text), fmt.Errorf("no tiktoken encoding is known for model %q", model)
 	}
-	enc, err := loadEncoder(name)
+	enc, err := e.encoder(name)
 	if err != nil {
 		return heuristic(model, text), fmt.Errorf("load %s: %w", name, err)
 	}
@@ -191,8 +218,8 @@ func heuristic(model, text string) Result {
 // CheckCeiling counts text for model and compares it with max. It returns
 // ErrUnavailable whenever only a heuristic count exists, whatever that count
 // is, and ErrOverCeiling when an exact or proxy count exceeds max.
-func CheckCeiling(model, text string, max int) (Result, error) {
-	r, cause := measure(model, text)
+func (e *Encodings) CheckCeiling(model, text string, max int) (Result, error) {
+	r, cause := e.measure(model, text)
 	if r.Kind == KindHeuristic {
 		return r, fmt.Errorf("%w: %v", ErrUnavailable, cause)
 	}
@@ -208,6 +235,7 @@ func CheckCeiling(model, text string, max int) (Result, error) {
 // marks encodings that stand in for a model's real tokenizer (per the
 // model catalog), so their counts are reported as approximate.
 type tiktokenCounter struct {
+	encodings    *Encodings
 	encodingName string
 	proxy        bool
 	fallback     FallbackCounter
@@ -218,11 +246,15 @@ type tiktokenCounter struct {
 // Count returns the number of tokens in text. If the BPE ranks could
 // not be loaded, it falls back to the heuristic counter.
 func (c *tiktokenCounter) Count(text string) int {
-	c.once.Do(func() { c.enc = getEncoder(c.encodingName) })
+	c.once.Do(c.load)
 	if c.enc == nil {
 		return c.fallback.Count(text)
 	}
 	return len(c.enc.EncodeOrdinary(text))
+}
+
+func (c *tiktokenCounter) load() {
+	c.enc, _ = c.encodings.encoder(c.encodingName)
 }
 
 // Approximate reports whether counts are estimates: either the encoding
@@ -230,7 +262,7 @@ func (c *tiktokenCounter) Count(text string) int {
 // is in use. It forces the lazy encoder load so the answer matches what
 // Count does.
 func (c *tiktokenCounter) Approximate() bool {
-	c.once.Do(func() { c.enc = getEncoder(c.encodingName) })
+	c.once.Do(c.load)
 	return c.proxy || c.enc == nil
 }
 
@@ -240,13 +272,13 @@ func (c *tiktokenCounter) Approximate() bool {
 // Claude) report Approximate() = true. Models with no known encoding use
 // a FallbackCounter calibrated per model family. The tiktoken encoder is
 // loaded lazily, so ForModel itself never performs network I/O.
-func ForModel(model string) Counter {
+func (e *Encodings) ForModel(model string) Counter {
 	fb := FallbackCounter{Divisors: pricing.FallbackDivisors(model)}
 	name, approx := resolveEncoding(model)
 	if name == "" {
 		return fb
 	}
-	return &tiktokenCounter{encodingName: name, proxy: approx, fallback: fb}
+	return &tiktokenCounter{encodings: e, encodingName: name, proxy: approx, fallback: fb}
 }
 
 // CountBytes returns the token count for data using the counter for
