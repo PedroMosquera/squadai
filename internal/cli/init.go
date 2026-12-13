@@ -294,8 +294,7 @@ func RunInit(args []string, stdout io.Writer) error {
 		detectedAdapters = DetectAdapters(homeDir)
 	}
 
-	// Filter adapters to user-selected subset (--agents= flag).
-	// OpenCode is always preserved regardless of selection.
+	// buildSmartProjectConfig enables OpenCode whatever this filter keeps.
 	selectedAdapters := filterAdapters(detectedAdapters, agentSelections)
 
 	// When --json is set, suppress all human-readable writes to stdout by
@@ -500,6 +499,13 @@ func RunInit(args []string, stdout io.Writer) error {
 	adapterNames := adapterSummary(selectedAdapters)
 	if adapterNames != "" {
 		fmt.Fprintf(stdout, "  Agents:     %s\n", adapterNames)
+	}
+	if homeDir != "" {
+		for _, s := range ComputeSelection(homeDir, nil, agentSelections) {
+			if s.Requested && s.Unavailable {
+				fmt.Fprintf(stdout, "  Skipped:    %s unavailable (%s)\n", s.Agent, s.Reason)
+			}
+		}
 	}
 	if meth != "" {
 		team := domain.DefaultTeam(meth)

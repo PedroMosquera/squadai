@@ -22,6 +22,13 @@ func selectionByAgent(t *testing.T, sel []AdapterSelection, id string) AdapterSe
 	return AdapterSelection{}
 }
 
+// isolatePATH hides agent binaries installed on the machine running the
+// tests, because adapter detection also looks them up on PATH.
+func isolatePATH(t *testing.T) {
+	t.Helper()
+	t.Setenv("PATH", t.TempDir())
+}
+
 func mergedWith(adapters map[string]bool) *domain.MergedConfig {
 	m := &domain.MergedConfig{Adapters: map[string]domain.AdapterConfig{}}
 	for id, en := range adapters {
@@ -32,6 +39,7 @@ func mergedWith(adapters map[string]bool) *domain.MergedConfig {
 
 func TestComputeSelection_C_4_AC_3_RequestedUndetectedIsUnavailableNotDropped(t *testing.T) {
 	home := t.TempDir()
+	isolatePATH(t)
 	merged := mergedWith(map[string]bool{"opencode": true, "claude-code": true})
 
 	sel := ComputeSelection(home, merged, []string{"claude-code"})
@@ -47,6 +55,7 @@ func TestComputeSelection_C_4_AC_3_RequestedUndetectedIsUnavailableNotDropped(t 
 
 func TestComputeSelection_AC_3_OpenCodeAutoIncludedWithoutBeingRequested(t *testing.T) {
 	home := t.TempDir()
+	isolatePATH(t)
 	merged := mergedWith(map[string]bool{"opencode": true})
 
 	sel := ComputeSelection(home, merged, nil)
@@ -66,6 +75,7 @@ func TestComputeSelection_AC_3_OpenCodeAutoIncludedWithoutBeingRequested(t *test
 
 func TestComputeSelection_AC_3_DisabledAdapterIsDetectedNotEnabled(t *testing.T) {
 	home := t.TempDir()
+	isolatePATH(t)
 	if err := os.MkdirAll(filepath.Join(home, ".cursor"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -81,6 +91,7 @@ func TestComputeSelection_AC_3_DisabledAdapterIsDetectedNotEnabled(t *testing.T)
 
 func TestComputeSelection_AC_3_RequestedDetectedEnabledAdapter(t *testing.T) {
 	home := t.TempDir()
+	isolatePATH(t)
 	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -113,6 +124,7 @@ func initProjectForSelection(t *testing.T, agents string) (home, project string)
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".state"))
+	isolatePATH(t)
 	t.Chdir(project)
 	var out bytes.Buffer
 	if err := RunInit([]string{"--agents=" + agents, "--json"}, &out); err != nil {
@@ -159,7 +171,9 @@ func TestRunApply_AC_3_DryRunShowsDisabledDetectedAdapter(t *testing.T) {
 	}
 }
 
-func TestRunApply_AC_3_DryRunJSONCarriesSelectionAndActions(t *testing.T) {
+// The selection is text-only: dry-run --json stays a bare array of actions
+// so existing consumers keep parsing it.
+func TestRunApply_AC_3_DryRunJSONStaysBareActionArray(t *testing.T) {
 	initProjectForSelection(t, "opencode")
 
 	var out bytes.Buffer
@@ -167,19 +181,12 @@ func TestRunApply_AC_3_DryRunJSONCarriesSelectionAndActions(t *testing.T) {
 		t.Fatalf("RunApply: %v\n%s", err, out.String())
 	}
 
-	var doc struct {
-		Selection []AdapterSelection `json:"selection"`
-		Actions   []json.RawMessage  `json:"actions"`
+	var actions []domain.PlannedAction
+	if err := json.Unmarshal(out.Bytes(), &actions); err != nil {
+		t.Fatalf("dry-run --json must be a bare JSON array of actions: %v\n%s", err, out.String())
 	}
-	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
-		t.Fatalf("dry-run --json must be an object with selection and actions: %v\n%s", err, out.String())
-	}
-	c := selectionByAgent(t, doc.Selection, "claude-code")
-	if !c.Requested || !c.Unavailable {
-		t.Errorf("json selection must carry claude-code requested+unavailable, got %+v", c)
-	}
-	if o := selectionByAgent(t, doc.Selection, "opencode"); !o.AutoIncluded {
-		t.Errorf("json selection must carry opencode auto_included, got %+v", o)
+	if len(actions) == 0 {
+		t.Fatalf("expected at least one planned action:\n%s", out.String())
 	}
 }
 
@@ -194,5 +201,24 @@ func TestRunApply_AC_3_NonDryRunPrintsSelectionBeforeWriting(t *testing.T) {
 	claude := selectionLine(t, out.String(), "claude-code")
 	if !strings.Contains(claude, "unavailable") {
 		t.Errorf("plain apply must print claude-code as unavailable, got %q\nfull output:\n%s", claude, out.String())
+	}
+}
+
+func TestRunInit_C_4_RequestedUndetectedAgentIsReportedUnavailable(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".state"))
+	isolatePATH(t)
+	t.Chdir(t.TempDir())
+
+	var out bytes.Buffer
+	if err := RunInit([]string{"--agents=opencode,claude-code"}, &out); err != nil {
+		t.Fatalf("RunInit: %v\n%s", err, out.String())
+	}
+
+	claude := selectionLine(t, out.String(), "claude-code")
+	if !strings.Contains(claude, "unavailable") {
+		t.Errorf("init must report requested claude-code as unavailable, got %q\nfull output:\n%s", claude, out.String())
 	}
 }

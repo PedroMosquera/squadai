@@ -7,6 +7,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/PedroMosquera/squadai/internal/cli"
 	"github.com/PedroMosquera/squadai/internal/domain"
 )
 
@@ -44,6 +45,8 @@ type reviewModel struct {
 	// overrides records per-conflict user consent to overwrite. Key format:
 	// "<targetPath>::<conflictKey>". Absence == keep (the default).
 	overrides map[string]bool
+
+	selection []cli.AdapterSelection
 }
 
 func newReviewModel(entries []domain.PreviewEntry) reviewModel {
@@ -54,6 +57,11 @@ func newReviewModel(entries []domain.PreviewEntry) reviewModel {
 		decision:  reviewPending,
 		overrides: make(map[string]bool),
 	}
+}
+
+func (m reviewModel) WithSelection(sel []cli.AdapterSelection) reviewModel {
+	m.selection = sel
+	return m
 }
 
 // overrideKey computes the stable map key for a given (targetPath, conflictKey)
@@ -205,6 +213,21 @@ func (m reviewModel) renderList() string {
 	sb.WriteString("\n")
 	sb.WriteString(mutedStyle.Render(fmt.Sprintf("%d entr%s to review", len(m.entries), plural(len(m.entries), "y", "ies"))))
 	sb.WriteString("\n\n")
+
+	if len(m.selection) > 0 {
+		sb.WriteString(headingStyle.Render("Agent selection"))
+		sb.WriteString("\n")
+		for _, a := range m.selection {
+			line := fmt.Sprintf("  %-15s %s", a.Agent, cli.SelectionLabel(a))
+			if a.Unavailable {
+				sb.WriteString(errorStyle.Render(line))
+			} else {
+				sb.WriteString(mutedStyle.Render(line))
+			}
+			sb.WriteString("\n")
+		}
+		sb.WriteString("\n")
+	}
 
 	if len(m.entries) == 0 {
 		sb.WriteString(mutedStyle.Render("(nothing to apply)"))
