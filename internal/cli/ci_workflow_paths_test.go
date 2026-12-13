@@ -105,6 +105,16 @@ func TestSquadaiCheckWorkflow_CoversEveryManagedProjectFile_AC_5(t *testing.T) {
 		for _, a := range allAdapters() {
 			c.Adapters[string(a.ID())] = domain.AdapterConfig{Enabled: true}
 		}
+		for _, id := range []domain.ComponentID{
+			domain.ComponentMemory, domain.ComponentRules, domain.ComponentSettings,
+			domain.ComponentMCP, domain.ComponentAgents, domain.ComponentSkills,
+			domain.ComponentCommands, domain.ComponentPlugins, domain.ComponentWorkflows,
+			domain.ComponentPermissions, domain.ComponentHooks, domain.ComponentAgentTeams,
+			domain.ComponentInstructions, domain.ComponentBrand, domain.ComponentEfficiency,
+		} {
+			c.Components[string(id)] = domain.ComponentConfig{Enabled: true}
+		}
+		c.Usage = domain.DefaultUsageConfig()
 	})
 	merged, err := loadAndMerge(t.TempDir(), project)
 	if err != nil {
@@ -132,9 +142,36 @@ func TestSquadaiCheckWorkflow_CoversEveryManagedProjectFile_AC_5(t *testing.T) {
 	if len(seen) == 0 {
 		t.Fatal("planner produced no project files; fixture is wrong")
 	}
+	for _, must := range []string{".codex/hooks.json", ".vscode/settings.json"} {
+		if !seen[must] {
+			t.Errorf("fixture no longer plans %s, so the coverage check above cannot see it", must)
+		}
+	}
 }
 
-// Preservation control: already green before this change.
+// Packages and files that render or compare managed output: a PR touching
+// only one of them can change what verify --ci reports, so it must trigger.
+func TestSquadaiCheckWorkflow_TriggersOnGeneratorSources_AC_5(t *testing.T) {
+	patterns := workflowPullRequestPaths(t)
+	for _, s := range []string{
+		"internal/marker/marker.go",
+		"internal/templates/render.go",
+		"internal/managed/cleanup.go",
+		"internal/config/merge.go",
+		"internal/cli/verify_ci.go",
+		"internal/domain/types.go",
+		"internal/fileutil/atomic.go",
+		"internal/model/model.go",
+		"internal/modelcatalog/catalog.go",
+		"cmd/squadai/main.go",
+		"go.mod",
+	} {
+		if !triggeredBy(patterns, s) {
+			t.Errorf("a PR editing only %s does not trigger squadai-check (paths: %v)", s, patterns)
+		}
+	}
+}
+
 func TestVerifyCI_ManagedBlockEditExitsDrift_C_3(t *testing.T) {
 	project := setupCIProject(t)
 	handEditClaudeMD(t, project)

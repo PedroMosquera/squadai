@@ -204,6 +204,91 @@ func TestRunApply_AC_3_NonDryRunPrintsSelectionBeforeWriting(t *testing.T) {
 	if !strings.Contains(claude, "unavailable") {
 		t.Errorf("plain apply must print claude-code as unavailable, got %q\nfull output:\n%s", claude, out.String())
 	}
+
+	text := out.String()
+	sel := strings.Index(text, "Agent selection:")
+	if sel < 0 {
+		t.Fatalf("apply output has no selection block:\n%s", text)
+	}
+	for _, afterWrite := range []string{"Backup:", "Apply complete"} {
+		i := strings.Index(text, afterWrite)
+		if i < 0 {
+			t.Fatalf("apply output has no %q marker, so ordering cannot be checked:\n%s", afterWrite, text)
+		}
+		if sel > i {
+			t.Errorf("selection must print before any write: %q appears at %d, before the selection at %d\nfull output:\n%s", afterWrite, i, sel, text)
+		}
+	}
+}
+
+// With a review hook and a TTY but nothing to preview, the review screen is
+// skipped, so the selection must already be on stdout before apply writes.
+func TestRunApply_AC_3_ZeroPreviewEntriesStillPrintsSelectionBeforeWriting(t *testing.T) {
+	initProjectForSelection(t, "opencode")
+	var seed bytes.Buffer
+	if err := RunApply([]string{"--no-review"}, &seed); err != nil {
+		t.Fatalf("seed apply: %v\n%s", err, seed.String())
+	}
+
+	origHook, origTTY := ReviewPromptHook, IsTTYHook
+	t.Cleanup(func() { ReviewPromptHook, IsTTYHook = origHook, origTTY })
+	hookCalled := false
+	ReviewPromptHook = func([]domain.PreviewEntry, []AdapterSelection) (domain.ReviewDecision, error) {
+		hookCalled = true
+		return domain.ReviewDecision{Confirmed: true}, nil
+	}
+	IsTTYHook = func() bool { return true }
+
+	var out bytes.Buffer
+	if err := RunApply([]string{"--agent=claude-code"}, &out); err != nil {
+		t.Fatalf("RunApply: %v\n%s", err, out.String())
+	}
+	if hookCalled {
+		t.Skip("preview had entries, so the review screen showed the selection instead")
+	}
+	text := out.String()
+	sel := strings.Index(text, "Agent selection:")
+	if sel < 0 {
+		t.Fatalf("zero-preview apply must still show the selection:\n%s", text)
+	}
+	for _, afterWrite := range []string{"Backup:", "Apply complete"} {
+		if i := strings.Index(text, afterWrite); i >= 0 && sel > i {
+			t.Errorf("selection printed after %q:\n%s", afterWrite, text)
+		}
+	}
+}
+
+func TestRunApply_AC_3_UnknownRequestedAgentIsListedUnavailableWithReason(t *testing.T) {
+	initProjectForSelection(t, "opencode")
+
+	var out bytes.Buffer
+	if err := RunApply([]string{"--dry-run", "--agent=nonexistent-agent"}, &out); err != nil {
+		t.Fatalf("RunApply: %v\n%s", err, out.String())
+	}
+
+	line := selectionLine(t, out.String(), "nonexistent-agent")
+	if !strings.Contains(line, "requested") || !strings.Contains(line, "unavailable") || !strings.Contains(line, "unknown agent") {
+		t.Errorf("unknown requested agent must show requested, unavailable and a reason, got %q\nfull output:\n%s", line, out.String())
+	}
+}
+
+func TestComputeSelection_AC_3_UnknownRequestedAgentIsUnavailableWithReasonAndListedOnce(t *testing.T) {
+	isolatePATH(t)
+	sel := ComputeSelection(t.TempDir(), mergedWith(map[string]bool{"opencode": true}), []string{"nonexistent-agent", " nonexistent-agent ", ""})
+
+	n := 0
+	for _, s := range sel {
+		if s.Agent == "nonexistent-agent" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("unknown agent must appear exactly once, got %d in %+v", n, sel)
+	}
+	u := selectionByAgent(t, sel, "nonexistent-agent")
+	if !u.Requested || !u.Unavailable || strings.TrimSpace(u.Reason) == "" {
+		t.Errorf("unknown agent must be requested+unavailable with a reason, got %+v", u)
+	}
 }
 
 func TestRunInit_C_4_RequestedUndetectedAgentIsReportedUnavailable(t *testing.T) {
