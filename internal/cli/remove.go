@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/backup"
+	"github.com/PedroMosquera/squadai/internal/components/hooks"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
@@ -247,20 +248,20 @@ func RunRemove(args []string, stdout io.Writer) error {
 
 		// Classify each path as would-delete or would-strip.
 		var wouldDelete []string
+		var wouldKeep []string
 		for _, path := range paths {
-			data, err := os.ReadFile(path)
+			r, err := planRemoval(projectDir, path)
 			if err != nil {
-				if os.IsNotExist(err) {
-					continue
-				}
-				return fmt.Errorf("read %s: %w", path, err)
+				return err
 			}
-			stripped, hasMarkers := marker.StripAll(string(data))
-			if hasMarkers && strings.TrimSpace(stripped) != "" {
+			switch r.kind {
+			case removalStrip:
 				result.Stripped = append(result.Stripped, path)
-			} else {
+			case removalDelete:
 				result.Deleted = append(result.Deleted, path)
 				wouldDelete = append(wouldDelete, path)
+			case removalKeep:
+				wouldKeep = append(wouldKeep, path)
 			}
 		}
 
@@ -294,6 +295,7 @@ func RunRemove(args []string, stdout io.Writer) error {
 		for _, p := range result.Stripped {
 			fmt.Fprintf(stdout, "  strip:   %s (user content preserved)\n", p)
 		}
+		printKept(stdout, wouldKeep)
 		return nil
 	}
 
@@ -312,32 +314,26 @@ func RunRemove(args []string, stdout io.Writer) error {
 
 	var deleted []string
 	var stripped []string
+	var kept []string
 
 	for _, path := range paths {
-		data, readErr := os.ReadFile(path)
-		if readErr != nil {
-			if os.IsNotExist(readErr) {
-				// File already gone — skip silently.
-				continue
-			}
-			return fmt.Errorf("read %s: %w", path, readErr)
+		r, err := planRemoval(projectDir, path)
+		if err != nil {
+			return err
 		}
-
-		strippedContent, hasMarkers := marker.StripAll(string(data))
-
-		if hasMarkers && strings.TrimSpace(strippedContent) != "" {
-			// File has markers AND user content — write back the stripped version.
-			if _, writeErr := fileutil.WriteAtomic(path, []byte(strippedContent), 0644); writeErr != nil {
+		switch r.kind {
+		case removalStrip:
+			if _, writeErr := fileutil.WriteAtomic(path, r.content, r.perm); writeErr != nil {
 				return fmt.Errorf("write stripped %s: %w", path, writeErr)
 			}
 			stripped = append(stripped, path)
-		} else {
-			// Fully managed file (either: markers with no user content, or no markers
-			// at all meaning the whole file is ours) — delete it.
+		case removalDelete:
 			if removeErr := os.Remove(path); removeErr != nil && !os.IsNotExist(removeErr) {
 				return fmt.Errorf("remove %s: %w", path, removeErr)
 			}
 			deleted = append(deleted, path)
+		case removalKeep:
+			kept = append(kept, path)
 		}
 	}
 
@@ -388,6 +384,7 @@ func RunRemove(args []string, stdout io.Writer) error {
 	for _, p := range stripped {
 		fmt.Fprintf(stdout, "  stripped: %s (user content preserved)\n", p)
 	}
+	printKept(stdout, kept)
 
 	// Update state: remove agents that were just removed (warning-only on failure).
 	agentIDs := make([]string, 0, len(adapters))
@@ -406,6 +403,80 @@ func RunRemove(args []string, stdout io.Writer) error {
 	}
 
 	return nil
+}
+
+type removalKind int
+
+const (
+	removalNone removalKind = iota
+	removalStrip
+	removalDelete
+	removalKeep
+)
+
+type removal struct {
+	kind    removalKind
+	content []byte
+	perm    os.FileMode
+}
+
+// planRemoval decides what remove does to one planned target without writing.
+// Text files lose their marker blocks and are deleted when nothing else is
+// left; a file without markers is wholly SquadAI's and is deleted. JSON files
+// lose only the keys and entries the sidecar records plus SquadAI-owned hooks,
+// and are deleted only when nothing user-owned remains; a JSON file holding
+// none of that is kept. A missing file plans removalNone.
+func planRemoval(projectDir, path string) (removal, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return removal{}, nil
+		}
+		return removal{}, fmt.Errorf("read %s: %w", path, err)
+	}
+	perm := os.FileMode(0o644)
+	if info, statErr := os.Stat(path); statErr == nil {
+		perm = info.Mode().Perm()
+	}
+
+	if !strings.EqualFold(filepath.Ext(path), ".json") {
+		stripped, hasMarkers := marker.StripAll(string(data))
+		if hasMarkers && strings.TrimSpace(stripped) != "" {
+			return removal{kind: removalStrip, content: []byte(stripped), perm: perm}, nil
+		}
+		return removal{kind: removalDelete}, nil
+	}
+
+	stale, _, err := managed.InspectStale(projectDir, path)
+	if err != nil {
+		return removal{}, fmt.Errorf("inspect %s: %w", path, err)
+	}
+	base := data
+	if stale.Found {
+		base = stale.Stripped
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(base, &doc); err != nil || doc == nil {
+		return removal{kind: removalKeep}, nil
+	}
+	hooksFound := hooks.StripOwned(doc)
+	if !stale.Found && !hooksFound {
+		return removal{kind: removalKeep}, nil
+	}
+	if len(doc) == 0 {
+		return removal{kind: removalDelete}, nil
+	}
+	out, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return removal{}, fmt.Errorf("marshal %s: %w", path, err)
+	}
+	return removal{kind: removalStrip, content: append(out, '\n'), perm: perm}, nil
+}
+
+func printKept(w io.Writer, kept []string) {
+	for _, p := range kept {
+		fmt.Fprintf(w, "  kept:     %s (no SquadAI content found, left as is)\n", p)
+	}
 }
 
 // collectAllTargetPaths extracts unique target paths from all actions (including skips).

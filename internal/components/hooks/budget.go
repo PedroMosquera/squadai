@@ -3,6 +3,7 @@ package hooks
 import (
 	"strings"
 
+	claudeadapter "github.com/PedroMosquera/squadai/internal/adapters/claude"
 	"github.com/PedroMosquera/squadai/internal/domain"
 )
 
@@ -17,6 +18,23 @@ const budgetHookTimeout = 10
 
 func ownedCommand(cmd string) bool {
 	return strings.HasPrefix(cmd, budgetHookPrefix) || strings.HasPrefix(cmd, memoryHookPrefix)
+}
+
+// StripOwned removes the hook entries SquadAI owns from doc["hooks"] (the
+// Claude Code schema, shared by .codex/hooks.json), keeping every user entry,
+// and drops "hooks" once nothing is left in it. It reports whether anything
+// was removed; doc is untouched when nothing was.
+func StripOwned(doc map[string]any) bool {
+	kept, changed := claudeadapter.ReconcileHooks(claudeadapter.DecodeHooksMap(doc["hooks"]), nil, ownedCommand)
+	if !changed {
+		return false
+	}
+	if len(kept) == 0 {
+		delete(doc, "hooks")
+	} else {
+		doc["hooks"] = claudeadapter.EncodeHooksMap(kept)
+	}
+	return true
 }
 
 // BudgetHooks returns the Claude Code hook entries that enforce usage inside
