@@ -190,3 +190,10 @@ func TestApplyThenRemove_C_2_AC_4_UserCreatedFilesAreNeverDeletedAndPreservedCla
 		}
 	}
 }
+
+func TestApplyThenRemove_C_2_AC_4_UserCreatedFileLeftEmptyIsKept(t *testing.T) {
+	project, out := removeAfterApply(t, "{}\n", "")
+	if _, ok := readJSONMap(t, filepath.Join(project, ".claude", "settings.json")); !ok {
+		t.Fatalf("user-created .claude/settings.json was deleted although squadai did not create it\nremove output:\n%s", out)
+	}
+}

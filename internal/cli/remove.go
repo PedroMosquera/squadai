@@ -423,9 +423,10 @@ type removal struct {
 // planRemoval decides what remove does to one planned target without writing.
 // Text files lose their marker blocks and are deleted when nothing else is
 // left; a file without markers is wholly SquadAI's and is deleted. JSON files
-// lose only the keys and entries the sidecar records plus SquadAI-owned hooks,
-// and are deleted only when nothing user-owned remains; a JSON file holding
-// none of that is kept. A missing file plans removalNone.
+// lose only the keys, entries and nested paths the sidecar records plus
+// SquadAI-owned hooks, and are deleted only when SquadAI created them and
+// nothing is left; a JSON file holding none of that is kept. A missing file
+// plans removalNone.
 func planRemoval(projectDir, path string) (removal, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -463,7 +464,7 @@ func planRemoval(projectDir, path string) (removal, error) {
 	if !stale.Found && !hooksFound {
 		return removal{kind: removalKeep}, nil
 	}
-	if len(doc) == 0 {
+	if len(doc) == 0 && stale.Created {
 		return removal{kind: removalDelete}, nil
 	}
 	out, err := json.MarshalIndent(doc, "", "  ")
