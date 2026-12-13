@@ -352,7 +352,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	// Skipped when --no-review, --json, or stdout is not a TTY (CI, pipes).
 	var applyPolicy domain.ApplyPolicy
 	if shouldRunReview(noReview, jsonOut) {
-		entries, err := collectPreviewEntries(p.ComponentInstallers(), adapters, homeDir, projectDir)
+		entries, err := reviewEntries(p, actions, adapters, homeDir, projectDir)
 		if err != nil {
 			return fmt.Errorf("build review preview: %w", err)
 		}
