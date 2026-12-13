@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -486,5 +487,63 @@ func TestApply_KeepsOtherComponentsOwnershipInSharedFile(t *testing.T) {
 	}
 	if !slices.Contains(keys, "permission") || !slices.Contains(keys, "mcp") {
 		t.Errorf("managed keys = %v, want both permission and mcp", keys)
+	}
+}
+
+func applyThenInspect(t *testing.T, adapter domain.Adapter, rel, seed string) map[string]any {
+	t.Helper()
+	projectDir := t.TempDir()
+	path := filepath.Join(projectDir, rel)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inst := New()
+	actions, err := inst.Plan(adapter, "", projectDir)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	for _, a := range actions {
+		if err := inst.Apply(a); err != nil {
+			t.Fatalf("apply: %v", err)
+		}
+	}
+	stale, _, err := managed.InspectStale(projectDir, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(stale.Stripped, &out); err != nil {
+		t.Fatalf("stripped content is not JSON: %v\n%s", err, stale.Stripped)
+	}
+	return out
+}
+
+func TestApplyThenStrip_C_2_AC_4_UserEntryEqualToOverlayIsNotClaimed(t *testing.T) {
+	got := applyThenInspect(t, claude.New(), filepath.Join(".claude", "settings.json"),
+		`{"permissions": {"deny": ["Read(./.env*)", "Read(./mine)"]}}`)
+	want := map[string]any{"permissions": map[string]any{"deny": []any{"Read(./.env*)", "Read(./mine)"}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("strip after apply must return the user's own entries, including one equal to an overlay entry\n got: %v\nwant: %v", got, want)
+	}
+}
+
+func TestApplyThenStrip_C_2_AC_4_VSCodeUserReadonlyIncludeSurvives(t *testing.T) {
+	got := applyThenInspect(t, vscode.New(), filepath.Join(".vscode", "settings.json"),
+		`{"files.readonlyInclude": {"**/vendor/**": true}, "editor.fontSize": 14}`)
+	want := map[string]any{"files.readonlyInclude": map[string]any{"**/vendor/**": true}, "editor.fontSize": float64(14)}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("strip after apply must keep the user's readonlyInclude entries\n got: %v\nwant: %v", got, want)
+	}
+}
+
+func TestApplyThenStrip_C_2_AC_4_OpenCodeUserRuleInOverlaySectionSurvives(t *testing.T) {
+	got := applyThenInspect(t, opencode.New(), "opencode.json",
+		`{"permission": {"bash": {"rm -rf *": "deny"}}}`)
+	want := map[string]any{"permission": map[string]any{"bash": map[string]any{"rm -rf *": "deny"}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("strip after apply must keep the user's permission rules\n got: %v\nwant: %v", got, want)
 	}
 }

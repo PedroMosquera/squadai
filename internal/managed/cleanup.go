@@ -72,7 +72,7 @@ func InspectStaleKeeping(projectRoot, path string, keep ...string) (stale StaleC
 
 	if strings.EqualFold(filepath.Ext(path), ".json") {
 		entry := doc.ManagedFiles[rel]
-		stale.Stripped, stale.Found, stale.OnlySquadAI = stripOwnedJSON(data, entry.ManagedKeys, entry.ManagedEntries)
+		stale.Stripped, stale.Found, stale.OnlySquadAI = stripOwnedJSON(data, entry)
 		return stale, true, nil
 	}
 
@@ -114,21 +114,31 @@ func ApplyStale(projectRoot, path string, stale StaleContent) error {
 	return ForgetFile(projectRoot, path)
 }
 
-// stripOwnedJSON removes SquadAI's content from a JSON object: the named
-// children or string array elements for keys with per-entry ownership (MCP
-// servers, plugin packages), otherwise the whole owned top-level key. This is
-// the single place that interprets the sidecar for removal. Output matches MergeAndWriteJSON's format.
-func stripOwnedJSON(data []byte, owned []string, entries map[string][]string) (out []byte, found, empty bool) {
+// stripOwnedJSON removes SquadAI's content from a JSON object: the recorded
+// nested paths for keys SquadAI merged into (permissions), the named children
+// or string array elements for keys with per-entry ownership (MCP servers,
+// plugin packages), otherwise the whole owned top-level key. This is the
+// single place that interprets the sidecar for removal. Output matches
+// MergeAndWriteJSON's format.
+func stripOwnedJSON(data []byte, entry managedFileEntry) (out []byte, found, empty bool) {
 	var obj map[string]any
 	if err := json.Unmarshal(data, &obj); err != nil || obj == nil {
 		return data, false, false
 	}
-	for _, key := range owned {
+	for _, key := range entry.ManagedKeys {
 		val, ok := obj[key]
 		if !ok {
 			continue
 		}
-		names, perEntry := entries[key]
+		if paths, perPath := entry.ManagedPaths[key]; perPath {
+			for _, p := range paths {
+				if removePath(obj, append([]string{key}, p...)) {
+					found = true
+				}
+			}
+			continue
+		}
+		names, perEntry := entry.ManagedEntries[key]
 		if !perEntry {
 			delete(obj, key)
 			found = true
@@ -169,6 +179,48 @@ func stripOwnedJSON(data []byte, owned []string, entries map[string][]string) (o
 		return data, false, false
 	}
 	return append(out, '\n'), true, len(obj) == 0
+}
+
+// removePath deletes the object child or string array element that path
+// names under node and reports whether it did. A container left empty by the
+// deletion is deleted too, so nothing SquadAI added lingers as an empty shell.
+func removePath(node map[string]any, path []string) bool {
+	if len(path) == 0 {
+		return false
+	}
+	head := path[0]
+	child, ok := node[head]
+	if !ok {
+		return false
+	}
+	if len(path) == 1 {
+		delete(node, head)
+		return true
+	}
+	removed := false
+	switch c := child.(type) {
+	case map[string]any:
+		removed = removePath(c, path[1:])
+		if removed && len(c) == 0 {
+			delete(node, head)
+		}
+	case []any:
+		if len(path) != 2 {
+			return false
+		}
+		kept := slices.DeleteFunc(slices.Clone(c), func(e any) bool {
+			s, ok := e.(string)
+			return ok && s == path[1]
+		})
+		removed = len(kept) != len(c)
+		switch {
+		case removed && len(kept) == 0:
+			delete(node, head)
+		case removed:
+			node[head] = kept
+		}
+	}
+	return removed
 }
 
 // ForgetFile drops every sidecar record for the file at path (created-file

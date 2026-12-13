@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
@@ -117,12 +118,16 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 		return nil
 	}
 
-	content, err := i.buildContent(action)
+	before, merged, err := i.merge(action)
 	if err != nil {
 		return err
 	}
-	if content == nil {
+	if merged == nil {
 		return nil
+	}
+	content, err := marshalSettings(merged)
+	if err != nil {
+		return err
 	}
 
 	dir := filepath.Dir(action.TargetPath)
@@ -154,6 +159,15 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 		}
 		if err := managed.WriteManagedKeys(i.projectDir, relPath, managedKeys); err != nil {
 			return fmt.Errorf("write permissions managed keys sidecar: %w", err)
+		}
+		// The user may own these keys too, so record only what this merge added.
+		for k := range overlayForAgent(action.Agent) {
+			if _, isMap := merged[k].(map[string]any); !isMap {
+				continue
+			}
+			if err := managed.AddManagedPaths(i.projectDir, relPath, k, addedPaths(before[k], merged[k])); err != nil {
+				return fmt.Errorf("write permissions managed paths sidecar: %w", err)
+			}
 		}
 	}
 
@@ -259,17 +273,30 @@ func (i *Installer) RenderContent(action domain.PlannedAction) ([]byte, error) {
 
 // buildContent computes the merged JSON content for the given action.
 func (i *Installer) buildContent(action domain.PlannedAction) ([]byte, error) {
-	existing, err := fileutil.ReadJSONFile(action.TargetPath)
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", action.TargetPath, err)
+	_, merged, err := i.merge(action)
+	if err != nil || merged == nil {
+		return nil, err
 	}
-	if existing == nil {
-		existing = make(map[string]interface{})
+	return marshalSettings(merged)
+}
+
+// merge returns the settings file as read (before) and with the overlay merged
+// in, or a nil merged map when the agent has no overlay.
+func (i *Installer) merge(action domain.PlannedAction) (before, merged map[string]any, err error) {
+	before, err = fileutil.ReadJSONFile(action.TargetPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read %s: %w", action.TargetPath, err)
 	}
 
 	overlay := overlayForAgent(action.Agent)
 	if overlay == nil {
-		return nil, nil
+		return before, nil, nil
+	}
+
+	// The merge helpers build new maps, so a shallow copy keeps before intact.
+	existing := make(map[string]interface{}, len(before)+len(overlay)+1)
+	for k, v := range before {
+		existing[k] = v
 	}
 
 	// Deep-merge: our keys are set, user keys outside our namespace are preserved.
@@ -282,20 +309,60 @@ func (i *Installer) buildContent(action domain.PlannedAction) ([]byte, error) {
 		case "permission":
 			// OpenCode: merge nested bash/read maps.
 			existing[k] = mergeOpenCodePermission(existing[k], v)
+		case "files.readonlyInclude":
+			existing[k] = mergeMissing(existing[k], v)
 		default:
 			existing[k] = v
 		}
 	}
 
-	// Inject marker meta key.
 	existing[metaKey] = metaValue
+	return before, existing, nil
+}
 
-	data, err := json.MarshalIndent(existing, "", "  ")
+func marshalSettings(doc map[string]any) ([]byte, error) {
+	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("marshal permissions: %w", err)
 	}
-	data = append(data, '\n')
-	return data, nil
+	return append(data, '\n'), nil
+}
+
+// addedPaths lists what after holds that before did not, as sidecar paths:
+// object children by key down to the leaves, and string array elements by
+// value. A user entry equal to an overlay entry is therefore never claimed.
+func addedPaths(before, after any) [][]string {
+	out := [][]string{}
+	var walk func(b, a any, path []string)
+	walk = func(b, a any, path []string) {
+		switch av := a.(type) {
+		case map[string]any:
+			bm, wasMap := b.(map[string]any)
+			if len(av) == 0 && !wasMap && len(path) > 0 {
+				out = append(out, path)
+			}
+			for k, v := range av {
+				walk(bm[k], v, append(slices.Clone(path), k))
+			}
+		case []any:
+			bs, wasSlice := b.([]any)
+			if len(av) == 0 && !wasSlice && len(path) > 0 {
+				out = append(out, path)
+			}
+			for _, e := range av {
+				if s, ok := e.(string); ok && !slices.Contains(bs, any(s)) {
+					out = append(out, append(slices.Clone(path), s))
+				}
+			}
+		default:
+			if !reflect.DeepEqual(b, a) && len(path) > 0 {
+				out = append(out, path)
+			}
+		}
+	}
+	walk(before, after, nil)
+	slices.SortFunc(out, func(x, y []string) int { return slices.Compare(x, y) })
+	return out
 }
 
 // overlayForAgent returns the per-agent permissions overlay map, or nil if the
@@ -451,6 +518,27 @@ func mergeOpenCodePermission(existing interface{}, overlay interface{}) interfac
 			}
 		}
 		result[section] = merged
+	}
+	return result
+}
+
+// mergeMissing adds the overlay's children that existing lacks, keeping every
+// child existing already has.
+func mergeMissing(existing, overlay interface{}) interface{} {
+	overlayMap, ok := overlay.(map[string]interface{})
+	if !ok {
+		return overlay
+	}
+	existingMap, ok := existing.(map[string]interface{})
+	if !ok {
+		return overlay
+	}
+	result := make(map[string]interface{}, len(existingMap)+len(overlayMap))
+	for k, v := range overlayMap {
+		result[k] = v
+	}
+	for k, v := range existingMap {
+		result[k] = v
 	}
 	return result
 }

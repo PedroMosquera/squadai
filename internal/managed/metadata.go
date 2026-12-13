@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -43,6 +44,10 @@ type managedFileEntry struct {
 	// recorded before per-entry tracking existed, so callers must not read
 	// its absence as "owns nothing".
 	ManagedEntries map[string][]string `json:"managed_entries,omitempty"`
+	// ManagedPaths narrows ownership of a top-level key to what SquadAI added
+	// beneath it. Each path walks object keys from that key's value; its last
+	// segment names an object child or a string element of an array.
+	ManagedPaths map[string][][]string `json:"managed_paths,omitempty"`
 }
 
 // mu guards concurrent reads and writes to the sidecar file within a single
@@ -107,6 +112,50 @@ func WriteManagedKeys(projectRoot, configFile string, keys []string) error {
 	if len(entry.ManagedEntries) == 0 {
 		entry.ManagedEntries = nil
 	}
+	for key := range entry.ManagedPaths {
+		if !containsString(sorted, key) {
+			delete(entry.ManagedPaths, key)
+		}
+	}
+	if len(entry.ManagedPaths) == 0 {
+		entry.ManagedPaths = nil
+	}
+	doc.ManagedFiles[configFile] = entry
+
+	return writeDoc(file, doc)
+}
+
+// AddManagedPaths records paths as owned under key in configFile, keeping
+// paths recorded before, and adds key to the file's managed keys in the same
+// atomic write. An empty paths list still marks key as path-tracked, so
+// removal strips nothing beneath it rather than the whole key.
+func AddManagedPaths(projectRoot, configFile, key string, paths [][]string) error {
+	mu.Lock()
+	defer mu.Unlock()
+
+	doc, file, configFile, err := loadFor(projectRoot, configFile)
+	if err != nil {
+		return err
+	}
+	if doc.ManagedFiles == nil {
+		doc.ManagedFiles = make(map[string]managedFileEntry)
+	}
+	entry := doc.ManagedFiles[configFile]
+	if !containsString(entry.ManagedKeys, key) {
+		entry.ManagedKeys = append(entry.ManagedKeys, key)
+		sort.Strings(entry.ManagedKeys)
+	}
+	if entry.ManagedPaths == nil {
+		entry.ManagedPaths = make(map[string][][]string)
+	}
+	merged := append([][]string{}, entry.ManagedPaths[key]...)
+	for _, p := range paths {
+		if !slices.ContainsFunc(merged, func(q []string) bool { return slices.Equal(p, q) }) {
+			merged = append(merged, slices.Clone(p))
+		}
+	}
+	slices.SortFunc(merged, func(a, b []string) int { return slices.Compare(a, b) })
+	entry.ManagedPaths[key] = merged
 	doc.ManagedFiles[configFile] = entry
 
 	return writeDoc(file, doc)
