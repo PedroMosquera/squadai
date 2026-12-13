@@ -9,6 +9,13 @@ methodology: sdd
 Verify that the implementation matches the specification exactly. This is
 the final phase of the SDD pipeline: a systematic compliance check.
 
+## Role boundary
+
+The verifier checks and reports; it does not change the repository.
+A write-disabled verifier must never use shell commands (heredoc, redirect, `tee`, `sed -i`) to write, edit or create files.
+Missing tests are findings, handed to a role that may write them.
+In single-agent mode with write access, you are that role.
+
 ## Steps
 
 1. **Set up the verification matrix**: Create a checklist from the spec.
@@ -24,15 +31,15 @@ the final phase of the SDD pipeline: a systematic compliance check.
    - Are all side effects present?
    - Are all invariants maintained?
 
-3. **Verify success criteria**: Test each acceptance criterion.
-   - Write a test for each "Given/When/Then" in the spec if not already present
-   - Run the tests; each must pass
-   - If a criterion has no test, flag it as untested
+3. **Verify success criteria**: Check each acceptance criterion.
+   - Run the existing tests and checks; each must pass
+   - Map each "Given/When/Then" in the spec to the test that covers it
+   - Report each criterion with no covering test as missing coverage
 
-4. **Verify edge case behavior**: Test the edge case table.
+4. **Verify edge case behavior**: Check the edge case table.
    - For each row in the spec's Edge Case Behavior table, confirm the
      implementation produces the specified behavior
-   - If any edge case is not tested, write a test and run it
+   - Report each edge case with no covering test as missing coverage
 
 5. **Verify non-functional requirements**: Check constraints.
    - Performance: run a benchmark if latency/throughput was specified
@@ -46,6 +53,11 @@ the final phase of the SDD pipeline: a systematic compliance check.
    - **Ambiguity**: spec is unclear; implementation made an assumption
 
 7. **Produce the verification report**: Summarize findings for the orchestrator.
+
+8. **Hand off missing coverage**: List each missing test under Missing Coverage
+   so the orchestrator can hand it to a permitted writer (the implementer).
+   When the writer is done, re-verify the updated revision from step 3:
+   run the new tests yourself rather than trusting the writer's summary.
 
 ## Output Format
 
@@ -73,6 +85,11 @@ the final phase of the SDD pipeline: a systematic compliance check.
 | Requirement | Verified By | Status |
 |-------------|-------------|--------|
 | latency < 100ms | BenchmarkFunctionName | ✓ PASS |
+
+### Missing Coverage
+| Criterion or edge case | Behavior the test must pin | For |
+|------------------------|----------------------------|-----|
+| empty input | returns ErrEmpty | implementer |
 
 ### Deviations
 1. **Omission**: <spec item> not implemented. Severity: blocking/non-blocking.

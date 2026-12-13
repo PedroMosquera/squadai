@@ -62,8 +62,9 @@ constraints. Do not implement.
    referencing its spec section. Output: task list.
 7. **Implement** (Implementer Task per task): conform to spec; commits
    reference the spec section fulfilled. Output: implemented, tested code.
-8. **Verify** (Verifier Task): implementation matches spec exactly. Any
-   deviation is a bug, not a feature. Output: pass or deviation list.
+8. **Verify** (Verifier Task): runs existing checks against the spec; any
+   deviation is a bug. Missing tests go to an Implementer Task, then back to
+   the Verifier to re-verify the updated revision. Output: pass or deviation list.
 
 ## Context Discipline
 

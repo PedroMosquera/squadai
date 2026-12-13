@@ -35,8 +35,8 @@ line summary at each phase end:
    each task in order; each commit references its spec section; run
    `{{.TestCommand}}` after each task.
 8. **Verify**: load `{{.SkillsDir}}/sdd-verify/SKILL.md`: check
-   implementation against spec. Any deviation must be fixed before
-   completion.
+   implementation against spec; write any missing tests yourself and run
+   `{{.TestCommand}}`. Any deviation must be fixed before completion.
 
 Phase marker pattern:
 
