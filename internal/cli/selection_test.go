@@ -208,6 +208,80 @@ func TestRunApply_AC_3_DryRunJSONStaysBareActionArray(t *testing.T) {
 	}
 }
 
+// projectSnapshot maps every project file to its content, so a writer hook can
+// tell whether apply has touched disk yet.
+func projectSnapshot(t *testing.T, root string) map[string]string {
+	t.Helper()
+	snap := map[string]string{}
+	err := filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() {
+			return err
+		}
+		b, rerr := os.ReadFile(p)
+		if rerr != nil {
+			return rerr
+		}
+		rel, _ := filepath.Rel(root, p)
+		snap[rel] = string(b)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snap
+}
+
+func changedPaths(before, after map[string]string) []string {
+	var out []string
+	for p, c := range after {
+		if old, ok := before[p]; !ok || old != c {
+			out = append(out, p)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// snapshotOnMarker records the project state at the moment stdout first
+// receives marker, which Execute cannot influence.
+type snapshotOnMarker struct {
+	t      *testing.T
+	root   string
+	marker string
+	buf    bytes.Buffer
+	taken  bool
+	snap   map[string]string
+}
+
+func (w *snapshotOnMarker) Write(p []byte) (int, error) {
+	if !w.taken && strings.Contains(string(p), w.marker) {
+		w.taken = true
+		w.snap = projectSnapshot(w.t, w.root)
+	}
+	return w.buf.Write(p)
+}
+
+func TestRunApply_AC_3_NonDryRunSelectionIsOnStdoutBeforeAnyFileIsWritten(t *testing.T) {
+	_, project := initProjectForSelection(t, "opencode")
+	before := projectSnapshot(t, project)
+
+	w := &snapshotOnMarker{t: t, root: project, marker: "Agent selection:"}
+	if err := RunApply([]string{"--no-review"}, w); err != nil {
+		t.Fatalf("RunApply: %v\n%s", err, w.buf.String())
+	}
+	after := projectSnapshot(t, project)
+
+	if len(changedPaths(before, after)) == 0 {
+		t.Fatalf("fixture must make apply write project files, nothing changed:\n%s", w.buf.String())
+	}
+	if !w.taken {
+		t.Fatalf("apply output has no selection block:\n%s", w.buf.String())
+	}
+	if written := changedPaths(before, w.snap); len(written) > 0 {
+		t.Errorf("selection reached stdout after apply had already written %v", written)
+	}
+}
+
 func TestRunApply_AC_3_NonDryRunPrintsSelectionBeforeWriting(t *testing.T) {
 	initProjectForSelection(t, "opencode")
 
@@ -237,8 +311,8 @@ func TestRunApply_AC_3_NonDryRunPrintsSelectionBeforeWriting(t *testing.T) {
 	}
 }
 
-// With a review hook and a TTY but nothing to preview, the review screen is
-// skipped, so the selection must already be on stdout before apply writes.
+// With a review hook and a TTY but nothing to preview, the selection must
+// already be on stdout before apply writes.
 func TestRunApply_AC_3_ZeroPreviewEntriesStillPrintsSelectionBeforeWriting(t *testing.T) {
 	initProjectForSelection(t, "opencode")
 	var seed bytes.Buffer
@@ -351,5 +425,53 @@ func TestRunInit_C_4_RequestedUndetectedAgentIsReportedUnavailable(t *testing.T)
 	claude := selectionLine(t, out.String(), "claude-code")
 	if !strings.Contains(claude, "unavailable") {
 		t.Errorf("init must report requested claude-code as unavailable, got %q\nfull output:\n%s", claude, out.String())
+	}
+}
+
+// The review screen says "(nothing to apply)" when it has zero entries, so an
+// apply that then writes a file is lying: the preview must list every file
+// apply writes.
+func TestRunApply_AC_3_ReviewPreviewListsEveryFileApplyWrites(t *testing.T) {
+	_, project := initProjectForSelection(t, "opencode")
+	var seed bytes.Buffer
+	if err := RunApply([]string{"--no-review"}, &seed); err != nil {
+		t.Fatalf("seed apply: %v\n%s", err, seed.String())
+	}
+	copilot := filepath.Join(project, ".github", "copilot-instructions.md")
+	if err := os.Remove(copilot); err != nil {
+		t.Fatalf("seed apply must have created %s: %v", copilot, err)
+	}
+
+	origHook, origTTY := ReviewPromptHook, IsTTYHook
+	t.Cleanup(func() { ReviewPromptHook, IsTTYHook = origHook, origTTY })
+	var shown []domain.PreviewEntry
+	ReviewPromptHook = func(entries []domain.PreviewEntry, _ []AdapterSelection) (domain.ReviewDecision, error) {
+		shown = entries
+		return domain.ReviewDecision{Confirmed: true}, nil
+	}
+	IsTTYHook = func() bool { return true }
+
+	before := projectSnapshot(t, project)
+	var out bytes.Buffer
+	if err := RunApply([]string{"--agent=claude-code"}, &out); err != nil {
+		t.Fatalf("RunApply: %v\n%s", err, out.String())
+	}
+	written := changedPaths(before, projectSnapshot(t, project))
+
+	listed := map[string]bool{}
+	for _, e := range shown {
+		rel, err := filepath.Rel(project, e.TargetPath)
+		if err != nil {
+			rel = e.TargetPath
+		}
+		listed[rel] = true
+	}
+	for _, w := range written {
+		if strings.HasPrefix(w, ".squadai"+string(filepath.Separator)) {
+			continue
+		}
+		if !listed[w] {
+			t.Errorf("apply wrote %s but the review preview (%d entries) did not list it", w, len(shown))
+		}
 	}
 }
