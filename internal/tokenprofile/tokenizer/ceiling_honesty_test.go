@@ -4,8 +4,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-
-	"github.com/pkoukk/tiktoken-go"
 )
 
 type failingLoader struct{}
@@ -26,26 +24,13 @@ func (byteLoader) LoadTiktokenBpe(string) (map[string]int, error) {
 	return m, nil
 }
 
-func useLoader(t *testing.T, l tiktoken.BpeLoader) {
-	t.Helper()
-	clear := func() {
-		encoderCache.Range(func(k, _ any) bool { encoderCache.Delete(k); return true })
-	}
-	tiktoken.SetBpeLoader(l)
-	clear()
-	t.Cleanup(func() {
-		tiktoken.SetBpeLoader(tiktoken.NewDefaultBpeLoader())
-		clear()
-	})
-}
-
 var sampleText = strings.Repeat("a persona sentence with several words. ", 20)
 
 func TestCeilingCheck_DataUnavailable_NeverPasses_C_1(t *testing.T) {
-	useLoader(t, failingLoader{})
+	enc := NewEncodings(failingLoader{})
 	const generous = 1 << 30 // any heuristic count would pass this
 	for _, model := range []string{"claude-sonnet-4-6", "gpt-4o"} {
-		res, err := CheckCeiling(model, sampleText, generous)
+		res, err := enc.CheckCeiling(model, sampleText, generous)
 		if !errors.Is(err, ErrUnavailable) {
 			t.Errorf("CheckCeiling(%s) with no tokenizer data: err = %v (result %+v), want ErrUnavailable", model, err, res)
 		}
@@ -53,8 +38,7 @@ func TestCeilingCheck_DataUnavailable_NeverPasses_C_1(t *testing.T) {
 }
 
 func TestMeasure_FallbackIsLabelledHeuristic_AC_6(t *testing.T) {
-	useLoader(t, failingLoader{})
-	res := Measure("claude-sonnet-4-6", sampleText)
+	res := NewEncodings(failingLoader{}).Measure("claude-sonnet-4-6", sampleText)
 	if res.Kind != KindHeuristic {
 		t.Errorf("Measure on fallback data: Kind = %q, want %q", res.Kind, KindHeuristic)
 	}
@@ -64,31 +48,31 @@ func TestMeasure_FallbackIsLabelledHeuristic_AC_6(t *testing.T) {
 }
 
 func TestMeasure_ProxyEncodingIsLabelledProxy_AC_6(t *testing.T) {
-	useLoader(t, byteLoader{})
-	res := Measure("claude-sonnet-4-6", sampleText)
+	enc := NewEncodings(byteLoader{})
+	res := enc.Measure("claude-sonnet-4-6", sampleText)
 	if res.Kind != KindProxy {
 		t.Errorf("claude counted through o200k_base: Kind = %q, want %q", res.Kind, KindProxy)
 	}
-	exact := Measure("gpt-4o", sampleText)
+	exact := enc.Measure("gpt-4o", sampleText)
 	if exact.Kind != KindExact {
 		t.Errorf("gpt-4o native encoding: Kind = %q, want %q", exact.Kind, KindExact)
 	}
-	unknown := Measure("some-unknown-model-xyz", sampleText)
+	unknown := enc.Measure("some-unknown-model-xyz", sampleText)
 	if unknown.Kind != KindHeuristic {
 		t.Errorf("model with no encoding: Kind = %q, want %q", unknown.Kind, KindHeuristic)
 	}
 }
 
 func TestCeilingCheck_ProxyDataStillEnforcesCeiling_C_1(t *testing.T) {
-	useLoader(t, byteLoader{})
-	res, err := CheckCeiling("claude-sonnet-4-6", sampleText, 1<<30)
+	enc := NewEncodings(byteLoader{})
+	res, err := enc.CheckCeiling("claude-sonnet-4-6", sampleText, 1<<30)
 	if err != nil {
 		t.Fatalf("available proxy data under a generous ceiling: err = %v", err)
 	}
 	if res.Kind != KindProxy {
 		t.Errorf("Kind = %q, want %q", res.Kind, KindProxy)
 	}
-	_, err = CheckCeiling("claude-sonnet-4-6", sampleText, 1)
+	_, err = enc.CheckCeiling("claude-sonnet-4-6", sampleText, 1)
 	if !errors.Is(err, ErrOverCeiling) {
 		t.Errorf("over-ceiling text: err = %v, want ErrOverCeiling", err)
 	}
@@ -99,12 +83,22 @@ func TestCeilingCheck_ProxyDataStillEnforcesCeiling_C_1(t *testing.T) {
 
 // Preservation control: ordinary counting keeps degrading gracefully.
 func TestCounter_FallsBackGracefullyWithoutData_Preservation(t *testing.T) {
-	useLoader(t, failingLoader{})
-	c := ForModel("claude-sonnet-4-6")
+	c := NewEncodings(failingLoader{}).ForModel("claude-sonnet-4-6")
 	if got := c.Count(sampleText); got <= 0 {
 		t.Errorf("Count without tokenizer data = %d, want a positive heuristic estimate", got)
 	}
 	if !c.Approximate() {
 		t.Error("Approximate() = false on fallback data, want true")
+	}
+}
+
+func TestCeilingCheck_UnavailableAfterAnotherSourceLoaded_C_1(t *testing.T) {
+	const generous = 1 << 30
+	if _, err := NewEncodings(byteLoader{}).CheckCeiling("claude-sonnet-4-6", sampleText, generous); err != nil {
+		t.Fatalf("source with data: err = %v, want nil", err)
+	}
+	res, err := NewEncodings(failingLoader{}).CheckCeiling("claude-sonnet-4-6", sampleText, generous)
+	if !errors.Is(err, ErrUnavailable) {
+		t.Errorf("source with no data after another source loaded o200k_base: err = %v (result %+v), want ErrUnavailable", err, res)
 	}
 }

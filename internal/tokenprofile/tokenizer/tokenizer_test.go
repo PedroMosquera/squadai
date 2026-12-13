@@ -34,10 +34,12 @@ func TestForModel_ProxyEncodingsAreApproximate(t *testing.T) {
 	}
 }
 
-// OpenAI models use their own native encodings: counts are exact.
+// OpenAI models use their own native encodings: counts are exact. Without
+// tokenizer data every count is approximate, so this needs the pinned o200k_base.
 func TestForModel_NativeEncodingsAreExact(t *testing.T) {
+	enc := NewEncodings(PinnedLoader("testdata"))
 	for _, m := range []string{"gpt-4o", "gpt-5-mini", "o4"} {
-		c := ForModel(m)
+		c := enc.ForModel(m)
 		if c.Approximate() {
 			t.Errorf("ForModel(%q).Approximate() = true, want false (native encoding)", m)
 		}

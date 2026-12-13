@@ -25,8 +25,7 @@ type pinnedLoader struct{ dir string }
 // PinnedLoader returns a tiktoken BPE loader that reads <dir>/<name>.tiktoken
 // and never touches the network. It fails for a missing file, for an encoding
 // with no pinned digest, and for a file whose SHA-256 differs from upstream.
-// Install it with tiktoken.SetBpeLoader before the first encoding is loaded:
-// tiktoken caches loaded encodings for the life of the process.
+// Pass it to NewEncodings.
 func PinnedLoader(dir string) tiktoken.BpeLoader { return pinnedLoader{dir: dir} }
 
 func (l pinnedLoader) LoadTiktokenBpe(source string) (map[string]int, error) {
