@@ -59,8 +59,7 @@ func shouldRunReview(noReview, jsonOut bool) bool {
 
 // collectPreviewEntries asks every installer that implements domain.Previewer
 // for its proposed changes across all adapters and returns the flattened
-// list. Installers that don't implement Previewer are skipped silently —
-// the TUI only surfaces installers that opted in.
+// list. It omits installers without a Previewer; reviewEntries covers those.
 func collectPreviewEntries(
 	installers map[domain.ComponentID]domain.ComponentInstaller,
 	adapters []domain.Adapter,
@@ -81,6 +80,45 @@ func collectPreviewEntries(
 		}
 	}
 	return out, nil
+}
+
+// reviewEntries adds an entry for every planned write no previewer described
+// (copilot instructions, installers without a Previewer), so the review lists
+// every file apply will touch.
+func reviewEntries(
+	p *planner.Planner,
+	actions []domain.PlannedAction,
+	adapters []domain.Adapter,
+	homeDir, projectDir string,
+) ([]domain.PreviewEntry, error) {
+	entries, err := collectPreviewEntries(p.ComponentInstallers(), adapters, homeDir, projectDir)
+	if err != nil {
+		return nil, err
+	}
+	type key struct {
+		component domain.ComponentID
+		target    string
+	}
+	described := make(map[key]bool, len(entries))
+	for _, e := range entries {
+		described[key{e.Component, e.TargetPath}] = true
+	}
+	for _, a := range actions {
+		if a.Action == domain.ActionSkip || described[key{a.Component, a.TargetPath}] {
+			continue
+		}
+		described[key{a.Component, a.TargetPath}] = true
+		entry := domain.PreviewEntry{Component: a.Component, Action: a.Action, TargetPath: a.TargetPath}
+		if a.Action == domain.ActionDelete {
+			entry.Diff = "Would remove: " + a.TargetPath
+		} else if old, proposed, renderErr := p.RenderAction(a, homeDir, projectDir); renderErr != nil {
+			entry.Diff = fmt.Sprintf("[diff unavailable: %v]", renderErr)
+		} else {
+			entry.Diff = fileutil.UnifiedDiff(a.TargetPath, string(old), string(proposed))
+		}
+		entries = append(entries, entry)
+	}
+	return entries, nil
 }
 
 // diffEntry is the JSON representation of a single diff action.
