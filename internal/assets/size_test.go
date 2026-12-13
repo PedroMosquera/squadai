@@ -1,9 +1,14 @@
 package assets_test
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/pkoukk/tiktoken-go"
 
 	"github.com/PedroMosquera/squadai/internal/assets"
 	"github.com/PedroMosquera/squadai/internal/tokenprofile/tokenizer"
@@ -11,6 +16,25 @@ import (
 
 // sizeCeilingModel is the tokenizer used for persona size regression checks.
 const sizeCeilingModel = "claude-sonnet-4-6"
+
+// Ceilings are measured against the vendored, digest-checked o200k_base so
+// they are repeatable offline. tiktoken caches encodings per process, so the
+// loader must be installed before any test loads one.
+func TestMain(m *testing.M) {
+	tiktoken.SetBpeLoader(tokenizer.PinnedLoader(filepath.Join("..", "tokenprofile", "tokenizer", "testdata")))
+	os.Exit(m.Run())
+}
+
+func checkTokenCeiling(t *testing.T, path string, max int) {
+	t.Helper()
+	res, err := tokenizer.CheckCeiling(sizeCeilingModel, assets.MustRead(path), max)
+	switch {
+	case errors.Is(err, tokenizer.ErrUnavailable):
+		t.Errorf("%s: ceiling not checked, so it does not pass: %v", path, err)
+	case err != nil:
+		t.Errorf("%s is %d %s tokens, ceiling is %d; slim the asset instead of raising the ceiling", path, res.Tokens, res.Kind, max)
+	}
+}
 
 // personaBudget is a token ceiling plus the behavioral checklist flags for
 // one embedded persona asset. Ceilings ratchet down only. Raising one is a
@@ -38,25 +62,15 @@ var personaBudgets = []personaBudget{
 const squadaiInitBudget = 1070
 
 func TestOrchestratorPersonas_TokenCeilings(t *testing.T) {
-	counter := tokenizer.ForModel(sizeCeilingModel)
 	for _, b := range personaBudgets {
 		t.Run(b.path, func(t *testing.T) {
-			content := assets.MustRead(b.path)
-			got := counter.Count(content)
-			if got > b.maxTokens {
-				t.Errorf("%s is %d tokens, ceiling is %d; slim the persona instead of raising the ceiling",
-					b.path, got, b.maxTokens)
-			}
+			checkTokenCeiling(t, b.path, b.maxTokens)
 		})
 	}
 }
 
 func TestSquadaiInitCommand_TokenCeiling(t *testing.T) {
-	counter := tokenizer.ForModel(sizeCeilingModel)
-	content := assets.MustRead("commands/squadai-init.md")
-	if got := counter.Count(content); got > squadaiInitBudget {
-		t.Errorf("commands/squadai-init.md is %d tokens, ceiling is %d", got, squadaiInitBudget)
-	}
+	checkTokenCeiling(t, "commands/squadai-init.md", squadaiInitBudget)
 }
 
 // orchestratorChecklist asserts the behaviors that must survive any persona

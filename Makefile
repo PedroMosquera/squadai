@@ -4,8 +4,11 @@ BINARY     := squadai
 CMD_PATH   := ./cmd/squadai
 VERSION    ?= dev
 LDFLAGS    := -s -w -X main.version=$(VERSION)
+CHECK_FAST_PKGS := ./internal/cli/ ./internal/adapters/... ./internal/components/agents/ \
+                   ./internal/components/agent_teams/ ./internal/assets/ ./internal/tui/ \
+                   ./internal/tokenprofile/tokenizer/
 
-.PHONY: all build test test-race vet fmt fmt-check lint smoke install clean help
+.PHONY: all build test test-race check-fast vet fmt fmt-check lint smoke install clean help
 
 # Default target
 all: build
@@ -17,6 +20,10 @@ build:
 ## test: Run all unit tests
 test:
 	go test ./...
+
+## check-fast: Focused tests for CLI and agent detection, generated roles, drift (verify --ci), TUI and token ceilings
+check-fast:
+	go test -count=1 $(CHECK_FAST_PKGS)
 
 ## test-race: Run all unit tests with race detector
 test-race:

@@ -1,6 +1,8 @@
 package tokenizer
 
 import (
+	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"sync"
@@ -110,20 +112,94 @@ func resolveEncoding(model string) (name string, approx bool) {
 // name, loading it on first use. It returns nil if the BPE ranks cannot
 // be loaded (e.g. no network on first use).
 func getEncoder(encodingName string) *tiktoken.Tiktoken {
+	enc, _ := loadEncoder(encodingName)
+	return enc
+}
+
+func loadEncoder(encodingName string) (*tiktoken.Tiktoken, error) {
 	if v, ok := encoderCache.Load(encodingName); ok {
 		if t, ok := v.(*tiktoken.Tiktoken); ok {
-			return t
+			return t, nil
 		}
 	}
 	enc, err := tiktoken.GetEncoding(encodingName)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	actual, _ := encoderCache.LoadOrStore(encodingName, enc)
 	if t, ok := actual.(*tiktoken.Tiktoken); ok {
-		return t
+		return t, nil
 	}
-	return enc
+	return enc, nil
+}
+
+// Kind says how trustworthy a token count is.
+type Kind string
+
+const (
+	// KindExact is a count from the model's own encoding.
+	KindExact Kind = "exact"
+	// KindProxy is a count from a stand-in encoding, e.g. o200k_base for Claude.
+	KindProxy Kind = "proxy"
+	// KindHeuristic is a chars/token estimate: no encoding is known for the
+	// model, or its BPE ranks could not be loaded.
+	KindHeuristic Kind = "heuristic"
+)
+
+// Result is a token count labelled with how it was obtained.
+type Result struct {
+	Tokens int
+	Kind   Kind
+}
+
+var (
+	// ErrUnavailable means no BPE data could be loaded, so only a heuristic
+	// estimate exists and a ceiling cannot be checked.
+	ErrUnavailable = errors.New("tokenizer data unavailable")
+	ErrOverCeiling = errors.New("token count over ceiling")
+)
+
+// Measure counts text for model and labels the count. It never fails: when
+// no encoding can be loaded it returns a heuristic estimate.
+func Measure(model, text string) Result {
+	r, _ := measure(model, text)
+	return r
+}
+
+// measure also returns why the count fell back to the heuristic.
+func measure(model, text string) (Result, error) {
+	name, proxy := resolveEncoding(model)
+	if name == "" {
+		return heuristic(model, text), fmt.Errorf("no tiktoken encoding is known for model %q", model)
+	}
+	enc, err := loadEncoder(name)
+	if err != nil {
+		return heuristic(model, text), fmt.Errorf("load %s: %w", name, err)
+	}
+	kind := KindExact
+	if proxy {
+		kind = KindProxy
+	}
+	return Result{Tokens: len(enc.EncodeOrdinary(text)), Kind: kind}, nil
+}
+
+func heuristic(model, text string) Result {
+	fb := FallbackCounter{Divisors: pricing.FallbackDivisors(model)}
+	return Result{Tokens: fb.Count(text), Kind: KindHeuristic}
+}
+
+// CheckCeiling counts text for model and compares it with max. It returns
+// ErrUnavailable whenever only a heuristic count exists, whatever that count
+// is, and ErrOverCeiling when an exact or proxy count exceeds max.
+func CheckCeiling(model, text string, max int) (Result, error) {
+	r, cause := measure(model, text)
+	if r.Kind == KindHeuristic {
+		return r, fmt.Errorf("%w: %v", ErrUnavailable, cause)
+	}
+	if r.Tokens > max {
+		return r, fmt.Errorf("%w: %d %s tokens, ceiling %d", ErrOverCeiling, r.Tokens, r.Kind, max)
+	}
+	return r, nil
 }
 
 // tiktokenCounter is a Counter backed by a tiktoken encoder. The BPE

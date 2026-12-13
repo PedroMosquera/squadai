@@ -84,7 +84,7 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 			Passed:    true,
 			Severity:  domain.SeverityInfo,
 			Component: "ci",
-			Message:   fmt.Sprintf("%d file(s) apply would write are gitignored and were not checked, e.g. %s", len(skipped), skipped[0]),
+			Message:   fmt.Sprintf("%d file(s) apply would write are gitignored and were not checked: %s", len(skipped), strings.Join(skipped, ", ")),
 		})
 	}
 	report.Results = append(report.Results, verify.PolicyResults(merged)...)

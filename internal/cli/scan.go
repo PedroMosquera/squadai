@@ -129,7 +129,7 @@ func printScanUsage(w io.Writer) {
 	fmt.Fprintln(w, "Read-only security scan of the agent config in the current project: MCP server")
 	fmt.Fprintln(w, "definitions for every supported harness, Claude Code and Codex hooks, Claude Code")
 	fmt.Fprintln(w, "settings (settings.json and settings.local.json), skills (SKILL.md) and Pi")
-	fmt.Fprintln(w, "extensions. Nothing is written or executed.")
+	fmt.Fprintln(w, "extensions. Nothing is written or executed, and the project's own code is not tested.")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Rules:")
 	for _, r := range scan.Rules() {

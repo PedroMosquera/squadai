@@ -106,6 +106,8 @@ squadai diff
 
 ## What SquadAI checks
 
+These checks cover the integrity of managed agent configuration and its policy. They do not build or test your project; run your own test suite for that.
+
 ### Drift
 
 `squadai verify --ci` compares the committed project files with what `apply` would write, for every agent enabled in project config, whether or not that agent is installed on the machine. It skips machine checks (agent binaries, user config, home files) and gitignored files. `squadai diff --exit-code` is a lighter gate: it exits 4 when apply would change any file.

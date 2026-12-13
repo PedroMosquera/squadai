@@ -21,6 +21,7 @@ git clone https://github.com/PedroMosquera/squadai.git
 cd squadai
 go build ./cmd/squadai
 go test ./...
+make check-fast   # detection, generated roles, drift, TUI and token ceilings, offline
 ```
 
 ## Project Layout
