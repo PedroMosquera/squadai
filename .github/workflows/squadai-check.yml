@@ -2,8 +2,8 @@ name: squadai-check
 
 on:
   pull_request:
-    # Every file verify --ci compares, plus the sources that render them, so a
-    # PR that edits only a managed file or a template still runs the check.
+    # Every file verify --ci compares, plus the sources of the CLI the job
+    # builds (it imports nearly all of internal/), so no such PR skips the check.
     paths:
       - '.squadai/**'
       - 'AGENTS.md'
@@ -16,13 +16,14 @@ on:
       - '.cursor/**'
       - '.windsurf/**'
       - '.pi/**'
+      - '.codex/**'
+      - '.vscode/**'
       - '.github/copilot-instructions.md'
       - '.github/workflows/squadai-check.yml'
-      - 'internal/assets/**'
-      - 'internal/adapters/**'
-      - 'internal/components/**'
-      - 'internal/planner/**'
-      - 'internal/verify/**'
+      - 'internal/**'
+      - 'cmd/**'
+      - 'go.mod'
+      - 'go.sum'
 
 jobs:
   squadai:
