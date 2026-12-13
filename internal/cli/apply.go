@@ -281,6 +281,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	applyProfileToConfig(merged, profileName, activeProfile)
 
 	adapters := DetectAdapters(homeDir)
+	selection := ComputeSelection(homeDir, merged, explicitAgents)
 
 	// Apply state-based filtering when --respect-state is active (default) and
 	// the user did not explicitly pass --agent flags.
@@ -335,11 +336,16 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			fmt.Fprintln(stdout, string(data))
 			return nil
 		}
+		writeSelection(stdout, selection)
 		fmt.Fprintf(stdout, "Dry run: %d action(s) would be executed.\n", len(actions))
 		for _, a := range actions {
 			fmt.Fprintf(stdout, "  %-8s %s\n", a.Action, a.Description)
 		}
 		return nil
+	}
+
+	if !jsonOut {
+		writeSelection(stdout, selection)
 	}
 
 	// Pre-apply review: show the user every file change before touching disk.
@@ -351,7 +357,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			return fmt.Errorf("build review preview: %w", err)
 		}
 		if len(entries) > 0 {
-			decision, err := ReviewPromptHook(entries)
+			decision, err := ReviewPromptHook(entries, selection)
 			if err != nil {
 				return fmt.Errorf("review prompt: %w", err)
 			}

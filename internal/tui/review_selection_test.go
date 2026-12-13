@@ -1,5 +1,3 @@
-//go:build tdd_selection
-
 package tui
 
 import (
