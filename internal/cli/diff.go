@@ -108,7 +108,11 @@ func reviewEntries(
 			continue
 		}
 		described[key{a.Component, a.TargetPath}] = true
-		entry := domain.PreviewEntry{Component: a.Component, Action: a.Action, TargetPath: a.TargetPath}
+		label := a.Component
+		if label == "" {
+			label = domain.ComponentID(a.ID)
+		}
+		entry := domain.PreviewEntry{Component: label, Action: a.Action, TargetPath: a.TargetPath}
 		if a.Action == domain.ActionDelete {
 			entry.Diff = "Would remove: " + a.TargetPath
 		} else if old, proposed, renderErr := p.RenderAction(a, homeDir, projectDir); renderErr != nil {

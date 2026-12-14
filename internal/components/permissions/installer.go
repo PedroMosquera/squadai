@@ -46,7 +46,7 @@ func init() {
 	for _, agent := range []domain.AgentID{domain.AgentClaudeCode, domain.AgentOpenCode, domain.AgentVSCodeCopilot} {
 		for key, overlay := range overlayForAgent(agent) {
 			if _, isMap := overlay.(map[string]any); isMap {
-				managed.RegisterLegacyOwnership(key, func(current any) [][]string {
+				managed.RegisterLegacyOwnership(key, metaKey, func(current any) [][]string {
 					return overlayPathsIn(overlay, current)
 				})
 			}

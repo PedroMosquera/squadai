@@ -114,16 +114,20 @@ func ApplyStale(projectRoot, path string, stale StaleContent) error {
 	return ForgetFile(projectRoot, path)
 }
 
-// legacyOwned holds, per key, how to read a record that names the key whole
-// with no managed_paths although its owner now records per-path ownership.
-var legacyOwned = map[string]func(current any) [][]string{}
+type legacyRule struct {
+	marker string
+	owned  func(current any) [][]string
+}
+
+var legacyOwned = map[string]legacyRule{}
 
 // RegisterLegacyOwnership makes removal treat a whole-key record of key that
-// has no managed_paths (written by an older binary) as owning only the paths
-// owned returns for the key's current value. Not safe for concurrent use:
-// call it from init.
-func RegisterLegacyOwnership(key string, owned func(current any) [][]string) {
-	legacyOwned[key] = owned
+// has no managed_paths, and whose record also names marker, as owning only
+// the paths owned returns for the key's current value. marker tells an older
+// binary's record apart from another owner (settings, team policy) that
+// still records key whole today. Not safe for concurrent use: call it from init.
+func RegisterLegacyOwnership(key, marker string, owned func(current any) [][]string) {
+	legacyOwned[key] = legacyRule{marker: marker, owned: owned}
 }
 
 // stripOwnedJSON removes SquadAI's content from a JSON object: the recorded
@@ -144,8 +148,8 @@ func stripOwnedJSON(data []byte, entry managedFileEntry) (out []byte, found, emp
 			continue
 		}
 		paths, perPath := entry.ManagedPaths[key]
-		if owned, legacy := legacyOwned[key]; legacy && !perPath {
-			paths, perPath = owned(val), true
+		if rule, legacy := legacyOwned[key]; legacy && !perPath && slices.Contains(entry.ManagedKeys, rule.marker) {
+			paths, perPath = rule.owned(val), true
 		}
 		if perPath {
 			for _, p := range paths {
