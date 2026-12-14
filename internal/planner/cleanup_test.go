@@ -147,7 +147,7 @@ func disableClaudeWithLegacyPermissionsRecord(t *testing.T, settings string) (ma
 	settingsPath := cl.ProjectConfigFile(project)
 
 	writeFile(t, settingsPath, settings)
-	if err := managed.WriteManagedKeys(project, filepath.Join(".claude", "settings.json"), []string{"permissions"}); err != nil {
+	if err := managed.WriteManagedKeys(project, filepath.Join(".claude", "settings.json"), []string{"_squadai_permissions", "permissions"}); err != nil {
 		t.Fatal(err)
 	}
 
