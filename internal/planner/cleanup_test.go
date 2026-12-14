@@ -137,13 +137,16 @@ func TestStaleCleanup_DisabledCodex_StripsMarkerBlockFromUserMarkdown(t *testing
 	}
 }
 
-func TestStaleCleanup_DisabledClaude_RemovesOnlyOwnedJSONKeys(t *testing.T) {
+// The whole-key record with no managed_paths is what releases before per-path
+// records wrote.
+func disableClaudeWithLegacyPermissionsRecord(t *testing.T, settings string) (map[string]any, []byte) {
+	t.Helper()
 	home := t.TempDir()
 	project := t.TempDir()
 	cl := claude.New()
 	settingsPath := cl.ProjectConfigFile(project)
 
-	writeFile(t, settingsPath, `{"theme": "dark", "permissions": {"allow": ["Bash(go test:*)"]}}`)
+	writeFile(t, settingsPath, settings)
 	if err := managed.WriteManagedKeys(project, filepath.Join(".claude", "settings.json"), []string{"permissions"}); err != nil {
 		t.Fatal(err)
 	}
@@ -161,8 +164,31 @@ func TestStaleCleanup_DisabledClaude_RemovesOnlyOwnedJSONKeys(t *testing.T) {
 	if got["theme"] != "dark" {
 		t.Errorf("user key lost; got %s", data)
 	}
+	return got, data
+}
+
+func TestStaleCleanup_C_2_AC_4_DisabledClaude_LegacyWholeKeyRecordKeepsUserPermissionEntries(t *testing.T) {
+	got, data := disableClaudeWithLegacyPermissionsRecord(t,
+		`{"theme": "dark", "permissions": {"allow": ["Bash(go test:*)"], "deny": ["Read(./.env*)"]}}`)
+
+	perms, ok := got["permissions"].(map[string]any)
+	if !ok {
+		t.Fatalf("permissions key removed although it holds a user entry; got %s", data)
+	}
+	if allow, _ := perms["allow"].([]any); len(allow) != 1 || allow[0] != "Bash(go test:*)" {
+		t.Errorf("user allow entry lost; got %s", data)
+	}
+	if _, has := perms["deny"]; has {
+		t.Errorf("squadai overlay deny entry still present; got %s", data)
+	}
+}
+
+func TestStaleCleanup_C_2_AC_4_DisabledClaude_LegacyWholeKeyRecordOnlyOverlayEntriesRemovesKey(t *testing.T) {
+	got, data := disableClaudeWithLegacyPermissionsRecord(t,
+		`{"theme": "dark", "permissions": {"deny": ["Read(./.env*)"], "ask": ["Bash(git rebase*)"]}}`)
+
 	if _, ok := got["permissions"]; ok {
-		t.Errorf("squadai-owned key still present; got %s", data)
+		t.Errorf("permissions holds only squadai overlay entries and must be removed; got %s", data)
 	}
 }
 

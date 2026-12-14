@@ -114,10 +114,23 @@ func ApplyStale(projectRoot, path string, stale StaleContent) error {
 	return ForgetFile(projectRoot, path)
 }
 
+// legacyOwned holds, per key, how to read a record that names the key whole
+// with no managed_paths although its owner now records per-path ownership.
+var legacyOwned = map[string]func(current any) [][]string{}
+
+// RegisterLegacyOwnership makes removal treat a whole-key record of key that
+// has no managed_paths (written by an older binary) as owning only the paths
+// owned returns for the key's current value. Not safe for concurrent use:
+// call it from init.
+func RegisterLegacyOwnership(key string, owned func(current any) [][]string) {
+	legacyOwned[key] = owned
+}
+
 // stripOwnedJSON removes SquadAI's content from a JSON object: the recorded
 // nested paths for keys SquadAI merged into (permissions), the named children
 // or string array elements for keys with per-entry ownership (MCP servers,
-// plugin packages), otherwise the whole owned top-level key. This is the
+// plugin packages), the legacy ownership registered for a key recorded whole
+// by an older binary, otherwise the whole owned top-level key. This is the
 // single place that interprets the sidecar for removal. Output matches
 // MergeAndWriteJSON's format.
 func stripOwnedJSON(data []byte, entry managedFileEntry) (out []byte, found, empty bool) {
@@ -130,7 +143,11 @@ func stripOwnedJSON(data []byte, entry managedFileEntry) (out []byte, found, emp
 		if !ok {
 			continue
 		}
-		if paths, perPath := entry.ManagedPaths[key]; perPath {
+		paths, perPath := entry.ManagedPaths[key]
+		if owned, legacy := legacyOwned[key]; legacy && !perPath {
+			paths, perPath = owned(val), true
+		}
+		if perPath {
 			for _, p := range paths {
 				if removePath(obj, append([]string{key}, p...)) {
 					found = true

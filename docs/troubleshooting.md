@@ -368,6 +368,14 @@ squadai backup list
 squadai restore <backup-id>
 ```
 
+**A permission rule of mine is gone after remove**
+
+`remove` takes out only the entries SquadAI added to `permissions` (`.claude/settings.json`), `permission` (`opencode.json`) and `files.readonlyInclude` (`.vscode/settings.json`), and keeps your own. A project applied with an older SquadAI release has no record of which entries SquadAI added (its `.squadai/managed.json` has no `managed_paths` for the file). For those projects, `remove` strips every entry that matches one of SquadAI's exactly, same rule and same value, and keeps the rest. A rule you wrote that is identical to one of SquadAI's is removed with it, and re-running apply first does not change that. Restore it from the backup `remove` reports:
+
+```sh
+squadai restore <backup-id>
+```
+
 **The `.squadai/` directory was not removed**
 
 `remove` intentionally leaves the `.squadai/` config directory in place. It only removes generated output files. To fully clean up, delete the config directory manually:
