@@ -40,6 +40,20 @@ var confirmCommands = []string{
 	"dd if=*",
 }
 
+// Installs made before per-path records name these keys whole; removal then
+// strips only the overlay entries the file still holds with the overlay value.
+func init() {
+	for _, agent := range []domain.AgentID{domain.AgentClaudeCode, domain.AgentOpenCode, domain.AgentVSCodeCopilot} {
+		for key, overlay := range overlayForAgent(agent) {
+			if _, isMap := overlay.(map[string]any); isMap {
+				managed.RegisterLegacyOwnership(key, func(current any) [][]string {
+					return overlayPathsIn(overlay, current)
+				})
+			}
+		}
+	}
+}
+
 // Installer implements domain.ComponentInstaller for the permissions component.
 // It merges a security overlay into each supported adapter's project settings
 // file (deep-merge, preserving user keys).
@@ -361,6 +375,39 @@ func addedPaths(before, after any) [][]string {
 		}
 	}
 	walk(before, after, nil)
+	slices.SortFunc(out, func(x, y []string) int { return slices.Compare(x, y) })
+	return out
+}
+
+// overlayPathsIn lists, as sidecar paths, the overlay entries current holds
+// with the overlay's own value: string array elements by value, other leaves
+// by deep equality.
+func overlayPathsIn(overlay, current any) [][]string {
+	out := [][]string{}
+	var walk func(o, c any, path []string)
+	walk = func(o, c any, path []string) {
+		switch ov := o.(type) {
+		case map[string]any:
+			cm, _ := c.(map[string]any)
+			for k, v := range ov {
+				if cv, ok := cm[k]; ok {
+					walk(v, cv, append(slices.Clone(path), k))
+				}
+			}
+		case []any:
+			cs, _ := c.([]any)
+			for _, e := range ov {
+				if s, ok := e.(string); ok && slices.Contains(cs, any(s)) {
+					out = append(out, append(slices.Clone(path), s))
+				}
+			}
+		default:
+			if len(path) > 0 && reflect.DeepEqual(o, c) {
+				out = append(out, path)
+			}
+		}
+	}
+	walk(overlay, current, nil)
 	slices.SortFunc(out, func(x, y []string) int { return slices.Compare(x, y) })
 	return out
 }

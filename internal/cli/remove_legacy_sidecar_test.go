@@ -14,6 +14,13 @@ import (
 // permissions and permission keys with no managed_paths.
 func legacyPermissionProject(t *testing.T) string {
 	t.Helper()
+	return legacyPermissionProjectWith(t,
+		`{"permissions": {"allow": ["`+userAllowRule+`"], "defaultMode": "plan"}}`,
+		`{"$schema": "`+opencodeSchema+`", "permission": {"bash": {"`+userDenyKey+`": "deny"}}}`)
+}
+
+func legacyPermissionProjectWith(t *testing.T, claudeSeed, opencodeSeed string) string {
+	t.Helper()
 	home := t.TempDir()
 	project := t.TempDir()
 	t.Setenv("HOME", home)
@@ -24,10 +31,8 @@ func legacyPermissionProject(t *testing.T) string {
 	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeUserFile(t, filepath.Join(project, ".claude", "settings.json"),
-		`{"permissions": {"allow": ["`+userAllowRule+`"], "defaultMode": "plan"}}`)
-	writeUserFile(t, filepath.Join(project, "opencode.json"),
-		`{"$schema": "`+opencodeSchema+`", "permission": {"bash": {"`+userDenyKey+`": "deny"}}}`)
+	writeUserFile(t, filepath.Join(project, ".claude", "settings.json"), claudeSeed)
+	writeUserFile(t, filepath.Join(project, "opencode.json"), opencodeSeed)
 
 	var out bytes.Buffer
 	if err := RunInit([]string{"--preset=solo-power", "--agents=opencode,claude-code", "--json"}, &out); err != nil {
@@ -139,5 +144,33 @@ func TestRemove_C_2_AC_4_LegacyWholeKeyRecordNeverClaimsPreservedWhenUserEntries
 				t.Errorf("claims user content preserved but the allow rule is gone:\n%s\n%s", line, b)
 			}
 		}
+	}
+}
+
+// A user rule on a key the overlay also sets, with a different value, is not
+// an overlay entry, so a legacy record must not strip it.
+func TestRemove_C_2_AC_4_LegacyWholeKeyRecordKeepsUserValueOnAnOverlayKey(t *testing.T) {
+	project := legacyPermissionProjectWith(t,
+		`{"permissions": {"allow": ["`+userAllowRule+`"]}}`,
+		`{"$schema": "`+opencodeSchema+`", "permission": {"bash": {"sudo rm*": "deny"}}}`)
+
+	var out bytes.Buffer
+	if err := RunRemove([]string{"--force"}, &out); err != nil {
+		t.Fatalf("RunRemove: %v\n%s", err, out.String())
+	}
+	oc, ok := readJSONMap(t, filepath.Join(project, "opencode.json"))
+	if !ok {
+		t.Fatalf("opencode.json deleted\n%s", out.String())
+	}
+	permission, _ := oc["permission"].(map[string]any)
+	bash, _ := permission["bash"].(map[string]any)
+	if bash["sudo rm*"] != "deny" {
+		t.Errorf("user's own value on an overlay key was stripped, got %v", oc)
+	}
+	if _, has := bash["git rebase*"]; has {
+		t.Errorf("overlay-equal bash rule was not stripped: %v", bash)
+	}
+	if _, has := permission["read"]; has {
+		t.Errorf("overlay read rules were not stripped: %v", permission)
 	}
 }
