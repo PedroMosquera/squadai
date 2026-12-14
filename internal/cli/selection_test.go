@@ -475,3 +475,40 @@ func TestRunApply_AC_3_ReviewPreviewListsEveryFileApplyWrites(t *testing.T) {
 		}
 	}
 }
+
+func TestRunApply_AC_3_ReviewPreviewLabelsEveryEntryWithItsComponent(t *testing.T) {
+	_, project := initProjectForSelection(t, "opencode")
+	var seed bytes.Buffer
+	if err := RunApply([]string{"--no-review"}, &seed); err != nil {
+		t.Fatalf("seed apply: %v\n%s", err, seed.String())
+	}
+	copilot := filepath.Join(project, ".github", "copilot-instructions.md")
+	if err := os.Remove(copilot); err != nil {
+		t.Fatalf("seed apply must have created %s: %v", copilot, err)
+	}
+
+	origHook, origTTY := ReviewPromptHook, IsTTYHook
+	t.Cleanup(func() { ReviewPromptHook, IsTTYHook = origHook, origTTY })
+	var shown []domain.PreviewEntry
+	ReviewPromptHook = func(entries []domain.PreviewEntry, _ []AdapterSelection) (domain.ReviewDecision, error) {
+		shown = entries
+		return domain.ReviewDecision{Confirmed: false}, nil
+	}
+	IsTTYHook = func() bool { return true }
+
+	var out bytes.Buffer
+	_ = RunApply([]string{}, &out)
+
+	sawCopilot := false
+	for _, e := range shown {
+		if e.TargetPath == copilot {
+			sawCopilot = true
+		}
+		if e.Component == "" {
+			t.Errorf("review row for %s has a blank component label", e.TargetPath)
+		}
+	}
+	if !sawCopilot {
+		t.Fatalf("precondition: review must list %s; got %d entries\n%s", copilot, len(shown), out.String())
+	}
+}

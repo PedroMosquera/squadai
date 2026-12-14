@@ -137,8 +137,8 @@ func TestStaleCleanup_DisabledCodex_StripsMarkerBlockFromUserMarkdown(t *testing
 	}
 }
 
-// The whole-key record with no managed_paths is what releases before per-path
-// records wrote.
+// The whole-key record with no managed_paths, next to the permissions marker,
+// is what releases before per-path records wrote.
 func disableClaudeWithLegacyPermissionsRecord(t *testing.T, settings string) (map[string]any, []byte) {
 	t.Helper()
 	home := t.TempDir()
