@@ -48,6 +48,10 @@ type managedFileEntry struct {
 	// beneath it. Each path walks object keys from that key's value; its last
 	// segment names an object child or a string element of an array.
 	ManagedPaths map[string][][]string `json:"managed_paths,omitempty"`
+	// RestoreValues stores the user's previous value for top-level keys that
+	// SquadAI overwrote (for example chat.tools.autoApprove). Removal writes
+	// the recorded value back instead of deleting the key.
+	RestoreValues map[string]any `json:"restore_values,omitempty"`
 }
 
 // mu guards concurrent reads and writes to the sidecar file within a single
@@ -120,6 +124,14 @@ func WriteManagedKeys(projectRoot, configFile string, keys []string) error {
 	if len(entry.ManagedPaths) == 0 {
 		entry.ManagedPaths = nil
 	}
+	for key := range entry.RestoreValues {
+		if !containsString(sorted, key) {
+			delete(entry.RestoreValues, key)
+		}
+	}
+	if len(entry.RestoreValues) == 0 {
+		entry.RestoreValues = nil
+	}
 	doc.ManagedFiles[configFile] = entry
 
 	return writeDoc(file, doc)
@@ -156,6 +168,38 @@ func AddManagedPaths(projectRoot, configFile, key string, paths [][]string) erro
 	}
 	slices.SortFunc(merged, func(a, b []string) int { return slices.Compare(a, b) })
 	entry.ManagedPaths[key] = merged
+	doc.ManagedFiles[configFile] = entry
+
+	return writeDoc(file, doc)
+}
+
+// RecordRestoreValue stores the user's previous value for a top-level key in
+// configFile so removal restores it instead of deleting the key, and adds key
+// to the file's managed keys in the same atomic write. If a restore value is
+// already recorded for key, it is kept so re-applying does not overwrite the
+// original user value.
+func RecordRestoreValue(projectRoot, configFile, key string, prev any) error {
+	mu.Lock()
+	defer mu.Unlock()
+
+	doc, file, configFile, err := loadFor(projectRoot, configFile)
+	if err != nil {
+		return err
+	}
+	if doc.ManagedFiles == nil {
+		doc.ManagedFiles = make(map[string]managedFileEntry)
+	}
+	entry := doc.ManagedFiles[configFile]
+	if !containsString(entry.ManagedKeys, key) {
+		entry.ManagedKeys = append(entry.ManagedKeys, key)
+		sort.Strings(entry.ManagedKeys)
+	}
+	if entry.RestoreValues == nil {
+		entry.RestoreValues = make(map[string]any)
+	}
+	if _, exists := entry.RestoreValues[key]; !exists {
+		entry.RestoreValues[key] = prev
+	}
 	doc.ManagedFiles[configFile] = entry
 
 	return writeDoc(file, doc)

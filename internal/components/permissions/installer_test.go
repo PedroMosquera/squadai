@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/PedroMosquera/squadai/internal/adapters/claude"
@@ -546,4 +547,114 @@ func TestApplyThenStrip_C_2_AC_4_OpenCodeUserRuleInOverlaySectionSurvives(t *tes
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("strip after apply must keep the user's permission rules\n got: %v\nwant: %v", got, want)
 	}
+}
+
+func TestApplyThenStrip_OpenCodeScalarSectionSurvives(t *testing.T) {
+	got := applyThenInspect(t, opencode.New(), "opencode.json",
+		`{"permission": {"bash": "ask", "edit": "deny"}}`)
+	want := map[string]any{"permission": map[string]any{"bash": "ask", "edit": "deny"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("strip after apply must preserve opencode scalar permission sections\n got: %v\nwant: %v", got, want)
+	}
+}
+
+func TestApplyThenStrip_VSCodeAutoApproveTrueRestored(t *testing.T) {
+	projectDir := t.TempDir()
+	path := filepath.Join(projectDir, ".vscode", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"chat.tools.autoApprove": true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	inst := New()
+	actions, err := inst.Plan(vscode.New(), "", projectDir)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if len(actions) != 1 {
+		t.Fatalf("expected 1 action, got %d", len(actions))
+	}
+	if !strings.Contains(actions[0].Description, "true") {
+		t.Errorf("plan Description should name previous value 'true', got %q", actions[0].Description)
+	}
+	if err := inst.Apply(actions[0]); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+
+	applied := readJSON(t, path)
+	if applied["chat.tools.autoApprove"] != false {
+		t.Errorf("after apply: chat.tools.autoApprove = %v, want false", applied["chat.tools.autoApprove"])
+	}
+
+	stale, _, err := managed.InspectStale(projectDir, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stripped map[string]any
+	if err := json.Unmarshal(stale.Stripped, &stripped); err != nil {
+		t.Fatalf("stripped content is not JSON: %v\n%s", err, stale.Stripped)
+	}
+	want := map[string]any{"chat.tools.autoApprove": true}
+	if !reflect.DeepEqual(stripped, want) {
+		t.Errorf("strip after apply must restore user chat.tools.autoApprove=true\n got: %v\nwant: %v", stripped, want)
+	}
+}
+
+func TestApplyThenStrip_VSCodeNoPriorAutoApproveRemovesKey(t *testing.T) {
+	got := applyThenInspect(t, vscode.New(), filepath.Join(".vscode", "settings.json"),
+		`{"editor.fontSize": 14}`)
+	if _, exists := got["chat.tools.autoApprove"]; exists {
+		t.Errorf("expected chat.tools.autoApprove to be removed when user had no prior value, got %v", got)
+	}
+	want := map[string]any{"editor.fontSize": float64(14)}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("strip after apply must leave only user keys\n got: %v\nwant: %v", got, want)
+	}
+}
+
+func TestPlan_DescriptionNamesChangedOrKeptValues(t *testing.T) {
+	t.Run("vscode autoApprove changed", func(t *testing.T) {
+		projectDir := t.TempDir()
+		path := filepath.Join(projectDir, ".vscode", "settings.json")
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(`{"chat.tools.autoApprove": true}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		actions, err := New().Plan(vscode.New(), "", projectDir)
+		if err != nil {
+			t.Fatalf("plan: %v", err)
+		}
+		if len(actions) != 1 {
+			t.Fatalf("expected 1 action, got %d", len(actions))
+		}
+		desc := actions[0].Description
+		if !strings.Contains(desc, "chat.tools.autoApprove") || !strings.Contains(desc, "true") || !strings.Contains(desc, "false") {
+			t.Errorf("vscode Description = %q, want it to name chat.tools.autoApprove, true, and false", desc)
+		}
+	})
+
+	t.Run("opencode scalar section kept", func(t *testing.T) {
+		projectDir := t.TempDir()
+		path := filepath.Join(projectDir, "opencode.json")
+		if err := os.WriteFile(path, []byte(`{"permission": {"bash": "ask", "edit": "deny"}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		actions, err := New().Plan(opencode.New(), "", projectDir)
+		if err != nil {
+			t.Fatalf("plan: %v", err)
+		}
+		if len(actions) != 1 {
+			t.Fatalf("expected 1 action, got %d", len(actions))
+		}
+		desc := actions[0].Description
+		if !strings.Contains(desc, "bash") || !strings.Contains(desc, "ask") {
+			t.Errorf("opencode Description = %q, want it to name bash and ask", desc)
+		}
+	})
 }

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
@@ -121,7 +122,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 			Component:   domain.ComponentPermissions,
 			Action:      action,
 			TargetPath:  targetPath,
-			Description: "merge security permissions overlay",
+			Description: planDescription(adapter.ID(), existing),
 		},
 	}, nil
 }
@@ -174,13 +175,19 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 		if err := managed.WriteManagedKeys(i.projectDir, relPath, managedKeys); err != nil {
 			return fmt.Errorf("write permissions managed keys sidecar: %w", err)
 		}
-		// The user may own these keys too, so record only what this merge added.
+		// The user may own these keys too, so record only what this merge added,
+		// or record their previous value when a non-map key was already set.
 		for k := range overlayForAgent(action.Agent) {
-			if _, isMap := merged[k].(map[string]any); !isMap {
+			if _, isMap := merged[k].(map[string]any); isMap {
+				if err := managed.AddManagedPaths(i.projectDir, relPath, k, addedPaths(before[k], merged[k])); err != nil {
+					return fmt.Errorf("write permissions managed paths sidecar: %w", err)
+				}
 				continue
 			}
-			if err := managed.AddManagedPaths(i.projectDir, relPath, k, addedPaths(before[k], merged[k])); err != nil {
-				return fmt.Errorf("write permissions managed paths sidecar: %w", err)
+			if prev, existed := before[k]; existed {
+				if err := managed.RecordRestoreValue(i.projectDir, relPath, k, prev); err != nil {
+					return fmt.Errorf("write permissions restore value sidecar: %w", err)
+				}
 			}
 		}
 	}
@@ -531,16 +538,86 @@ func mergeClaudePermissions(existing interface{}, overlay interface{}) interface
 	return result
 }
 
+// planDescription builds the plan action description, naming any user values
+// that Apply will overwrite (old -> new) or keep untouched as scalars.
+func planDescription(agent domain.AgentID, existing map[string]interface{}) string {
+	const base = "merge security permissions overlay"
+	if existing == nil {
+		return base
+	}
+	overlay := overlayForAgent(agent)
+	if overlay == nil {
+		return base
+	}
+
+	keys := make([]string, 0, len(overlay))
+	for k := range overlay {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+
+	var notes []string
+	for _, k := range keys {
+		overlayVal := overlay[k]
+		cur, exists := existing[k]
+		if !exists {
+			continue
+		}
+		switch k {
+		case "permission":
+			if cur == nil {
+				continue
+			}
+			curMap, isMap := cur.(map[string]interface{})
+			if !isMap {
+				notes = append(notes, fmt.Sprintf("permission=%v kept (scalar value)", cur))
+				continue
+			}
+			overlayMap, _ := overlayVal.(map[string]interface{})
+			sections := make([]string, 0, len(overlayMap))
+			for sec := range overlayMap {
+				sections = append(sections, sec)
+			}
+			slices.Sort(sections)
+			for _, sec := range sections {
+				secVal, ok := curMap[sec]
+				if !ok || secVal == nil {
+					continue
+				}
+				if _, isMap := secVal.(map[string]interface{}); !isMap {
+					notes = append(notes, fmt.Sprintf("permission.%s=%v kept (scalar value)", sec, secVal))
+				}
+			}
+		default:
+			if _, isMap := overlayVal.(map[string]interface{}); isMap {
+				continue
+			}
+			if !reflect.DeepEqual(cur, overlayVal) {
+				notes = append(notes, fmt.Sprintf("%s: %v -> %v", k, cur, overlayVal))
+			}
+		}
+	}
+	if len(notes) == 0 {
+		return base
+	}
+	return fmt.Sprintf("%s (%s)", base, strings.Join(notes, ", "))
+}
+
 // mergeOpenCodePermission merges the existing OpenCode permission block with
-// our overlay, preserving user entries and appending missing ones.
+// our overlay, preserving user entries and appending missing ones. Scalar
+// values (e.g. "permission": "ask" or "permission": {"bash": "ask"}) are kept
+// as-is rather than replaced with a map.
 func mergeOpenCodePermission(existing interface{}, overlay interface{}) interface{} {
 	overlayMap, ok := overlay.(map[string]interface{})
 	if !ok {
 		return overlay
 	}
+	if existing == nil {
+		return overlay
+	}
 	existingMap, ok := existing.(map[string]interface{})
 	if !ok {
-		return overlay
+		return existing
 	}
 
 	result := make(map[string]interface{}, len(existingMap))
@@ -554,7 +631,14 @@ func mergeOpenCodePermission(existing interface{}, overlay interface{}) interfac
 			result[section] = overlaySection
 			continue
 		}
-		existingSec, _ := result[section].(map[string]interface{})
+		var existingSec map[string]interface{}
+		if cur, exists := result[section]; exists && cur != nil {
+			var isMap bool
+			existingSec, isMap = cur.(map[string]interface{})
+			if !isMap {
+				continue
+			}
+		}
 		merged := make(map[string]interface{}, len(existingSec)+len(overlaySec))
 		for k, v := range existingSec {
 			merged[k] = v
