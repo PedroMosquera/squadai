@@ -38,3 +38,75 @@ func TestInspectStale_RemovesOwnedArrayEntriesAndKeepsUserEntriesInOrder(t *test
 		t.Errorf("other keys must stay: %v", doc)
 	}
 }
+
+func TestInspectStale_RestoresRecordedPreviousValue(t *testing.T) {
+	project := t.TempDir()
+	rel := filepath.Join(".vscode", "settings.json")
+	path := filepath.Join(project, rel)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"chat.tools.autoApprove": false, "_squadai_permissions": "managed"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteManagedKeys(project, rel, []string{"chat.tools.autoApprove", "_squadai_permissions"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordRestoreValue(project, rel, "chat.tools.autoApprove", true); err != nil {
+		t.Fatal(err)
+	}
+	// A subsequent RecordRestoreValue must not overwrite the original user value.
+	if err := RecordRestoreValue(project, rel, "chat.tools.autoApprove", false); err != nil {
+		t.Fatal(err)
+	}
+
+	stale, _, err := InspectStale(project, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stale.Found {
+		t.Fatal("expected stale.Found = true")
+	}
+	if stale.OnlySquadAI {
+		t.Fatal("expected OnlySquadAI = false when restoring a user value")
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(stale.Stripped, &doc); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"chat.tools.autoApprove": true}
+	if !reflect.DeepEqual(doc, want) {
+		t.Errorf("stripped = %v, want %v", doc, want)
+	}
+}
+
+func TestInspectStale_LegacyRecordWithoutRestoreValuesDeletesKey(t *testing.T) {
+	project := t.TempDir()
+	rel := filepath.Join(".vscode", "settings.json")
+	path := filepath.Join(project, rel)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"chat.tools.autoApprove": false, "editor.fontSize": 14}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteManagedKeys(project, rel, []string{"chat.tools.autoApprove"}); err != nil {
+		t.Fatal(err)
+	}
+
+	stale, _, err := InspectStale(project, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stale.Found {
+		t.Fatal("expected stale.Found = true")
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(stale.Stripped, &doc); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"editor.fontSize": float64(14)}
+	if !reflect.DeepEqual(doc, want) {
+		t.Errorf("stripped = %v, want %v", doc, want)
+	}
+}
