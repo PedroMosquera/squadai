@@ -503,6 +503,9 @@ func TestRunApply_AC_3_ReviewPreviewLabelsEveryEntryWithItsComponent(t *testing.
 	for _, e := range shown {
 		if e.TargetPath == copilot {
 			sawCopilot = true
+			if e.Component != "copilot-instructions" {
+				t.Errorf("review row for %s has component label %q; want the copilot component name", e.TargetPath, e.Component)
+			}
 		}
 		if e.Component == "" {
 			t.Errorf("review row for %s has a blank component label", e.TargetPath)
