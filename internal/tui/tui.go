@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -982,10 +983,22 @@ func (m Model) runCommand(command string) tea.Cmd {
 	}
 }
 
-// runApplyWithProgress starts the apply pipeline with a ChannelSink so the TUI
-// can render per-step progress. It returns the two tea.Cmd values that must be
-// batched: one that runs apply in a goroutine, and one that begins reading from
-// the event channel. The Model's applyProgressCh field is set before returning.
+// runApplyWithProgress starts the apply pipeline through tea.Exec so bubbletea
+// releases the terminal — cancelling the dashboard's input reader — for the
+// duration of the run.
+//
+// The release is the fix for the intermittent "confirm key ignored" hang: the
+// pre-apply review prompt is a second bubbletea program started inside apply
+// (cli.RunApplyWithProgress → ReviewPromptHook). If the dashboard keeps reading
+// the same terminal while that program runs, the confirm key can land in the
+// dashboard's input loop and be dropped, so the review screen waits forever
+// for the key to be pressed again. tea.Exec stops the dashboard reader first, so
+// only one program reads the terminal at a time.
+//
+// Progress events still flow through a channel to keep the apply event contract
+// intact; because the dashboard is suspended inside Exec they are not rendered
+// live, and the run's output lands on the result screen when Exec returns. The
+// Model's applyProgressCh field is set before returning.
 func (m *Model) runApplyWithProgress() tea.Cmd {
 	ch := make(chan pipeline.Event, 64)
 	m.applyProgressCh = ch
@@ -997,17 +1010,36 @@ func (m *Model) runApplyWithProgress() tea.Cmd {
 		applyArgs = append(applyArgs, "--set-claude-default-agent")
 	}
 
-	sink := pipeline.NewChannelSink(ch, false) // non-blocking: TUI may lag
+	sink := pipeline.NewChannelSink(ch, false) // non-blocking: nobody drains during Exec
 
-	runCmd := func() tea.Msg {
-		var buf bytes.Buffer
-		err := cli.RunApplyWithProgress(applyArgs, &buf, sink)
-		close(ch) // signal that no more events are coming
-		return commandResult{output: buf.String(), err: err}
-	}
-
-	return tea.Batch(runCmd, listenForPipelineEvent(ch))
+	cmd := &applyExecCommand{args: applyArgs, sink: sink}
+	return tea.Exec(cmd, func(error) tea.Msg {
+		return commandResult{output: cmd.stdout.String(), err: cmd.err}
+	})
 }
+
+// applyExecCommand adapts the apply pipeline to tea.ExecCommand so bubbletea can
+// release the terminal before apply runs. SetStdin/Stdout/Stderr are no-ops on
+// purpose: apply writes to its own buffer, and the nested review prompt reads
+// the terminal directly once the dashboard has released it.
+type applyExecCommand struct {
+	args   []string
+	sink   pipeline.EventSink
+	stdout bytes.Buffer
+	err    error
+}
+
+func (c *applyExecCommand) Run() error {
+	// Never return a non-nil error: a failed Run makes bubbletea skip the
+	// caller's callback, and the result (including the real apply error) must
+	// still reach the result screen. The apply error is carried instead.
+	c.err = cli.RunApplyWithProgress(c.args, &c.stdout, c.sink)
+	return nil
+}
+
+func (c *applyExecCommand) SetStdin(io.Reader)  {}
+func (c *applyExecCommand) SetStdout(io.Writer) {}
+func (c *applyExecCommand) SetStderr(io.Writer) {}
 
 // panelWidth returns the width for panel content, accounting for border and padding.
 // Falls back to 78 when terminal size is unknown (tests, no TTY).
