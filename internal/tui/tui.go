@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -171,6 +172,10 @@ type Model struct {
 	doctorFixMsg  string // message shown after auto-fix attempt
 
 	// Apply-with-progress state.
+	// applyProgressCh is the live event channel while apply runs; it is reset to
+	// nil once the Exec-backed run returns, so no later listener can park on a
+	// closed channel. Exec suspends the dashboard, so events are not rendered
+	// live during the run; the last window is replayed on the result screen.
 	applyProgressCh <-chan pipeline.Event // receives events while apply runs
 	applyEvents     []pipeline.Event      // accumulated recent events
 	applyTotal      int                   // total steps, set on EventPipelineStart
@@ -228,6 +233,13 @@ func initialScreen(cwd string) screen {
 type commandResult struct {
 	output string
 	err    error
+
+	// fromApply marks a result produced by the Exec-backed apply run. Such a
+	// result also carries the progress window captured during the run, replayed
+	// onto the result screen because Exec suspends live rendering.
+	fromApply   bool
+	applyEvents []pipeline.Event
+	applyTotal  int
 }
 
 // doctorCheckResult carries doctor check results from a tea.Cmd.
@@ -311,6 +323,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case commandResult:
 		m.output = msg.output
 		m.err = msg.err
+		if msg.fromApply {
+			// The Exec-backed run has finished (and closed its channel). Drop
+			// the live wiring so nothing can later listen on a closed channel,
+			// then replay the captured progress window on the result screen.
+			m.applyProgressCh = nil
+			m.applyTotal = msg.applyTotal
+			m.applyEvents = msg.applyEvents
+		}
 		if m.quickFlow {
 			// Apply finished as part of the quick setup chain.
 			m.quickFlow = false
@@ -384,7 +404,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if len(m.applyEvents) > 8 {
 			m.applyEvents = m.applyEvents[len(m.applyEvents)-8:]
 		}
-		// Schedule the next read from the channel.
+		// Schedule the next read from the channel. A nil channel means the
+		// apply run is over and its channel was already closed; do not park a
+		// listener on it.
+		if m.applyProgressCh == nil {
+			return m, nil
+		}
 		return m, listenForPipelineEvent(m.applyProgressCh)
 	}
 	return m, nil
@@ -983,6 +1008,10 @@ func (m Model) runCommand(command string) tea.Cmd {
 	}
 }
 
+// applyProgressWindow is how many trailing step events are replayed on the
+// result screen after an Exec-backed apply run.
+const applyProgressWindow = 8
+
 // runApplyWithProgress starts the apply pipeline through tea.Exec so bubbletea
 // releases the terminal — cancelling the dashboard's input reader — for the
 // duration of the run.
@@ -995,10 +1024,12 @@ func (m Model) runCommand(command string) tea.Cmd {
 // for the key to be pressed again. tea.Exec stops the dashboard reader first, so
 // only one program reads the terminal at a time.
 //
-// Progress events still flow through a channel to keep the apply event contract
-// intact; because the dashboard is suspended inside Exec they are not rendered
-// live, and the run's output lands on the result screen when Exec returns. The
-// Model's applyProgressCh field is set before returning.
+// Progress is intentionally not rendered live during Exec: bubbletea is
+// suspended, so no tea.Cmd drains the event channel. To keep the progress
+// visible anyway, applyExecCommand.Run drains the channel in a goroutine,
+// keeps the trailing window, and closes the channel when the run returns; the
+// Exec callback then replays that window onto the result screen. The Model's
+// applyProgressCh field is cleared when that result is handled.
 func (m *Model) runApplyWithProgress() tea.Cmd {
 	ch := make(chan pipeline.Event, 64)
 	m.applyProgressCh = ch
@@ -1010,11 +1041,11 @@ func (m *Model) runApplyWithProgress() tea.Cmd {
 		applyArgs = append(applyArgs, "--set-claude-default-agent")
 	}
 
-	sink := pipeline.NewChannelSink(ch, false) // non-blocking: nobody drains during Exec
+	sink := pipeline.NewChannelSink(ch, false) // channel drained by Run; drops only if the drain lags
 
-	cmd := &applyExecCommand{args: applyArgs, sink: sink}
+	cmd := &applyExecCommand{args: applyArgs, sink: sink, events: ch}
 	return tea.Exec(cmd, func(error) tea.Msg {
-		return commandResult{output: cmd.stdout.String(), err: cmd.err}
+		return cmd.result()
 	})
 }
 
@@ -1025,16 +1056,76 @@ func (m *Model) runApplyWithProgress() tea.Cmd {
 type applyExecCommand struct {
 	args   []string
 	sink   pipeline.EventSink
+	events chan pipeline.Event
 	stdout bytes.Buffer
 	err    error
+
+	// run executes the pipeline; overridable in tests.
+	run func(args []string, out io.Writer, sink pipeline.EventSink) error
+
+	// progress holds the trailing window of events seen during Run, and total
+	// the step count announced by the pipeline-start event.
+	progress []pipeline.Event
+	total    int
 }
 
+// Run executes apply, draining the event channel in parallel so the
+// non-blocking sink keeps its events, and closes the channel before returning
+// so any listener can terminate.
+//
+// Run never returns a non-nil error: a non-nil error makes bubbletea skip the
+// caller's callback, and the result (including the real apply error) must still
+// reach the result screen. The apply error is carried on c.err instead.
 func (c *applyExecCommand) Run() error {
-	// Never return a non-nil error: a failed Run makes bubbletea skip the
-	// caller's callback, and the result (including the real apply error) must
-	// still reach the result screen. The apply error is carried instead.
-	c.err = cli.RunApplyWithProgress(c.args, &c.stdout, c.sink)
+	runner := c.run
+	if runner == nil {
+		runner = cli.RunApplyWithProgress
+	}
+
+	var drained sync.WaitGroup
+	if c.events != nil {
+		drained.Add(1)
+		go func() {
+			defer drained.Done()
+			for ev := range c.events {
+				c.observe(ev)
+			}
+		}()
+	}
+
+	c.err = runner(c.args, &c.stdout, c.sink)
+
+	if c.events != nil {
+		// Close after the pipeline finished sending so the drain goroutine
+		// exits, then wait for it before the callback reads c.progress.
+		close(c.events)
+		drained.Wait()
+	}
 	return nil
+}
+
+// observe records one event into the trailing progress window.
+func (c *applyExecCommand) observe(ev pipeline.Event) {
+	if ev.Type == pipeline.EventPipelineStart {
+		c.total = ev.Total
+	}
+	c.progress = append(c.progress, ev)
+	if len(c.progress) > applyProgressWindow {
+		c.progress = c.progress[len(c.progress)-applyProgressWindow:]
+	}
+}
+
+// result builds the message handed back to the dashboard once Exec returns.
+func (c *applyExecCommand) result() commandResult {
+	events := make([]pipeline.Event, len(c.progress))
+	copy(events, c.progress)
+	return commandResult{
+		output:      c.stdout.String(),
+		err:         c.err,
+		fromApply:   true,
+		applyEvents: events,
+		applyTotal:  c.total,
+	}
 }
 
 func (c *applyExecCommand) SetStdin(io.Reader)  {}
@@ -1184,31 +1275,33 @@ func (m Model) viewApplyProgress() string {
 	}
 	content.WriteString("\n\n")
 
-	// Show last events.
-	const maxShow = 8
-	events := m.applyEvents
-	if len(events) > maxShow {
-		events = events[len(events)-maxShow:]
-	}
-	for _, ev := range events {
-		switch ev.Type {
-		case pipeline.EventStepStart:
-			content.WriteString(mutedStyle.Render("  → " + shortEventLine(ev)))
-		case pipeline.EventStepDone:
-			content.WriteString(successStyle.Render("  ✓ " + shortEventLine(ev)))
-		case pipeline.EventStepSkipped:
-			content.WriteString(mutedStyle.Render("  · " + shortEventLine(ev)))
-		case pipeline.EventStepFailed:
-			content.WriteString(errorStyle.Render("  ✗ " + shortEventLine(ev)))
-		default:
-			continue
-		}
-		content.WriteString("\n")
+	for _, line := range m.progressSummaryLines() {
+		content.WriteString(line + "\n")
 	}
 
 	var b strings.Builder
 	b.WriteString(m.renderPanel(strings.TrimRight(content.String(), "\n")))
 	return b.String()
+}
+
+// progressSummaryLines renders the accumulated apply events as compact display
+// lines. It is shared by the live progress screen and the result screen, where
+// the events captured during an Exec-backed run are replayed.
+func (m Model) progressSummaryLines() []string {
+	lines := make([]string, 0, len(m.applyEvents))
+	for _, ev := range m.applyEvents {
+		switch ev.Type {
+		case pipeline.EventStepStart:
+			lines = append(lines, mutedStyle.Render("  → "+shortEventLine(ev)))
+		case pipeline.EventStepDone:
+			lines = append(lines, successStyle.Render("  ✓ "+shortEventLine(ev)))
+		case pipeline.EventStepSkipped:
+			lines = append(lines, mutedStyle.Render("  · "+shortEventLine(ev)))
+		case pipeline.EventStepFailed:
+			lines = append(lines, errorStyle.Render("  ✗ "+shortEventLine(ev)))
+		}
+	}
+	return lines
 }
 
 // shortEventLine returns a compact single-line description for a step event.
@@ -1233,6 +1326,15 @@ func (m Model) viewResult() string {
 		resultContent.WriteString(m.output)
 		if !strings.HasSuffix(m.output, "\n") {
 			resultContent.WriteString("\n")
+		}
+	}
+	if len(m.applyEvents) > 0 {
+		// Replay the progress captured during the Exec-backed run: bubbletea is
+		// suspended inside Exec, so this is the first chance to show it.
+		resultContent.WriteString("\n")
+		resultContent.WriteString(mutedStyle.Render("Apply progress:") + "\n")
+		for _, line := range m.progressSummaryLines() {
+			resultContent.WriteString(line + "\n")
 		}
 	}
 	if m.err != nil {
