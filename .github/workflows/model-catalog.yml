@@ -1,0 +1,47 @@
+name: Model catalog drift
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency: model-catalog-drift
+
+jobs:
+  compare:
+    name: Compare with models.dev
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Compare
+        run: |
+          curl -fsSL --retry 3 --max-time 120 https://models.dev/api.json -o "$RUNNER_TEMP/source.json"
+          go run ./scripts/catalog-drift "$RUNNER_TEMP/source.json" > "$RUNNER_TEMP/drift.md"
+
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: Model catalog differs from models.dev
+        run: |
+          number=$(gh issue list --state open --app github-actions --limit 100 --json number,title \
+            --jq 'map(select(.title == env.TITLE)) | .[0].number // empty')
+          if [ -s "$RUNNER_TEMP/drift.md" ]; then
+            if [ -n "$number" ]; then
+              gh issue edit "$number" --body-file "$RUNNER_TEMP/drift.md"
+            else
+              gh issue create --title "$TITLE" --body-file "$RUNNER_TEMP/drift.md"
+            fi
+          elif [ -n "$number" ]; then
+            gh issue close "$number" --comment "The catalog matches models.dev again."
+          fi
