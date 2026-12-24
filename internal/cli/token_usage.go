@@ -168,11 +168,12 @@ func RunTokenUsage(args []string, stdout io.Writer) error {
 
 const openCodeStatsTimeout = 10 * time.Second
 
-// openCodeStats runs OpenCode's own statistics command for projectDir. Budgets
-// leave it out: it counts whole calendar days, not the last 24 hours.
+// openCodeStats runs OpenCode's own statistics command for projectDir. Without
+// --standalone it would leave a background server running. Budgets leave
+// OpenCode out: it counts whole calendar days, not the last 24 hours.
 func openCodeStats(projectDir string) func(days int) ([]byte, error) {
 	return func(days int) ([]byte, error) {
-		args := []string{"stats", "--json", "--models", "--project", "."}
+		args := []string{"stats", "--standalone", "--json", "--models", "--project", "."}
 		if days > 0 {
 			args = append(args, "--days", strconv.Itoa(days))
 		} else {
@@ -235,6 +236,10 @@ func printTokenUsageHuman(w io.Writer, agg *session.Aggregation) {
 		agg.Total.CacheReadTokens, agg.Total.CacheCreationTokens,
 		agg.Total.TotalTokens, agg.Total.SessionCount, totalCostCell(agg.Total))
 
+	if agg.Total.CostAtLeast {
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "≥ = OpenCode reports totals only, and requests with a long prompt cost more than this")
+	}
 	if unknownCosts > 0 {
 		fmt.Fprintln(w)
 		fmt.Fprintf(w, "unknown = no pricing data for this model; the total omits %d model(s) with unknown cost\n", unknownCosts)
@@ -242,20 +247,23 @@ func printTokenUsageHuman(w io.Writer, agg *session.Aggregation) {
 }
 
 // costCell renders a per-model estimated cost, or "unknown" when no
-// pricing data exists for the model — never a misleading $0.00.
+// pricing data exists for the model, never a misleading $0.00.
 func costCell(u session.Usage) string {
 	if !u.CostKnown {
 		return "unknown"
+	}
+	if u.CostAtLeast {
+		return fmt.Sprintf("≥$%8.4f", u.EstimatedCost)
 	}
 	return fmt.Sprintf("$%9.4f", u.EstimatedCost)
 }
 
 // totalCostCell renders the grand-total cost. When some models have no
-// pricing data, the sum of the known ones is shown as a lower bound; when
-// none are known, it is simply unknown.
+// pricing data or only a lower bound, so is the total; when none are known, it
+// is simply unknown.
 func totalCostCell(total session.Usage) string {
 	switch {
-	case total.CostKnown:
+	case total.CostKnown && !total.CostAtLeast:
 		return fmt.Sprintf("$%9.4f", total.EstimatedCost)
 	case total.EstimatedCost > 0:
 		return fmt.Sprintf("≥$%8.4f", total.EstimatedCost)

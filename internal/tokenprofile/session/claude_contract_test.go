@@ -40,6 +40,22 @@ func TestAggregate_ClaudeResponseCountsOnce_C_3(t *testing.T) {
 	}
 }
 
+func TestAggregate_ClaudePartialCountIsReplaced_C_3(t *testing.T) {
+	home, now := t.TempDir(), time.Now()
+	path := writeClaudeTranscript(t, home, "-p", "s1.jsonl", strings.Join([]string{
+		responseLine("m1", "claude-opus-5-6", 10, 3, 0, 0, 0, now),
+		responseLine("m1", "claude-opus-5-6", 10, 500, 0, 0, 0, now),
+		responseLine("m1", "claude-opus-5-6", 10, 40, 0, 0, 0, now),
+	}, "\n"))
+	u := mustAggregate(t, home, AggregateOptions{}).ByModel["claude-opus-5-6"]
+	if want := (10*4 + 500*20) / 1e6; u.InputTokens != 10 || u.OutputTokens != 500 || math.Abs(u.EstimatedCost-want) > 1e-9 {
+		t.Errorf("in=%d out=%d cost=%v, want 10 500 %v: the largest count is the final one", u.InputTokens, u.OutputTokens, u.EstimatedCost, want)
+	}
+	if got := ClaudeTranscriptTokens(path); got != 510 {
+		t.Errorf("ClaudeTranscriptTokens = %d, want 510", got)
+	}
+}
+
 func TestAggregate_ClaudeSubagentsCount_C_4(t *testing.T) {
 	home, now := t.TempDir(), time.Now()
 	path := writeClaudeTranscript(t, home, "-p", "s1.jsonl", responseLine("m1", "claude-opus-5-6", 100, 50, 0, 0, 0, now))
@@ -52,6 +68,9 @@ func TestAggregate_ClaudeSubagentsCount_C_4(t *testing.T) {
 	}
 	if u := agg.ByModel["claude-sonnet-5-6"]; u.TotalTokens != 10 || u.SessionCount != 1 {
 		t.Errorf("sonnet = %+v, want 10 tokens in 1 session", u)
+	}
+	if agg.Total.SessionCount != 1 {
+		t.Errorf("total sessions = %d, want 1: a sub-agent on another model is not a session", agg.Total.SessionCount)
 	}
 	if agg.MaxSessionTokens != 175 {
 		t.Errorf("MaxSessionTokens = %d, want 175 (session plus its sub-agents)", agg.MaxSessionTokens)
@@ -75,6 +94,14 @@ func TestAggregate_ClaudePricesEachRequest_C_2_C_5(t *testing.T) {
 	}
 	if got := agg.ByModel["claude-opus-5-6"].EstimatedCost; math.Abs(got-8) > 1e-9 {
 		t.Errorf("one-hour cache write cost = %v, want 8", got)
+	}
+}
+
+func TestAggregate_ClaudeHourWritesStayWithinTotal_C_5(t *testing.T) {
+	home := t.TempDir()
+	writeClaudeTranscript(t, home, "-p", "s1.jsonl", responseLine("m1", "claude-opus-5-6", 1000000, 0, 0, 0, 500000, time.Now()))
+	if got := mustAggregate(t, home, AggregateOptions{}).Total.EstimatedCost; math.Abs(got-4) > 1e-9 {
+		t.Errorf("cost = %v, want 4: Claude Code can log one-hour writes next to a cache write total of zero", got)
 	}
 }
 
@@ -107,5 +134,48 @@ func TestAggregate_PiSessions_AC_9(t *testing.T) {
 	}
 	if other := mustAggregate(t, home, AggregateOptions{ProjectDir: "/Users/x/other"}); other.Total.TotalTokens != 0 {
 		t.Errorf("another project reports %d tokens, want 0", other.Total.TotalTokens)
+	}
+}
+
+func writePiSession(t *testing.T, home, project, name string, lines ...string) string {
+	t.Helper()
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+	path := filepath.Join(PiSessionDir(home, project), name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func piLine(id string, input int, at time.Time) string {
+	return fmt.Sprintf(`{"type":"message","id":%q,"timestamp":%q,"message":{"model":"claude-sonnet-5-6","usage":{"input":%d,"output":0}}}`,
+		id, at.UTC().Format(time.RFC3339Nano), input)
+}
+
+func TestAggregate_PiWindowUsesEntryTime_AC_8(t *testing.T) {
+	home, now := t.TempDir(), time.Now()
+	path := writePiSession(t, home, "/p", "s.jsonl", piLine("a", 900, now.Add(-72*time.Hour)), piLine("b", 100, now.Add(-time.Hour)))
+	if got := mustAggregate(t, home, AggregateOptions{Since: 24 * time.Hour}).Total.InputTokens; got != 100 {
+		t.Errorf("Aggregate input = %d, want 100", got)
+	}
+	if got := PiUsage(filepath.Dir(path), 24*time.Hour).Total.InputTokens; got != 100 {
+		t.Errorf("PiUsage input = %d, want 100", got)
+	}
+	if got := PiSessionTokens(path); got != 1000 {
+		t.Errorf("PiSessionTokens = %d, want 1000: the session budget has no window", got)
+	}
+}
+
+func TestAggregate_PiForkCountsOnce_AC_9(t *testing.T) {
+	home, now := t.TempDir(), time.Now()
+	shared := piLine("a", 900, now.Add(-time.Hour))
+	writePiSession(t, home, "/p", "1.jsonl", shared)
+	writePiSession(t, home, "/p", "2.jsonl", shared, piLine("b", 100, now))
+	agg := mustAggregate(t, home, AggregateOptions{})
+	if agg.Total.InputTokens != 1000 || agg.Total.SessionCount != 2 {
+		t.Errorf("input=%d sessions=%d, want 1000 and 2: /fork copies earlier entries", agg.Total.InputTokens, agg.Total.SessionCount)
 	}
 }

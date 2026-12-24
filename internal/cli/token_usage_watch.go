@@ -55,6 +55,11 @@ func runTokenUsageWatch(ctx context.Context, stdout io.Writer, aggregate func() 
 		last = &key
 		if startTokens < 0 {
 			startTokens = key.total
+			if !isTTY {
+				for _, warning := range agg.Warnings {
+					fmt.Fprintf(stdout, "warning: %s\n", warning)
+				}
+			}
 		}
 		delta := key.total - startTokens
 		now := time.Now().Format("15:04:05")

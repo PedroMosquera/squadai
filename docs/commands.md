@@ -598,7 +598,7 @@ The table below is for Claude Code. Codex and Pi differences follow it.
 
 `Stop` never blocks: in Claude Code a blocking `Stop` hook keeps Claude working, the opposite of what a budget wants. It only warns.
 
-The daily budget counts the last 24 hours of usage for this project, the same total `token-usage --against-budget` reports. The session budget counts the current session. Both include the sub-agents a session started, and count each response once even when the transcript repeats it. OpenCode usage is in the `token-usage` report but not in budgets, because OpenCode only reports whole calendar days.
+The daily budget counts the last 24 hours of Claude Code and Pi usage for this project, the same total `token-usage --against-budget` reports. The session budget counts the current session. Both include the sub-agents a session started, and count each response once even when the transcript repeats it. OpenCode usage is in the `token-usage` report but not in budgets, because OpenCode only reports whole calendar days.
 
 Each entry runs `squadai budget-hook --event <name>`, an internal command that reads the hook input on stdin. It needs `squadai` on the `PATH` Claude Code runs hooks with. It reads only the project config and local transcripts, makes no network calls, and has a 10 second timeout.
 
@@ -625,7 +625,7 @@ Each entry runs `squadai budget-hook --event <name>`, an internal command that r
 - Under `ask`, Pi asks for confirmation before each tool call, and refuses when there is no UI to ask with (print and JSON modes).
 - Under `warn`, the extension skips tool calls and warns on prompts and at the end of each run. In print and JSON modes, warnings and reasons go to stderr.
 - Pi loads project extensions only for a trusted project (`/trust`, or `--approve` for one run).
-- Usage comes from Pi's own session files. The daily budget counts this project's sessions modified in the last 24 hours, from the directory holding the current session file, so a custom `--session-dir` works. The session budget counts the current session file.
+- Usage comes from Pi's own session files. The daily budget counts this project's Pi usage in the last 24 hours, from the directory holding the current session file, so a custom `--session-dir` works. The session budget counts the current session file.
 - The file is rewritten when `enforcement` changes and deleted when it is unset. Do not edit it.
 
 Not covered yet: refusing a `/model` switch to a pricier model. Claude Code has a `PreModelSwitch` hook for it, but `usage` has no tier ceiling to compare against. `profile_tiers` maps context profiles to tiers for budget fitting, not to a maximum. Codex and Pi budget files are not removed when you disable those agents in the project.

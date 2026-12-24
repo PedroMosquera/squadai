@@ -75,3 +75,20 @@ func TestAggregate_OpenCodeNotUsedIsSilent_AC_5(t *testing.T) {
 		t.Errorf("warnings = %v, want none", agg.Warnings)
 	}
 }
+
+func TestAggregate_OpenCodeCostMayBeALowerBound_AC_5(t *testing.T) {
+	stats := func(input string) func(int) ([]byte, error) {
+		return func(int) ([]byte, error) {
+			return []byte(`{"sessions":1,"models":[{"model":{"id":"gpt-6.2-sol"},"tokens":{"input":` + input + `}}]}`), nil
+		}
+	}
+	home := homeWithOpenCodeDB(t)
+	over := mustAggregate(t, home, AggregateOptions{OpenCodeStats: stats("300000")})
+	if !over.ByModel["gpt-6.2-sol"].CostAtLeast || !over.Total.CostAtLeast {
+		t.Error("300K tokens may hold a request over 272K, so the cost is a lower bound")
+	}
+	under := mustAggregate(t, home, AggregateOptions{OpenCodeStats: stats("200000")})
+	if under.ByModel["gpt-6.2-sol"].CostAtLeast || under.Total.CostAtLeast {
+		t.Error("200K tokens cannot hold a request over 272K, so the cost is exact")
+	}
+}
