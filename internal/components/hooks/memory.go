@@ -42,7 +42,7 @@ func WithMemoryHooks(base domain.HooksConfig, captureOnStop bool) domain.HooksCo
 
 // CodexMemoryHooks returns the Codex Stop entry for the same capture, or nil
 // unless captureOnStop is true. Codex answers differently from Claude Code,
-// hence --harness codex. No onFailure: Codex does not define it.
+// hence --harness codex. No onFailure, for the same reason as MemoryHooks.
 func CodexMemoryHooks(captureOnStop bool) domain.HooksConfig {
 	if !captureOnStop {
 		return nil
