@@ -92,7 +92,11 @@ func (d *Doctor) checkModelsKnown() CheckResult {
 	for _, command := range proj.Commands {
 		configured = append(configured, command.Model)
 	}
-	configured = slices.DeleteFunc(configured, func(id string) bool { return id == "" })
+	// A name without a digit that the catalog lacks is one the harness resolves
+	// itself, such as "sonnet" or "inherit".
+	configured = slices.DeleteFunc(configured, func(id string) bool {
+		return !cat.Known(id) && !strings.ContainsAny(strings.TrimSuffix(id, "[1m]"), "0123456789")
+	})
 	if len(configured) == 0 {
 		return pass(catConfig, "models-known", "no concrete model overrides configured", "")
 	}

@@ -79,6 +79,30 @@ func TestTokenUsageWatch_PipedOutputWarnsOnce_AC_5(t *testing.T) {
 	}
 }
 
+func TestTokenUsageWatch_PipedOutputWarnsWhenOpenCodeFailsLater_AC_5(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ticks := 0
+	var out bytes.Buffer
+	err := runTokenUsageWatch(ctx, &out, func() (*session.Aggregation, error) {
+		agg := &session.Aggregation{Total: session.Usage{TotalTokens: 1100}}
+		if ticks++; ticks > 1 {
+			agg = &session.Aggregation{Warnings: []string{"OpenCode usage is not included"}}
+		}
+		if ticks == 3 {
+			cancel()
+		}
+		return agg, nil
+	}, time.Millisecond, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	warned, dropped := strings.Index(out.String(), "OpenCode usage is not included"), strings.Index(out.String(), "delta=-1100")
+	if warned < 0 || dropped < warned {
+		t.Errorf("want the warning before the drop it explains:\n%s", out.String())
+	}
+}
+
 func TestRunTokenUsage_AllTimeOpenCode_AC_5(t *testing.T) {
 	argsFile := fakeOpenCode(t, `echo '{"sessions":0,"models":[]}'`)
 	if err := RunTokenUsage([]string{"--since=all"}, &bytes.Buffer{}); err != nil {

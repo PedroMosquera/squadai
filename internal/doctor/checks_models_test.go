@@ -175,3 +175,17 @@ func TestCheckModelsKnown_AgentAndCommandPins_AC_3(t *testing.T) {
 		t.Errorf("status=%s message=%q, want a warning naming the retired agent model and the unknown command model", r.Status, r.Message)
 	}
 }
+
+func TestCheckModelsKnown_ShortNamesAreNotUnknown_AC_3(t *testing.T) {
+	project := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(project, ".squadai"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	doc := `{"version":1,"agents":{"a":{"description":"d","model":"inherit"},"b":{"description":"d","model":"opus[1m]"}},"commands":{"c":{"description":"d","model":"sonnet"}}}`
+	if err := os.WriteFile(filepath.Join(project, ".squadai", "project.json"), []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if r := modelsDoctor(t, t.TempDir(), project, time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)).checkModelsKnown(); r.Status != CheckPass {
+		t.Errorf("status=%s message=%q, want pass: Claude Code resolves these names itself", r.Status, r.Message)
+	}
+}
