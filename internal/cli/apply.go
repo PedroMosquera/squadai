@@ -7,11 +7,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/backup"
 	"github.com/PedroMosquera/squadai/internal/components/legacyinstructions"
+	"github.com/PedroMosquera/squadai/internal/components/plugins"
 	"github.com/PedroMosquera/squadai/internal/config"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
@@ -500,6 +502,13 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	if note := agentsMDMigrationNote(report); note != "" {
 		fmt.Fprintln(stdout, note)
 	}
+	note, err := claudePluginInstallNote(report, p.ComponentInstallers())
+	if err != nil {
+		return fmt.Errorf("list declared Claude plugins: %w", err)
+	}
+	if note != "" {
+		fmt.Fprintln(stdout, note)
+	}
 
 	// Repeats on every apply until hooks are installed. Detection errors are
 	// swallowed so the nudge never fails apply or shows outside a git repo.
@@ -526,4 +535,26 @@ func agentsMDMigrationNote(report *domain.ApplyReport) string {
 		}
 	}
 	return ""
+}
+
+// claudePluginInstallNote returns the install commands to pass on to teammates
+// when this apply wrote Claude plugin declarations, or "".
+func claudePluginInstallNote(report *domain.ApplyReport, installers map[domain.ComponentID]domain.ComponentInstaller) (string, error) {
+	wrote := slices.ContainsFunc(report.Steps, func(s domain.StepResult) bool {
+		return s.Status == domain.StepSuccess && s.Action.Action != domain.ActionSkip && plugins.IsClaudeDeclaration(s.Action)
+	})
+	installer, ok := installers[domain.ComponentPlugins].(*plugins.Installer)
+	if !wrote || !ok {
+		return "", nil
+	}
+	ids, err := installer.ClaudePluginIDs()
+	if err != nil || len(ids) == 0 {
+		return "", err
+	}
+	var b strings.Builder
+	b.WriteString("Note: declaring a Claude Code plugin does not install it. You and each teammate must run:")
+	for _, id := range ids {
+		fmt.Fprintf(&b, "\n  claude plugin install %s --scope project", id)
+	}
+	return b.String(), nil
 }

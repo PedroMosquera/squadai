@@ -3,9 +3,11 @@ package plugins
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -18,7 +20,7 @@ import (
 // (https://code.claude.com/docs/en/settings-reference). Users enable their own
 // plugins and marketplaces in the same maps, so SquadAI owns individual
 // entries, recorded per key in the managed sidecar, never the maps as a whole.
-// Claude Code itself fetches the marketplaces and installs the plugins.
+// Declaring a plugin does not install it: each user runs `claude plugin install`.
 const (
 	keyEnabledPlugins = "enabledPlugins"
 	keyMarketplaces   = "extraKnownMarketplaces"
@@ -27,6 +29,20 @@ const (
 )
 
 var claudeOwnedKeys = []string{keyEnabledPlugins, keyMarketplaces}
+
+// IsClaudeDeclaration reports whether action writes the plugin declarations.
+func IsClaudeDeclaration(action domain.PlannedAction) bool {
+	return action.Component == domain.ComponentPlugins && action.Description == claudeSettingsDescription
+}
+
+// ClaudePluginIDs returns the declared Claude Code plugins, sorted.
+func (i *Installer) ClaudePluginIDs() ([]string, error) {
+	desired, err := i.desiredClaude()
+	if err != nil {
+		return nil, err
+	}
+	return slices.Sorted(maps.Keys(desired[keyEnabledPlugins])), nil
+}
 
 type claudeMerge struct {
 	existing  map[string]any
