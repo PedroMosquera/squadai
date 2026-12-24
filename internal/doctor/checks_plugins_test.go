@@ -1,11 +1,15 @@
 package doctor
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/PedroMosquera/squadai/internal/adapters/claude"
+	"github.com/PedroMosquera/squadai/internal/domain"
 )
 
 func pluginDoctor(t *testing.T, settings, local, installed string) *Doctor {
@@ -39,6 +43,8 @@ func TestCheckClaudePlugins_AC_3(t *testing.T) {
 		{"missing one", declared, "", `[{"id":"fmt@tools","scope":"project"}]`, CheckWarn, []string{"claude plugin install lint@tools --scope project"}, []string{"fmt@tools", "off@tools"}},
 		{"all installed", declared, "", `[{"id":"fmt@tools"},{"id":"lint@tools"}]`, CheckPass, nil, []string{"claude plugin install"}},
 		{"turned off locally", declared, `{"enabledPlugins":{"lint@tools":false}}`, `[{"id":"fmt@tools"}]`, CheckPass, nil, []string{"lint@tools"}},
+		{"declared without a marketplace", `{"enabledPlugins":{"fmt":true}}`, "", `[{"id":"fmt@tools"}]`, CheckPass, nil, nil},
+		{"enabled with options", `{"enabledPlugins":{"fmt@tools":["^1.0.0"]}}`, "", `[]`, CheckWarn, []string{"fmt@tools"}, nil},
 		{"list fails", declared, "", "", CheckSkip, nil, []string{"claude plugin install"}},
 		{"unsafe name", `{"enabledPlugins":{"x@y; echo pwned":true}}`, "", `[]`, CheckWarn, []string{`"x@y; echo pwned"`}, []string{"claude plugin install"}},
 	}
@@ -69,5 +75,17 @@ func TestCheckClaudePlugins_AC_3(t *testing.T) {
 func TestCheckClaudePlugins_NothingDeclaredRunsNothing_AC_3(t *testing.T) {
 	if got := pluginDoctor(t, `{"enabledPlugins":{"off@tools":false}}`, "", "").checkClaudePlugins(); got != nil {
 		t.Errorf("got %v, want no result", got)
+	}
+}
+
+func TestDoctorRun_ReportsMissingClaudePlugins_AC_3(t *testing.T) {
+	d := pluginDoctor(t, `{"enabledPlugins":{"fmt@tools":true}}`, "", `[]`)
+	if err := os.MkdirAll(filepath.Join(d.homeDir, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d.adapters = []domain.Adapter{claude.NewWithDeps(func(string) (string, error) { return "/bin/claude", nil }, os.Stat)}
+	results, err := d.Run(context.Background(), Options{Check: "agents.claude.plugins"})
+	if err != nil || len(results) != 1 || results[0].Status != CheckWarn {
+		t.Errorf("results = %v (%v), want one warning", results, err)
 	}
 }
