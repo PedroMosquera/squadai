@@ -85,15 +85,16 @@ func projectRelative(projectDir, dir string) string {
 	return filepath.ToSlash(rel)
 }
 
-// promptHintForTier returns a human-readable model recommendation for the given tier.
+// promptHintForTier returns the model advice rendered into orchestrator prompts.
+// It names no model: the text is committed, and names go stale within weeks.
 func promptHintForTier(tier string) string {
 	switch tier {
 	case "performance":
-		return "Use the most capable models available (Claude Sonnet 4.5, GPT-4.1). Prioritize quality over cost."
+		return "Use the most capable model available. Prioritize quality over cost."
 	case "starter":
-		return "Use cost-effective models (Claude Haiku 3.5, GPT-4.1-mini). Prioritize budget over capability."
+		return "Use the cheapest model that can do the task. Prioritize budget over capability."
 	case "balanced":
-		return "Use Claude Sonnet 4 for complex tasks and architecture decisions. Use GPT-4.1-mini for quick edits and simple fixes."
+		return "Use a mid-tier model for everyday work. Move up to the most capable model for architecture decisions and hard debugging, and down to the cheapest for quick edits."
 	default:
 		return "" // manual or unknown — no hint
 	}

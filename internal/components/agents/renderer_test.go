@@ -143,11 +143,8 @@ func TestTemplateData_IncludesModelHint(t *testing.T) {
 		MCP:         map[string]domain.MCPServerDef{},
 	}
 	data := buildTemplateData(adapter, cfg, "/home/user", "/proj")
-	if data.ModelHint == "" {
-		t.Error("ModelHint should be non-empty for balanced tier")
-	}
-	if !strings.Contains(data.ModelHint, "Claude Sonnet 4") {
-		t.Errorf("ModelHint for balanced should mention Claude Sonnet 4, got: %q", data.ModelHint)
+	if want := promptHintForTier("balanced"); data.ModelHint != want || want == "" {
+		t.Errorf("ModelHint = %q, want the balanced hint %q", data.ModelHint, want)
 	}
 }
 
