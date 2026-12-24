@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
@@ -56,4 +57,46 @@ func TestApply_CodexBudgetHooksGainOnFailureOnUpgrade_AC_1(t *testing.T) {
 			t.Errorf("%s entry = %+v, want OnFailure %q", ev, e, want)
 		}
 	}
+}
+
+func TestCodexHooks_UserHookWithoutCommandRoundTrips(t *testing.T) {
+	dir := t.TempDir()
+	path := CodexHooksPath(dir)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const user = `{"type":"mcp_tool","server":"audit","tool":"record"}`
+	if err := os.WriteFile(path, []byte(`{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[`+user+`]}]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	applyCodex(t, dir, New(nil).WithUsage(budgetUsage("block")))
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Hooks map[string][]struct {
+			Hooks []map[string]any `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	var want map[string]any
+	if err := json.Unmarshal([]byte(user), &want); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range doc.Hooks["PreToolUse"] {
+		for _, h := range m.Hooks {
+			if h["type"] == "mcp_tool" {
+				if !reflect.DeepEqual(h, want) {
+					t.Errorf("user hook = %v, want %v", h, want)
+				}
+				return
+			}
+		}
+	}
+	t.Errorf("user hook is gone:\n%s", data)
 }
