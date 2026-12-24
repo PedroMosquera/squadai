@@ -51,7 +51,7 @@ func addOpenCodeStats(homeDir string, opts AggregateOptions, agg *Aggregation) {
 		agg.Warnings = append(agg.Warnings, openCodeWarning)
 		return
 	}
-	agg.unattributedSessions += *stats.Sessions
+	agg.sessions += *stats.Sessions
 	for _, m := range stats.Models {
 		r := pricing.Request{
 			Input:      m.Tokens.Input,

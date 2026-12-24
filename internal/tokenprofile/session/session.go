@@ -25,7 +25,10 @@ type Usage struct {
 	// EstimatedCost is then 0 and must be rendered as "unknown", never
 	// as $0.00. For the grand total it is false when any model's cost
 	// is unknown (EstimatedCost then only sums the known models).
-	CostKnown    bool `json:"cost_known"`
+	CostKnown bool `json:"cost_known"`
+	// CostAtLeast marks a cost worked out from totals that may include
+	// requests over a long-context threshold, which cost more.
+	CostAtLeast  bool `json:"cost_at_least,omitempty"`
 	SessionCount int  `json:"session_count"`
 }
 
@@ -40,9 +43,7 @@ type Aggregation struct {
 	// Warnings names usage that exists on this machine but is missing here.
 	Warnings []string `json:"warnings,omitempty"`
 
-	// unattributedSessions counts sessions a harness reports without saying
-	// which models they used.
-	unattributedSessions int
+	sessions int
 }
 
 // AggregateOptions controls filtering of session files.
@@ -102,16 +103,19 @@ func Aggregate(homeDir string, opts AggregateOptions) (*Aggregation, error) {
 // addRequest records one API request.
 func (a *Aggregation) addRequest(model string, r pricing.Request) {
 	cost, known := pricing.RequestCost(model, r)
-	a.add(model, r, cost, known)
+	a.add(model, r, cost, known, false)
 }
 
 // addTotals records usage that a harness reports summed over many requests.
 func (a *Aggregation) addTotals(model string, r pricing.Request) {
 	cost, known := pricing.TotalsCost(model, r)
-	a.add(model, r, cost, known)
+	// A sum that costs the same as one single request is under the long-context
+	// threshold, so no request in it can be over.
+	asOne, _ := pricing.RequestCost(model, r)
+	a.add(model, r, cost, known, asOne != cost)
 }
 
-func (a *Aggregation) add(model string, r pricing.Request, cost float64, known bool) {
+func (a *Aggregation) add(model string, r pricing.Request, cost float64, known, atLeast bool) {
 	model = modelOrUnknown(model)
 	u := a.ByModel[model]
 	u.Model = model
@@ -121,13 +125,44 @@ func (a *Aggregation) add(model string, r pricing.Request, cost float64, known b
 	u.CacheCreationTokens += r.CacheWrite
 	u.EstimatedCost += cost
 	u.CostKnown = known
+	u.CostAtLeast = u.CostAtLeast || atLeast
 	a.ByModel[model] = u
 }
 
-func (a *Aggregation) countSession(model string) {
-	u := a.ByModel[model]
-	u.SessionCount++
-	a.ByModel[model] = u
+// sessionTally is the models one session used and its input plus output tokens.
+type sessionTally struct {
+	models map[string]bool
+	tokens int
+}
+
+func (s *sessionTally) add(model string, r pricing.Request) {
+	if s.models == nil {
+		s.models = map[string]bool{}
+	}
+	s.models[modelOrUnknown(model)] = true
+	s.tokens += r.Input + r.Output
+}
+
+// addSession counts s once in the total and once for each model it used. A
+// session without usage does not count.
+func (a *Aggregation) addSession(s *sessionTally) {
+	if len(s.models) == 0 {
+		return
+	}
+	a.sessions++
+	for model := range s.models {
+		u := a.ByModel[model]
+		u.SessionCount++
+		a.ByModel[model] = u
+	}
+	a.MaxSessionTokens = max(a.MaxSessionTokens, s.tokens)
+}
+
+// beforeCutoff reports whether an RFC 3339 timestamp is before cutoff. A
+// missing or unreadable one is not.
+func beforeCutoff(timestamp string, cutoff time.Time) bool {
+	at, err := time.Parse(time.RFC3339, timestamp)
+	return err == nil && at.Before(cutoff)
 }
 
 func modelOrUnknown(model string) string {
@@ -139,7 +174,7 @@ func modelOrUnknown(model string) string {
 
 // finishTotals fills each model's TotalTokens and the grand total.
 func finishTotals(agg *Aggregation) {
-	agg.Total = Usage{Model: "total", CostKnown: true, SessionCount: agg.unattributedSessions}
+	agg.Total = Usage{Model: "total", CostKnown: true, SessionCount: agg.sessions}
 	for model, u := range agg.ByModel {
 		u.TotalTokens = u.InputTokens + u.OutputTokens
 		agg.ByModel[model] = u
@@ -150,7 +185,7 @@ func finishTotals(agg *Aggregation) {
 		agg.Total.TotalTokens += u.TotalTokens
 		agg.Total.EstimatedCost += u.EstimatedCost
 		agg.Total.CostKnown = agg.Total.CostKnown && u.CostKnown
-		agg.Total.SessionCount += u.SessionCount
+		agg.Total.CostAtLeast = agg.Total.CostAtLeast || u.CostAtLeast
 	}
 }
 
@@ -181,12 +216,11 @@ func walkSessions(dir string, cutoff time.Time, agg *Aggregation) {
 		if !ok || (input == 0 && output == 0) {
 			return nil
 		}
-		model = modelOrUnknown(model)
-		agg.addTotals(model, pricing.Request{Input: input, Output: output})
-		agg.countSession(model)
-		if input+output > agg.MaxSessionTokens {
-			agg.MaxSessionTokens = input + output
-		}
+		r := pricing.Request{Input: input, Output: output}
+		var tally sessionTally
+		tally.add(model, r)
+		agg.addTotals(model, r)
+		agg.addSession(&tally)
 		return nil
 	})
 }

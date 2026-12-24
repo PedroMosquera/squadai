@@ -2,10 +2,14 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/PedroMosquera/squadai/internal/tokenprofile/session"
 )
 
 func fakeOpenCode(t *testing.T, script string) (argsFile string) {
@@ -40,8 +44,38 @@ func TestRunTokenUsage_IncludesOpenCode_AC_5(t *testing.T) {
 		t.Errorf("report has no OpenCode row:\n%s", out.String())
 	}
 	args, _ := os.ReadFile(argsFile)
-	if got, want := strings.TrimSpace(string(args)), "stats --json --models --project . --days 30"; got != want {
+	if got, want := strings.TrimSpace(string(args)), "stats --standalone --json --models --project . --days 30"; got != want {
 		t.Errorf("opencode args = %q, want %q", got, want)
+	}
+}
+
+func TestRunTokenUsage_MarksLowerBound_AC_5(t *testing.T) {
+	fakeOpenCode(t, `echo '{"sessions":1,"models":[{"model":{"id":"gpt-6.2-sol"},"tokens":{"input":1000000}}]}'`)
+	var out bytes.Buffer
+	if err := RunTokenUsage(nil, &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(out.String(), "≥$"); got != 2 {
+		t.Errorf("report has %d lower-bound costs, want 2 (row and total):\n%s", got, out.String())
+	}
+}
+
+func TestTokenUsageWatch_PipedOutputWarnsOnce_AC_5(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ticks := 0
+	var out bytes.Buffer
+	err := runTokenUsageWatch(ctx, &out, func() (*session.Aggregation, error) {
+		if ticks++; ticks == 3 {
+			cancel()
+		}
+		return &session.Aggregation{Total: session.Usage{TotalTokens: ticks}, Warnings: []string{"OpenCode usage is not included"}}, nil
+	}, time.Millisecond, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(out.String(), "OpenCode usage is not included"); got != 1 {
+		t.Errorf("warning printed %d times, want once:\n%s", got, out.String())
 	}
 }
 
