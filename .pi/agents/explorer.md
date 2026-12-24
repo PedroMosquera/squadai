@@ -8,7 +8,7 @@ tools:
   bash: true
   write: false
   edit: false
-model: anthropic/claude-sonnet-5-5
+model: anthropic/claude-sonnet-5-6
 ---
 
 # Explorer

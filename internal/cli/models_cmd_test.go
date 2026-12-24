@@ -74,6 +74,35 @@ func TestRunModelsList_Human(t *testing.T) {
 	}
 }
 
+func TestRunModelsList_ShowsRetirement_AC_3(t *testing.T) {
+	setupModelsEnv(t)
+	var human, asJSON bytes.Buffer
+	if err := RunModelsList(nil, &human); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(human.String(), "retires 2026-12-11") {
+		t.Errorf("list does not show when gpt-5 retires:\n%s", human.String())
+	}
+	if err := RunModelsList([]string{"--json"}, &asJSON); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(asJSON.String(), `"retires": "2026-12-11"`) {
+		t.Error("JSON list has no retires field")
+	}
+}
+
+func TestDiffCatalog_NoticesRetirementAndLongRate_AC_3(t *testing.T) {
+	row := modelcatalog.Model{Provider: "p", InputPerMTok: 1, OutputPerMTok: 2}
+	local := modelcatalog.FromFile(&modelcatalog.File{SchemaVersion: 1, Updated: "2026-12-01", Models: map[string]modelcatalog.Model{"a": row, "b": row, "c": row}}, "embedded")
+	retired, long := row, row
+	retired.Retires = "2026-12-31"
+	long.LongContext = &modelcatalog.LongContext{OverTokens: 1000, InputPerMTok: 2, OutputPerMTok: 4}
+	d := diffCatalog(local, &modelcatalog.File{SchemaVersion: 1, Updated: "2026-12-24", Models: map[string]modelcatalog.Model{"a": retired, "b": long, "c": row}})
+	if len(d.Changed) != 2 {
+		t.Errorf("changed = %v, want a (retires) and b (long-prompt rate)", d.Changed)
+	}
+}
+
 func TestRunModelsList_JSONWithSourceColumn(t *testing.T) {
 	home, _ := setupModelsEnv(t)
 	// A user override adds a model; the source column must attribute it.
@@ -115,7 +144,7 @@ func TestRunModelsList_AdapterFilter(t *testing.T) {
 	if err := json.Unmarshal(buf.Bytes(), &out); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if out.Tiers["standard"] != "claude-sonnet-5-5" {
+	if out.Tiers["standard"] != "claude-sonnet-5-6" {
 		t.Errorf("claude-code standard tier = %q", out.Tiers["standard"])
 	}
 	for _, r := range out.Models {

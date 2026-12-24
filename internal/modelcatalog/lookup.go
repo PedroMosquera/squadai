@@ -1,6 +1,9 @@
 package modelcatalog
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // Default prompt-cache pricing multipliers, expressed as fractions of the
 // input rate. Providers commonly charge ~10% of the input rate for cache
@@ -29,42 +32,33 @@ func Normalize(model string) string {
 	return model
 }
 
-// Resolve finds the catalog row for model using exact-then-longest-prefix
-// matching over canonical IDs and aliases. Exact matches always win, so a
-// current-generation ID (claude-sonnet-4-6) can never be captured by a
-// shorter legacy row (claude-sonnet-4). Prefix matches pick the longest
-// matching ID/alias.
+// snapshotSuffix is what a provider or harness appends to an ID without
+// changing which model it names: a release date, a channel, or Claude Code's
+// [1m] context marker.
+var snapshotSuffix = regexp.MustCompile(`^(?:[-@]\d{8}|-\d{4}-\d{2}-\d{2}|-latest|-preview(?:-\d{2}-\d{2,4})?)?(?:\[1m\])?$`)
+
+// Resolve finds the catalog row for model: an exact ID or alias, else the row
+// whose ID or alias plus a snapshot suffix spells the name. Any other name is
+// unknown, because a newer model is rarely priced like the one it extends.
 func (c *Catalog) Resolve(model string) (id string, m Model, ok bool) {
 	name := Normalize(model)
-	if name == "" {
-		return "", Model{}, false
-	}
-
-	// Exact match: canonical ID first, then alias.
 	if m, ok := c.models[name]; ok {
 		return name, m, true
 	}
 	if canonical, ok := c.aliases[name]; ok {
 		return canonical, c.models[canonical], true
 	}
-
-	// Longest-prefix match over IDs and aliases.
-	best := ""
-	bestID := ""
 	for id := range c.models {
-		if strings.HasPrefix(name, id) && len(id) > len(best) {
-			best, bestID = id, id
+		if rest, ok := strings.CutPrefix(name, id); ok && snapshotSuffix.MatchString(rest) {
+			return id, c.models[id], true
 		}
 	}
 	for alias, canonical := range c.aliases {
-		if strings.HasPrefix(name, alias) && len(alias) > len(best) {
-			best, bestID = alias, canonical
+		if rest, ok := strings.CutPrefix(name, alias); ok && snapshotSuffix.MatchString(rest) {
+			return canonical, c.models[canonical], true
 		}
 	}
-	if bestID == "" {
-		return "", Model{}, false
-	}
-	return bestID, c.models[bestID], true
+	return "", Model{}, false
 }
 
 // Known reports whether model resolves to a catalog row.
@@ -91,6 +85,19 @@ func (c *Catalog) Pricing(model string) (Price, bool) {
 	}
 	if p.CacheWriteMultiplier == 0 {
 		p.CacheWriteMultiplier = DefaultCacheWriteMultiplier
+	}
+	return p, true
+}
+
+// RequestPrice is Pricing for a single request with the given prompt size,
+// which decides whether the model's long-context rate applies.
+func (c *Catalog) RequestPrice(model string, promptTokens int) (Price, bool) {
+	p, ok := c.Pricing(model)
+	if !ok {
+		return Price{}, false
+	}
+	if _, m, _ := c.Resolve(model); m.LongContext != nil && promptTokens > m.LongContext.OverTokens {
+		p.InputPerMTok, p.OutputPerMTok = m.LongContext.InputPerMTok, m.LongContext.OutputPerMTok
 	}
 	return p, true
 }

@@ -26,7 +26,7 @@ func writeModelsOverride(t *testing.T, dir, content string) {
 	}
 }
 
-func TestCheckModelsCatalogFreshness_FakeClock(t *testing.T) {
+func TestCheckModelsCatalogFreshness_AC_7(t *testing.T) {
 	home := t.TempDir()
 	project := t.TempDir()
 	// Pin the catalog date via a user override so the test is independent
@@ -40,8 +40,8 @@ func TestCheckModelsCatalogFreshness_FakeClock(t *testing.T) {
 		want CheckStatus
 	}{
 		{"fresh at 30 days", updated.AddDate(0, 0, 30), CheckPass},
-		{"fresh at 119 days", updated.AddDate(0, 0, 119), CheckPass},
-		{"stale at 121 days", updated.AddDate(0, 0, 121), CheckWarn},
+		{"fresh at 44 days", updated.AddDate(0, 0, 44), CheckPass},
+		{"stale at 46 days", updated.AddDate(0, 0, 46), CheckWarn},
 		{"stale at 2 years", updated.AddDate(2, 0, 0), CheckWarn},
 	}
 	for _, tc := range cases {
@@ -126,6 +126,36 @@ func TestCheckModelsKnown(t *testing.T) {
 			}
 			if tc.wantMsg != "" && !strings.Contains(r.Message, tc.wantMsg) {
 				t.Errorf("message %q missing %q", r.Message, tc.wantMsg)
+			}
+		})
+	}
+}
+
+func TestCheckModelsKnown_RetiredPin_AC_3(t *testing.T) {
+	cases := []struct {
+		name, model, wantIn string
+		now                 time.Time
+		want                CheckStatus
+	}{
+		{"already retired", "gpt-5-mini", "2026-12-11", time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC), CheckWarn},
+		{"retires within 60 days", "claude-opus-4-5", "2027-01-22", time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC), CheckWarn},
+		{"retirement far away", "claude-opus-4-5", "", time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), CheckPass},
+		{"current", "claude-opus-5-6", "", time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC), CheckPass},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			project := t.TempDir()
+			dir := filepath.Join(project, ".squadai")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			doc := `{"version":1,"models":{"profiles":{"p":{"tier":"premium","adapters":{"claude-code":"` + tc.model + `"}}}}}`
+			if err := os.WriteFile(filepath.Join(dir, "project.json"), []byte(doc), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			r := modelsDoctor(t, t.TempDir(), project, tc.now).checkModelsKnown()
+			if r.Status != tc.want || !strings.Contains(r.Message, tc.wantIn) {
+				t.Errorf("status=%s message=%q, want %s mentioning %q", r.Status, r.Message, tc.want, tc.wantIn)
 			}
 		})
 	}

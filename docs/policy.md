@@ -79,7 +79,7 @@ Entries are globs matched against the whole value: `*` matches any run of charac
 | `mcp_servers.names` | The server name. |
 | `mcp_servers.commands` | The full command line of a stdio server: command and args joined by single spaces. Remote servers are not checked by this list. |
 | `mcp_servers.urls` | The URL of a remote server. Stdio servers are not checked by this list. |
-| `models` | Concrete model IDs: `model` on custom agents and commands, and the model each team role resolves to for every enabled agent that writes agent files (OpenCode and Pi use provider-qualified IDs such as `anthropic/claude-sonnet-5-5`). |
+| `models` | Concrete model IDs: `model` on custom agents and commands, and the model each team role resolves to for every enabled agent that writes agent files (OpenCode and Pi use provider-qualified IDs such as `anthropic/claude-sonnet-5-6`). |
 | `hook_commands` | Every hook command string. |
 | `plugin_sources` | The marketplace of each enabled plugin (the part after `@` in `plugin_id`, or in an `enabledPlugins` key). When a declaration sets `marketplace`, its location is checked too: `github.com/<repo>` for a `github` source, otherwise its `url` or `path`. This stops an allowed marketplace name from being pointed at another repository. A `package` plugin is checked by where its package comes from: `npm:<name>` for npm (match a scope with `npm:@example-org/*`) and `<host>/<repo>` for git, the same form as a `github` marketplace, so `github.com/example-org/*` covers both. Bundled plugins without a `plugin_id` are not checked. |
 
