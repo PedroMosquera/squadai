@@ -286,7 +286,7 @@ Or edit `project.json`:
 
 ### How apply writes plugins
 
-A plugin declaration delegates installation to the agent. SquadAI writes the declaration into the agent's own config and never downloads plugin content or touches the network during apply.
+SquadAI writes the declaration into the agent's own config and never downloads plugin content or touches the network during apply. Installing is left to the agent.
 
 For `claude_plugin`, `apply` writes into the project's `.claude/settings.json` (enable the `plugins` component):
 
@@ -311,7 +311,13 @@ For `claude_plugin`, `apply` writes into the project's `.claude/settings.json` (
 
 SquadAI owns individual entries, not the two maps. Plugins and marketplaces you add by hand stay as they are, and removing a declaration removes only the entry SquadAI wrote. If you already set a declared plugin to a different value (for example `false`), apply reports a conflict instead of overwriting it.
 
-Claude Code does the rest. It registers a declared marketplace once you accept the folder trust prompt. A plugin stored inside that marketplace loads from there. A plugin whose marketplace entry points at an external source still has to be installed by each user (`claude plugin install <plugin>@<marketplace> --scope project`). To opt out of a project plugin locally, set it to `false` in `.claude/settings.local.json`.
+Declaring a plugin does not install it. Claude Code registers a declared marketplace once you accept the folder trust prompt, but since 2.1.349 interactive sessions do not load an uninstalled plugin from a project's `enabledPlugins`. Each teammate runs this once per plugin:
+
+```bash
+claude plugin install <plugin>@<marketplace> --scope project
+```
+
+`apply` prints those commands when it writes the declarations. To opt out of a project plugin locally, set it to `false` in `.claude/settings.local.json`.
 
 Other agents have their own plugin systems, and a Claude plugin cannot be loaded by them, so `claude_plugin` declarations write nothing for them. Pi and OpenCode load plugins as packages instead, declared with `install_method: "package"`:
 
