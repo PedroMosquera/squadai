@@ -17,7 +17,7 @@ const budgetHookWindow = 24 * time.Hour
 
 // ccusageTimeout stays under the 10s hook timeout so a slow ccusage ends in
 // the fail-open path instead of a hook timeout.
-const ccusageTimeout = 8 * time.Second
+var ccusageTimeout = 8 * time.Second
 
 // harnessUsage returns the last 24h of usage as the harness recorded it, with
 // MaxSessionTokens set to the current session: inside a session the session
@@ -74,7 +74,11 @@ func codexUsageFromCcusage(in budgetHookInput) *session.Aggregation {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), ccusageTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "codex", "session", "--json", "--offline").Output()
+	cmd := exec.CommandContext(ctx, bin, "codex", "session", "--json", "--offline")
+	// The npm bin is a launcher: killing it leaves the native child holding
+	// stdout, and Output would wait for that child to exit.
+	cmd.WaitDelay = 500 * time.Millisecond
+	out, err := cmd.Output()
 	if err != nil {
 		return nil
 	}
