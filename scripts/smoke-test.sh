@@ -50,7 +50,7 @@ assert_file_contains() {
 }
 
 assert_output_contains() {
-  if echo "$1" | grep -q "$2"; then
+  if grep -q "$2" <<<"$1"; then
     pass "$3"
   else
     fail "$3 — expected '$2' in output"
