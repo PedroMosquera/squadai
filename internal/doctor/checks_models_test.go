@@ -160,3 +160,18 @@ func TestCheckModelsKnown_RetiredPin_AC_3(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckModelsKnown_AgentAndCommandPins_AC_3(t *testing.T) {
+	project := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(project, ".squadai"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	doc := `{"version":1,"agents":{"reviewer":{"description":"d","model":"gpt-5-mini"}},"commands":{"go":{"description":"d","model":"gpt-6.2-soll"}}}`
+	if err := os.WriteFile(filepath.Join(project, ".squadai", "project.json"), []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := modelsDoctor(t, t.TempDir(), project, time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)).checkModelsKnown()
+	if r.Status != CheckWarn || !strings.Contains(r.Message, "gpt-5-mini (2026-12-11)") || !strings.Contains(r.Message, "gpt-6.2-soll") {
+		t.Errorf("status=%s message=%q, want a warning naming the retired agent model and the unknown command model", r.Status, r.Message)
+	}
+}

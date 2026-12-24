@@ -38,7 +38,7 @@ func Normalize(model string) string {
 var snapshotSuffix = regexp.MustCompile(`^(?:[-@]\d{8}|-\d{4}-\d{2}-\d{2}|-latest|-preview(?:-\d{2}-\d{2,4})?)?(?:\[1m\])?$`)
 
 // Resolve finds the catalog row for model: an exact ID or alias, else the row
-// whose ID or alias plus a snapshot suffix spells the name. Any other name is
+// with the longest ID or alias that a snapshot suffix completes. Any other name is
 // unknown, because a newer model is rarely priced like the one it extends.
 func (c *Catalog) Resolve(model string) (id string, m Model, ok bool) {
 	name := Normalize(model)
@@ -48,17 +48,19 @@ func (c *Catalog) Resolve(model string) (id string, m Model, ok bool) {
 	if canonical, ok := c.aliases[name]; ok {
 		return canonical, c.models[canonical], true
 	}
-	for id := range c.models {
-		if rest, ok := strings.CutPrefix(name, id); ok && snapshotSuffix.MatchString(rest) {
-			return id, c.models[id], true
+	longest := ""
+	consider := func(known, canonical string) {
+		if rest, ok := strings.CutPrefix(name, known); ok && len(known) > len(longest) && snapshotSuffix.MatchString(rest) {
+			longest, id = known, canonical
 		}
+	}
+	for known := range c.models {
+		consider(known, known)
 	}
 	for alias, canonical := range c.aliases {
-		if rest, ok := strings.CutPrefix(name, alias); ok && snapshotSuffix.MatchString(rest) {
-			return canonical, c.models[canonical], true
-		}
+		consider(alias, canonical)
 	}
-	return "", Model{}, false
+	return id, c.models[id], id != ""
 }
 
 // Known reports whether model resolves to a catalog row.
