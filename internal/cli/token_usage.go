@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -207,7 +208,12 @@ func openCodeStats(projectDir string) func(days int) ([]byte, error) {
 		cmd.Dir = projectDir
 		// Killing a launcher script leaves its child holding stdout.
 		cmd.WaitDelay = 500 * time.Millisecond
-		return cmd.Output()
+		out, err := cmd.Output()
+		if errors.Is(err, exec.ErrWaitDelay) {
+			// The command itself succeeded, only its child kept stdout open.
+			err = nil
+		}
+		return out, err
 	}
 }
 

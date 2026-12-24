@@ -125,16 +125,32 @@ func TestRunTokenUsage_WarnsWhenOpenCodeUnreadable_AC_5(t *testing.T) {
 }
 
 func TestOpenCodeStats_ChildHoldingStdoutDoesNotOutliveTimeout_AC_5(t *testing.T) {
-	fakeOpenCode(t, "/bin/sleep 6 &\nwait")
+	started := filepath.Join(t.TempDir(), "started")
+	fakeOpenCode(t, "/bin/sleep 8 &\necho > '"+started+"'\nwait")
 	timeout := openCodeStatsTimeout
-	openCodeStatsTimeout = 200 * time.Millisecond
+	openCodeStatsTimeout = 2 * time.Second
 	t.Cleanup(func() { openCodeStatsTimeout = timeout })
 	start := time.Now()
 	if _, err := openCodeStats(".")(7); err == nil {
 		t.Error("want an error from a command that never answered")
 	}
-	if elapsed := time.Since(start); elapsed > 3*time.Second {
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Errorf("took %v with a %v timeout", elapsed, openCodeStatsTimeout)
+	}
+	if _, err := os.Stat(started); err != nil {
+		t.Fatalf("the command was killed before its child started, so this proves nothing: %v", err)
+	}
+}
+
+func TestOpenCodeStats_KeepsAnAnswerWhoseChildHoldsStdout_AC_5(t *testing.T) {
+	fakeOpenCode(t, "/bin/sleep 8 &\necho '{\"sessions\":1}'")
+	start := time.Now()
+	out, err := openCodeStats(".")(7)
+	if err != nil || strings.TrimSpace(string(out)) != `{"sessions":1}` {
+		t.Errorf("got %q (%v), want the complete answer", out, err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("waited %v for the child", elapsed)
 	}
 }
 

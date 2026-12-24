@@ -37,20 +37,26 @@ func seedClaudeResponses(t *testing.T, home, project string, tokensAt map[time.D
 	return string(data)
 }
 
+func seedOldSubAgent(t *testing.T, home, project string, age time.Duration, tokens int) {
+	t.Helper()
+	file := filepath.Join(home, ".claude", "projects", session.ClaudeProjectSlug(project), "s", "subagents", "agent-1.jsonl")
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	line := fmt.Sprintf(`{"type":"assistant","message":{"id":"sub","model":"claude-opus-5-6","usage":{"input_tokens":%d}}}`, tokens)
+	if err := os.WriteFile(file, []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-age)
+	if err := os.Chtimes(file, old, old); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestBudgets_HookAndReportAgreeOnALongSession_AC_4(t *testing.T) {
 	home, project := seedUsageProject(t, map[string]any{"session_token_budget": 1000, "enforcement": "block"})
 	payload := seedClaudeResponses(t, home, project, map[time.Duration]int{72 * time.Hour: 300, time.Hour: 100})
-	agent := filepath.Join(home, ".claude", "projects", session.ClaudeProjectSlug(project), "s", "subagents", "agent-1.jsonl")
-	if err := os.MkdirAll(filepath.Dir(agent), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(agent, []byte(`{"type":"assistant","message":{"id":"sub","model":"claude-opus-5-6","usage":{"input_tokens":700}}}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	old := time.Now().Add(-48 * time.Hour)
-	if err := os.Chtimes(agent, old, old); err != nil {
-		t.Fatal(err)
-	}
+	seedOldSubAgent(t, home, project, 48*time.Hour, 700)
 	if _, code, err := runHarnessHook(t, "claude", "PreToolUse", payload); code != exitcode.HookBlock {
 		t.Errorf("hook: code %d (%v), want a block", code, err)
 	}
@@ -58,6 +64,35 @@ func TestBudgets_HookAndReportAgreeOnALongSession_AC_4(t *testing.T) {
 	var ae *exitcode.AppError
 	if err := RunTokenUsage([]string{"--against-budget"}, &out); !errors.As(err, &ae) || ae.Code != exitcode.Budget {
 		t.Errorf("token-usage --against-budget passed the session the hook blocks:\n%s", out.String())
+	}
+}
+
+func TestBudgetHook_WithoutTranscriptPathUsesTheLargestSession_AC_4(t *testing.T) {
+	home, project := seedUsageProject(t, map[string]any{"session_token_budget": 1000, "enforcement": "block"})
+	seedClaudeResponses(t, home, project, map[time.Duration]int{time.Hour: 1500})
+	payload, err := json.Marshal(map[string]any{"cwd": project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, code, err := runHarnessHook(t, "claude", "PreToolUse", string(payload)); code != exitcode.HookBlock {
+		t.Errorf("code %d (%v), want a block", code, err)
+	}
+}
+
+func TestRunTokenUsage_SizesSessionsFromTheirStart_AC_4(t *testing.T) {
+	home, project := seedUsageProject(t, nil)
+	seedClaudeResponses(t, home, project, map[time.Duration]int{240 * time.Hour: 300, time.Hour: 100})
+	seedOldSubAgent(t, home, project, 240*time.Hour, 700)
+	var out bytes.Buffer
+	if err := RunTokenUsage([]string{"--json", "--since=7d"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	var got session.Aggregation
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.MaxSessionTokens != 1100 || got.Total.TotalTokens != 100 {
+		t.Errorf("largest session %d, total %d, want 1100 and 100", got.MaxSessionTokens, got.Total.TotalTokens)
 	}
 }
 
