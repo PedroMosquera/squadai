@@ -38,7 +38,7 @@ var roleColors = map[string]string{
 //   - skills:   passed through as-is when present
 //   - maxTurns: derived from max_turns field when present
 //   - memory:   explicit file path list when present; falls back to memoryScope string
-//   - effort:   passed through when present
+//   - effort:   passed through when present; "normal" becomes "medium"
 func TranslateFrontmatter(content, role, memoryScope string) (string, error) {
 	fm, body, err := splitFrontmatter(content)
 	if err != nil {
@@ -97,8 +97,11 @@ func TranslateFrontmatter(content, role, memoryScope string) (string, error) {
 		b.WriteString(fmt.Sprintf("memory: %s\n", memoryScope))
 	}
 
-	// effort — pass through when present
 	if effort, ok := parsed.fields["effort"]; ok && effort != "" {
+		// Claude Code has no "normal" level, but existing project.json files may.
+		if effort == "normal" {
+			effort = "medium"
+		}
 		b.WriteString(fmt.Sprintf("effort: %s\n", effort))
 	}
 

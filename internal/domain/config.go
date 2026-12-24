@@ -262,7 +262,7 @@ type AgentDef struct {
 	// Claude Code only; ignored for other adapters.
 	Memory []string `json:"memory,omitempty"`
 
-	// Effort sets the reasoning budget: "low", "normal", or "high".
+	// Effort sets the reasoning budget: "low", "medium", "high", "xhigh" or "max".
 	// Claude Code only; ignored for other adapters.
 	Effort string `json:"effort,omitempty"`
 }
