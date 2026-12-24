@@ -33,24 +33,29 @@ type sourceModel struct {
 	ToolCall    bool   `json:"tool_call"`
 	ReleaseDate string `json:"release_date"`
 	Status      string `json:"status"`
-	Cost        struct {
+	Limit       struct {
+		Context float64 `json:"context"`
+	} `json:"limit"`
+	Cost struct {
 		rate
-		Tiers []struct {
+		CacheRead float64 `json:"cache_read"`
+		Tiers     []struct {
 			rate
 			Tier struct {
-				Type string `json:"type"`
+				Type string  `json:"type"`
+				Size float64 `json:"size"`
 			} `json:"tier"`
 		} `json:"tiers"`
 	} `json:"cost"`
 }
 
-func (m sourceModel) longRate() *rate {
+func (m sourceModel) longRate() (r *rate, over float64) {
 	for _, t := range m.Cost.Tiers {
 		if t.Tier.Type == "context" {
-			return &t.rate
+			return &t.rate, t.Tier.Size
 		}
 	}
-	return nil
+	return nil, 0
 }
 
 func (r *rate) String() string {
@@ -60,13 +65,14 @@ func (r *rate) String() string {
 	return fmt.Sprintf("%g/%g", r.Input, r.Output)
 }
 
-// near allows 10%, because some providers bill in another currency and
+// within allows 10%, because some providers bill in another currency and
 // models.dev converts it.
+func within(x, y float64) bool { return math.Abs(x-y) <= 0.1*math.Max(x, y) }
+
 func near(a, b *rate) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	within := func(x, y float64) bool { return math.Abs(x-y) <= 0.1*math.Max(x, y) }
 	return within(a.Input, b.Input) && within(a.Output, b.Output)
 }
 
@@ -82,7 +88,14 @@ func drift(f *modelcatalog.File, source []byte) ([]string, error) {
 		return nil, fmt.Errorf("catalog updated date: %w", err)
 	}
 
+	known := modelcatalog.FromFile(f, modelcatalog.SourceEmbedded)
 	var out []string
+	// compare skips a value models.dev does not give.
+	compare := func(id, what string, catalog, source float64) {
+		if source != 0 && !within(catalog, source) {
+			out = append(out, fmt.Sprintf("`%s`: %s: catalog %.10g, models.dev %.10g", id, what, catalog, source))
+		}
+	}
 	tracked := map[string]bool{}
 	for id, m := range f.Models {
 		if len(providers[m.Provider].Models) == 0 {
@@ -103,16 +116,21 @@ func drift(f *modelcatalog.File, source []byte) ([]string, error) {
 		if base := (&rate{m.InputPerMTok, m.OutputPerMTok}); !near(base, &src.Cost.rate) {
 			out = append(out, fmt.Sprintf("`%s`: catalog %s, models.dev %s", id, base, &src.Cost.rate))
 		}
+		price, _ := known.Pricing(id)
+		compare(id, "cache read rate", price.InputPerMTok*price.CacheReadMultiplier, src.Cost.CacheRead)
+		compare(id, "context window", float64(m.ContextWindow), src.Limit.Context)
+
 		var long *rate
+		srcLong, srcOver := src.longRate()
 		if m.LongContext != nil {
 			long = &rate{m.LongContext.InputPerMTok, m.LongContext.OutputPerMTok}
+			compare(id, "long-prompt threshold", float64(m.LongContext.OverTokens), srcOver)
 		}
-		if !near(long, src.longRate()) {
-			out = append(out, fmt.Sprintf("`%s`: long-prompt rate: catalog %s, models.dev %s", id, long, src.longRate()))
+		if !near(long, srcLong) {
+			out = append(out, fmt.Sprintf("`%s`: long-prompt rate: catalog %s, models.dev %s", id, long, srcLong))
 		}
 	}
 
-	known := modelcatalog.FromFile(f, modelcatalog.SourceEmbedded)
 	for provider := range tracked {
 		for id, m := range providers[provider].Models {
 			released, err := time.Parse("2006-01-02", m.ReleaseDate)
