@@ -95,7 +95,7 @@ func (i *Installer) detectConflicts(action domain.PlannedAction, projectDir stri
 		return nil, fmt.Errorf("read managed keys: %w", err)
 	}
 
-	_, merges, _, mergeErr := fileutil.MergeJSON(existing, incoming, managedKeys)
+	_, merges, _, mergeErr := fileutil.MergeJSON(existing, incoming, managedKeys, nil)
 	if mergeErr != nil {
 		return nil, mergeErr
 	}

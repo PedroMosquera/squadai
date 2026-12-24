@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"sort"
 )
 
@@ -21,14 +22,16 @@ type MergeConflict struct {
 // desired document, respecting user-wins semantics for any key SquadAI does
 // not own. Ownership is tracked via `managed`, the list of keys SquadAI
 // previously wrote for this file (read from the .squadai/managed.json sidecar
-// by the caller).
+// by the caller). `overrides` lists keys the user agreed to have overwritten;
+// it only decides conflicts and never claims a key that needed no change.
 //
 // Per-key behavior:
 //   - Absent from existing            → written; key added to newlyManaged.
 //   - Present AND in managed          → overwritten; key added to newlyManaged.
 //   - Present, not managed, identical → kept; key NOT added to newlyManaged,
 //     because the user wrote it and removal deletes every managed key.
-//   - Present, not managed, different → existing kept; emitted as MergeConflict;
+//   - Present, in overrides, different → overwritten; key added to newlyManaged.
+//   - Present, in neither, different  → existing kept; emitted as MergeConflict;
 //     key NOT added to newlyManaged.
 //
 // Keys only in existing are always kept untouched.
@@ -43,15 +46,10 @@ type MergeConflict struct {
 // err is reserved for future use (deep-merge failure modes) and is currently
 // always nil. It stays in the signature so callers can adopt richer semantics
 // without another API break.
-func MergeJSON(existing, incoming map[string]any, managed []string) (merged map[string]any, conflicts []MergeConflict, newlyManaged []string, err error) {
+func MergeJSON(existing, incoming map[string]any, managed, overrides []string) (merged map[string]any, conflicts []MergeConflict, newlyManaged []string, err error) {
 	// Both nil: nothing to merge, nothing to claim.
 	if existing == nil && incoming == nil {
 		return nil, nil, nil, nil
-	}
-
-	managedSet := make(map[string]bool, len(managed))
-	for _, k := range managed {
-		managedSet[k] = true
 	}
 
 	// Start from a shallow copy of existing so keys only in existing survive.
@@ -71,11 +69,15 @@ func MergeJSON(existing, incoming map[string]any, managed []string) (merged map[
 			merged[k] = incomingVal
 			claimed[k] = true
 
-		case managedSet[k]:
+		case slices.Contains(managed, k):
 			merged[k] = incomingVal
 			claimed[k] = true
 
 		case reflect.DeepEqual(existingVal, incomingVal):
+
+		case slices.Contains(overrides, k):
+			merged[k] = incomingVal
+			claimed[k] = true
 
 		default:
 			conflicts = append(conflicts, MergeConflict{
@@ -135,28 +137,7 @@ func MergeAndWriteJSON(path string, incoming map[string]any, managedKeys, overri
 		return MergeAndWriteResult{}, fmt.Errorf("read existing: %w", err)
 	}
 
-	// Fold overrides into the managed set so MergeJSON treats them as
-	// already-owned keys and overwrites without producing a conflict.
-	// Dedup via a set so callers can pass either list without worry.
-	effectiveManaged := managedKeys
-	if len(overrides) > 0 {
-		seen := make(map[string]bool, len(managedKeys)+len(overrides))
-		effectiveManaged = make([]string, 0, len(managedKeys)+len(overrides))
-		for _, k := range managedKeys {
-			if !seen[k] {
-				seen[k] = true
-				effectiveManaged = append(effectiveManaged, k)
-			}
-		}
-		for _, k := range overrides {
-			if !seen[k] {
-				seen[k] = true
-				effectiveManaged = append(effectiveManaged, k)
-			}
-		}
-	}
-
-	merged, conflicts, newlyManaged, err := MergeJSON(existing, incoming, effectiveManaged)
+	merged, conflicts, newlyManaged, err := MergeJSON(existing, incoming, managedKeys, overrides)
 	if err != nil {
 		return MergeAndWriteResult{}, err
 	}

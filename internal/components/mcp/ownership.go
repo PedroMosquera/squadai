@@ -5,8 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
-	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
@@ -104,18 +104,11 @@ func (i *Installer) mergeServers(agent domain.AgentID, path, projectDir string, 
 		return serverMerge{}, err
 	}
 
-	overrideAll := false
-	for _, k := range overrides {
-		switch {
-		case k == rootKey:
-			overrideAll = true
-		case strings.HasPrefix(k, rootKey+"."):
-			owned[strings.TrimPrefix(k, rootKey+".")] = true
-		}
-	}
-	if overrideAll {
-		for n := range desired {
-			owned[n] = true
+	overrideAll := slices.Contains(overrides, rootKey)
+	var consented []string
+	for n := range desired {
+		if overrideAll || slices.Contains(overrides, serverKey(rootKey, n)) {
+			consented = append(consented, n)
 		}
 	}
 
@@ -131,7 +124,7 @@ func (i *Installer) mergeServers(agent domain.AgentID, path, projectDir string, 
 	for n := range owned {
 		ownedList = append(ownedList, n)
 	}
-	merged, conflicts, claimed, err := fileutil.MergeJSON(current, desired, ownedList)
+	merged, conflicts, claimed, err := fileutil.MergeJSON(current, desired, ownedList, consented)
 	if err != nil {
 		return serverMerge{}, err
 	}
