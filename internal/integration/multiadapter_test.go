@@ -701,7 +701,6 @@ func TestMultiAdapter_Windsurf_NodeReact_MCPFormat(t *testing.T) {
 		t.Fatal("Windsurf/NodeReact/MCPFormat: apply should succeed")
 	}
 
-	// Windsurf uses MCPConfigFile strategy: .devin/mcp_config.json with "mcpServers" key.
 	mcpJSON := filepath.Join(dir, ".devin", "mcp_config.json")
 	assertFileExists(t, mcpJSON, "Windsurf/NodeReact: .devin/mcp_config.json")
 	assertJSONKey(t, mcpJSON, "mcpServers", "Windsurf/NodeReact: .devin/mcp_config.json has 'mcpServers' key")

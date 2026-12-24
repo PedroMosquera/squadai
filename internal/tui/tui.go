@@ -1352,9 +1352,9 @@ func agentDisplayName(id domain.AgentID) string {
 	case domain.AgentVSCodeCopilot:
 		return "VS Code Copilot"
 	case domain.AgentCursor:
-		return "Cursor"
+		return "Grok Build (Cursor)"
 	case domain.AgentWindsurf:
-		return "Windsurf"
+		return "Devin Desktop (Windsurf)"
 	case domain.AgentPi:
 		return "Pi"
 	case domain.AgentCodex:

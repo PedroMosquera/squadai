@@ -591,7 +591,7 @@ func TestPlanApplyVerify_CoBrandedAgents(t *testing.T) {
 		tag     string
 	}{
 		{"claude", claude.New(), "x Claude Code"},
-		{"cursor", cursor.New(), "x Cursor"},
+		{"cursor", cursor.New(), "x Grok Build (Cursor)"},
 		{"opencode", opencode.New(), ""},
 		{"pi", pi.New(), "x Pi"},
 	}

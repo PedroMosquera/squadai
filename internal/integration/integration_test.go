@@ -1445,7 +1445,6 @@ func TestMCPInstallation_Windsurf_MCPConfigFile(t *testing.T) {
 		t.Fatal("apply should succeed")
 	}
 
-	// .devin/mcp_config.json must exist with mcpServers key.
 	mcpJSON := filepath.Join(project, ".devin", "mcp_config.json")
 	assertFileExists(t, mcpJSON, "MCP/Windsurf: .devin/mcp_config.json")
 	assertJSONKey(t, mcpJSON, "mcpServers", "MCP/Windsurf: has 'mcpServers' key")

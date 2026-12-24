@@ -74,7 +74,6 @@ type Adapter interface {
 	MCPRootKey() string
 
 	// MCPURLKey returns the JSON field name for remote server URLs.
-	// e.g. "url".
 	MCPURLKey() string
 
 	// MCPConfigPath returns the full path to the project-level MCP config file.

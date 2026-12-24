@@ -1,6 +1,6 @@
 # Conventional Development Workflow
 
-> Windsurf workflow for Conventional methodology. Each phase below represents a step in the development pipeline.
+> Devin Desktop (Windsurf) workflow for Conventional methodology. Each phase below represents a step in the development pipeline.
 
 ## Phase 1: Implementation
 
