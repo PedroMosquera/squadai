@@ -122,7 +122,6 @@ func (i *Installer) mergePackages(agent domain.AgentID, path, key, projectDir st
 			continue
 		case !wanted || placed[id]:
 		case isString && s == w:
-			m.owned = append(m.owned, w)
 			placed[id] = true
 		default:
 			m.conflicts = append(m.conflicts, fileutil.MergeConflict{Key: key + "." + id, UserValue: e, IncomingValue: w})
