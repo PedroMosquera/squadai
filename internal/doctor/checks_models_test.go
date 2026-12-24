@@ -189,3 +189,18 @@ func TestCheckModelsKnown_ShortNamesAreNotUnknown_AC_3(t *testing.T) {
 		t.Errorf("status=%s message=%q, want pass: Claude Code resolves these names itself", r.Status, r.Message)
 	}
 }
+
+func TestCheckModelsKnown_TyposWithoutADigitAreReported_AC_3(t *testing.T) {
+	project := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(project, ".squadai"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	doc := `{"version":1,"models":{"profiles":{"p":{"tier":"premium","adapters":{"opencode":"google/gemini-heluim","cursor":"sonnet"}}}},"agents":{"a":{"description":"d","model":"sonet"}}}`
+	if err := os.WriteFile(filepath.Join(project, ".squadai", "project.json"), []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := modelsDoctor(t, t.TempDir(), project, time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)).checkModelsKnown()
+	if want := "3 configured model(s) unknown to the catalog: google/gemini-heluim, sonet, sonnet"; r.Status != CheckWarn || r.Message != want {
+		t.Errorf("status=%s message=%q, want a warning %q", r.Status, r.Message, want)
+	}
+}
