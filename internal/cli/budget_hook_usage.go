@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/tokenprofile/session"
 )
 
@@ -19,36 +20,38 @@ const budgetHookWindow = 24 * time.Hour
 // in the fail-open path, because under block a hook timeout refuses the call.
 var ccusageTimeout = 5 * time.Second
 
-// harnessUsage returns the last 24h of usage as the harness recorded it, with
-// MaxSessionTokens set to the current session: inside a session the session
-// budget means this session, not the largest one of the day, which would lock
-// every new session after one big one. A nil result with no error means the
-// harness has no usage source on this machine.
-func harnessUsage(harness, homeDir, projectDir string, in budgetHookInput) (*session.Aggregation, error) {
+// harnessUsage returns the harness's own usage that the budgets in usage need:
+// its last 24h in this project for the daily one, and MaxSessionTokens set to
+// the current session for the session one. Inside a session the session budget
+// means this session, not the largest one of the day, which would lock every new
+// session after one big one. nil means the harness has no usage source on this
+// machine.
+func harnessUsage(harness, homeDir, projectDir string, usage domain.UsageConfig, in budgetHookInput) *session.Aggregation {
+	var daily func() *session.Aggregation
+	var sessionTokens func(path string) int
 	switch harness {
+	case "codex":
+		return codexUsageFromCcusage(in)
 	case "pi":
 		dir := session.PiSessionDir(homeDir, projectDir)
 		if in.TranscriptPath != "" {
 			// The session file's own directory also covers --session-dir.
 			dir = filepath.Dir(in.TranscriptPath)
 		}
-		agg := session.PiUsage(dir, budgetHookWindow)
-		if in.TranscriptPath != "" {
-			agg.MaxSessionTokens = session.PiSessionTokens(in.TranscriptPath)
-		}
-		return agg, nil
-	case "codex":
-		return codexUsageFromCcusage(in), nil
+		daily = func() *session.Aggregation { return session.PiUsage(dir, budgetHookWindow) }
+		sessionTokens = session.PiSessionTokens
 	default:
-		agg, err := session.Aggregate(homeDir, session.AggregateOptions{Since: budgetHookWindow, ProjectDir: projectDir})
-		if err != nil {
-			return nil, err
-		}
-		if in.TranscriptPath != "" {
-			agg.MaxSessionTokens = session.ClaudeTranscriptTokens(in.TranscriptPath)
-		}
-		return agg, nil
+		daily = func() *session.Aggregation { return session.ClaudeUsage(homeDir, projectDir, budgetHookWindow) }
+		sessionTokens = session.ClaudeTranscriptTokens
 	}
+	agg := &session.Aggregation{}
+	if usage.DailyTokenBudget > 0 || in.TranscriptPath == "" {
+		agg = daily()
+	}
+	if usage.SessionTokenBudget > 0 && in.TranscriptPath != "" {
+		agg.MaxSessionTokens = sessionTokens(in.TranscriptPath)
+	}
+	return agg
 }
 
 // ccusageCodexSessions is the subset of `ccusage codex session --json` that

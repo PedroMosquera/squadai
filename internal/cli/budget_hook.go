@@ -97,10 +97,7 @@ func RunBudgetHook(args []string, stdin io.Reader, stdout io.Writer) error {
 		return nil
 	}
 
-	daily, err := harnessUsage(harness, homeDir, projectDir, in)
-	if err != nil {
-		return fmt.Errorf("budget-hook: aggregate usage: %w", err)
-	}
+	daily := harnessUsage(harness, homeDir, projectDir, usage, in)
 	if daily == nil {
 		return warnNoUsageSourceOnce(stdout, harness, in.SessionID)
 	}

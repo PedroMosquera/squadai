@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/PedroMosquera/squadai/internal/tokenprofile/pricing"
@@ -76,14 +77,16 @@ type claudeResponse struct {
 	sessions []string
 	model    string
 	usage    pricing.Request
+	inWindow bool
 }
 
-func (rs *claudeResponses) record(id, session, model string, usage pricing.Request) {
+func (rs *claudeResponses) record(id, session, model string, usage pricing.Request, inWindow bool) {
 	if i, ok := rs.byID[id]; ok {
 		r := &rs.list[i]
 		if usage.Output > r.usage.Output {
 			r.usage = usage
 		}
+		r.inWindow = r.inWindow || inWindow
 		if !slices.Contains(r.sessions, session) {
 			r.sessions = append(r.sessions, session)
 		}
@@ -92,20 +95,22 @@ func (rs *claudeResponses) record(id, session, model string, usage pricing.Reque
 	if id != "" {
 		rs.byID[id] = len(rs.list)
 	}
-	rs.list = append(rs.list, claudeResponse{sessions: []string{session}, model: model, usage: usage})
+	rs.list = append(rs.list, claudeResponse{sessions: []string{session}, model: model, usage: usage, inWindow: inWindow})
 }
 
-// addTo adds each response once to the usage, and to the size of every session
-// that holds it.
+// addTo adds each response in the window once to the usage, and every response
+// to the size of each session that holds it.
 func (rs *claudeResponses) addTo(agg *Aggregation) {
 	sessions := map[string]*sessionTally{}
 	for _, r := range rs.list {
-		agg.addRequest(r.model, r.usage)
+		if r.inWindow {
+			agg.addRequest(r.model, r.usage)
+		}
 		for _, id := range r.sessions {
 			if sessions[id] == nil {
 				sessions[id] = &sessionTally{}
 			}
-			sessions[id].add(r.model, r.usage)
+			sessions[id].add(r.model, r.usage, r.inWindow)
 		}
 	}
 	for _, s := range sessions {
@@ -116,7 +121,7 @@ func (rs *claudeResponses) addTo(agg *Aggregation) {
 // scanClaudeSessions adds every Claude Code session under ~/.claude/projects,
 // or only projectDir's when it is set. A missing or unreadable directory
 // contributes nothing.
-func scanClaudeSessions(homeDir string, cutoff time.Time, projectDir string, agg *Aggregation) {
+func scanClaudeSessions(homeDir string, cutoff time.Time, projectDir string, whole bool, agg *Aggregation) {
 	root := filepath.Join(homeDir, claudeProjectsDir)
 	var projects []string
 	if projectDir != "" {
@@ -130,7 +135,7 @@ func scanClaudeSessions(homeDir string, cutoff time.Time, projectDir string, agg
 			projects = append(projects, e.Name())
 		}
 	}
-	responses := &claudeResponses{byID: map[string]int{}}
+	var files []claudeFile
 	for _, project := range projects {
 		entries, err := os.ReadDir(filepath.Join(root, project))
 		if err != nil {
@@ -144,10 +149,19 @@ func scanClaudeSessions(homeDir string, cutoff time.Time, projectDir string, agg
 		}
 		slices.Sort(ids)
 		for _, id := range slices.Compact(ids) {
-			scanClaudeSession(filepath.Join(root, project, id), cutoff, responses)
+			files = append(files, claudeSessionFiles(filepath.Join(root, project, id), cutoff, whole)...)
 		}
 	}
-	responses.addTo(agg)
+	readClaudeFiles(files, cutoff).addTo(agg)
+}
+
+// ClaudeUsage aggregates the usage Claude Code logged within since for
+// projectDir.
+func ClaudeUsage(homeDir, projectDir string, since time.Duration) *Aggregation {
+	agg := &Aggregation{ByModel: map[string]Usage{}, Period: since.String()}
+	scanClaudeSessions(homeDir, time.Now().Add(-since), projectDir, false, agg)
+	finishTotals(agg)
+	return agg
 }
 
 // ClaudeTranscriptTokens returns the input plus output tokens of the session
@@ -155,42 +169,89 @@ func scanClaudeSessions(homeDir string, cutoff time.Time, projectDir string, agg
 // MaxSessionTokens tracks. An unreadable file counts as zero.
 func ClaudeTranscriptTokens(path string) int {
 	agg := &Aggregation{ByModel: map[string]Usage{}}
-	responses := &claudeResponses{byID: map[string]int{}}
-	scanClaudeSession(strings.TrimSuffix(path, ".jsonl"), time.Time{}, responses)
-	responses.addTo(agg)
+	files := claudeSessionFiles(strings.TrimSuffix(path, ".jsonl"), time.Time{}, true)
+	readClaudeFiles(files, time.Time{}).addTo(agg)
 	return agg.MaxSessionTokens
 }
 
-// scanClaudeSession records the session at <base>.jsonl and the sub-agents it
-// started, which Claude Code logs under <base>/subagents.
-func scanClaudeSession(base string, cutoff time.Time, responses *claudeResponses) {
-	files := []string{base + ".jsonl"}
+type claudeFile struct{ path, session string }
+
+// claudeSessionFiles returns the transcript at <base>.jsonl and those of the
+// sub-agents it started, which Claude Code logs under <base>/subagents. It
+// leaves out files not written since cutoff, unless whole is set and another
+// file of the session was.
+func claudeSessionFiles(base string, cutoff time.Time, whole bool) []claudeFile {
+	paths := []string{base + ".jsonl"}
 	_ = filepath.WalkDir(filepath.Join(base, "subagents"), func(path string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && strings.HasSuffix(path, ".jsonl") {
-			files = append(files, path)
+			paths = append(paths, path)
 		}
 		return nil
 	})
-	for _, f := range files {
-		if info, err := os.Stat(f); err != nil || info.ModTime().Before(cutoff) {
+	var all, recent []claudeFile
+	for _, p := range paths {
+		info, err := os.Stat(p)
+		if err != nil {
 			continue
 		}
-		scanClaudeTranscript(f, base, cutoff, responses)
+		all = append(all, claudeFile{p, base})
+		if !info.ModTime().Before(cutoff) {
+			recent = append(recent, claudeFile{p, base})
+		}
 	}
+	if whole && len(recent) > 0 {
+		return all
+	}
+	return recent
 }
 
-// scanClaudeTranscript records the responses in one transcript. Malformed
-// lines are skipped.
-func scanClaudeTranscript(path, session string, cutoff time.Time, responses *claudeResponses) {
+// claudeReaders limits how many transcripts are read at once. The budget hook
+// waits for a whole session, which can be gigabytes, on every tool call.
+const claudeReaders = 8
+
+func readClaudeFiles(files []claudeFile, cutoff time.Time) *claudeResponses {
+	events := make([][]claudeEvent, len(files))
+	slots := make(chan struct{}, claudeReaders)
+	var wg sync.WaitGroup
+	for i, f := range files {
+		wg.Add(1)
+		slots <- struct{}{}
+		go func() {
+			defer func() { <-slots; wg.Done() }()
+			events[i] = readClaudeTranscript(f.path)
+		}()
+	}
+	wg.Wait()
+
+	responses := &claudeResponses{byID: map[string]int{}}
+	for i, f := range files {
+		for _, ev := range events[i] {
+			u := ev.Message.Usage
+			responses.record(ev.Message.ID, f.session, ev.Message.Model, pricing.Request{
+				Input:        u.InputTokens,
+				Output:       u.OutputTokens,
+				CacheRead:    u.CacheReadInputTokens,
+				CacheWrite:   u.CacheCreationInputTokens,
+				CacheWrite1h: min(u.CacheCreation.Ephemeral1hInputTokens, u.CacheCreationInputTokens),
+			}, !beforeCutoff(ev.Timestamp, cutoff))
+		}
+	}
+	return responses
+}
+
+// readClaudeTranscript returns the events in one transcript that carry usage.
+// Malformed lines are skipped.
+func readClaudeTranscript(path string) []claudeEvent {
 	f, err := os.Open(path)
 	if err != nil {
-		return
+		return nil
 	}
 	defer f.Close()
 
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 64*1024), claudeScanBufferSize)
 
+	var events []claudeEvent
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		if !bytes.Contains(line, []byte(`"assistant"`)) {
@@ -205,15 +266,7 @@ func scanClaudeTranscript(path, session string, cutoff time.Time, responses *cla
 			u.CacheReadInputTokens == 0 && u.CacheCreationInputTokens == 0 {
 			continue
 		}
-		if beforeCutoff(ev.Timestamp, cutoff) {
-			continue
-		}
-		responses.record(ev.Message.ID, session, ev.Message.Model, pricing.Request{
-			Input:        u.InputTokens,
-			Output:       u.OutputTokens,
-			CacheRead:    u.CacheReadInputTokens,
-			CacheWrite:   u.CacheCreationInputTokens,
-			CacheWrite1h: min(u.CacheCreation.Ephemeral1hInputTokens, u.CacheCreationInputTokens),
-		})
+		events = append(events, ev)
 	}
+	return events
 }

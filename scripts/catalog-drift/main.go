@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -18,8 +19,27 @@ import (
 
 const catalogPath = "internal/assets/models/models.json"
 
-// newModelGrace covers models that models.dev lists some days after release.
-const newModelGrace = 14 * 24 * time.Hour
+// newSince is the release date from which a model the catalog lacks is reported.
+const newSince = "2026-12-10"
+
+// leftOut lists newer models the catalog lacks on purpose, as path.Match
+// patterns: variants of a listed model that coding agents do not default to.
+var leftOut = []string{
+	"DeepSeek-Flash",
+	"MiniMax-M4-Highspeed",
+	"deepseek-v4-flash",
+	"deepseek-v4-flash-vision-exp",
+	"deepseek-v4.1-flash-1214",
+	"gpt-*-healthcare",
+	"mistral-5-nano",
+}
+
+func isLeftOut(id string) bool {
+	return slices.ContainsFunc(leftOut, func(pattern string) bool {
+		ok, _ := path.Match(pattern, id)
+		return ok
+	})
+}
 
 // printableID keeps text from models.dev from breaking out of a code span.
 var printableID = regexp.MustCompile(`^[\w.:@/-]+$`)
@@ -83,11 +103,6 @@ func drift(f *modelcatalog.File, source []byte) ([]string, error) {
 	if err := json.Unmarshal(source, &providers); err != nil {
 		return nil, fmt.Errorf("parse models.dev data: %w", err)
 	}
-	updated, err := time.Parse("2006-01-02", f.Updated)
-	if err != nil {
-		return nil, fmt.Errorf("catalog updated date: %w", err)
-	}
-
 	known := modelcatalog.FromFile(f, modelcatalog.SourceEmbedded)
 	var out []string
 	// compare skips a value models.dev does not give.
@@ -102,15 +117,14 @@ func drift(f *modelcatalog.File, source []byte) ([]string, error) {
 			return nil, fmt.Errorf("models.dev lists no models for provider %q", m.Provider)
 		}
 		tracked[m.Provider] = true
-		if m.Retires != "" {
-			continue
-		}
 		src, ok := providers[m.Provider].Models[id]
 		if !ok {
-			out = append(out, fmt.Sprintf("`%s`: not listed on models.dev", id))
+			if m.Retires == "" {
+				out = append(out, fmt.Sprintf("`%s`: not listed on models.dev", id))
+			}
 			continue
 		}
-		if src.Status == "deprecated" {
+		if src.Status == "deprecated" && m.Retires == "" {
 			out = append(out, fmt.Sprintf("`%s`: deprecated on models.dev, no retirement date in the catalog", id))
 		}
 		if base := (&rate{m.InputPerMTok, m.OutputPerMTok}); !near(base, &src.Cost.rate) {
@@ -133,8 +147,8 @@ func drift(f *modelcatalog.File, source []byte) ([]string, error) {
 
 	for provider := range tracked {
 		for id, m := range providers[provider].Models {
-			released, err := time.Parse("2006-01-02", m.ReleaseDate)
-			if err != nil || released.Before(updated.Add(-newModelGrace)) || !m.ToolCall || known.Known(id) || !printableID.MatchString(id) {
+			_, err := time.Parse("2006-01-02", m.ReleaseDate)
+			if err != nil || m.ReleaseDate < newSince || !m.ToolCall || known.Known(id) || isLeftOut(id) || !printableID.MatchString(id) {
 				continue
 			}
 			out = append(out, fmt.Sprintf("`%s` (%s, %s): %s", id, provider, m.ReleaseDate, &m.Cost.rate))
@@ -163,7 +177,7 @@ func run(sourcePath string) error {
 	}
 	fmt.Printf("`%s` (updated %s) differs from [models.dev](https://models.dev). Prices are USD per million tokens, input/output. Lines with a provider and a date are models the catalog does not have.\n\n", catalogPath, f.Updated)
 	fmt.Printf("- [ ] %s\n", strings.Join(lines, "\n- [ ] "))
-	fmt.Print("\nCheck each line against the provider's own page before changing the catalog: models.dev is community-maintained. A line about a model the catalog should not carry goes away once `updated` moves forward.\n")
+	fmt.Print("\nCheck each line against the provider's own page before changing the catalog: models.dev is community-maintained. List a model the catalog should not carry in `leftOut` in `scripts/catalog-drift/main.go`.\n")
 	return nil
 }
 

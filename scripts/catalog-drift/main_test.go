@@ -12,7 +12,8 @@ func catalog(t *testing.T) *modelcatalog.File {
 	f, err := modelcatalog.Parse([]byte(`{"schema_version":1,"updated":"2026-12-24","models":{
 		"m-1":{"provider":"openai","input_per_mtok":2,"output_per_mtok":10,"cache_read_multiplier":0.05,"context_window":1000000,"long_context":{"over_tokens":272000,"input_per_mtok":4,"output_per_mtok":15}},
 		"m-2":{"provider":"openai","input_per_mtok":1,"output_per_mtok":5},
-		"m-old":{"provider":"openai","input_per_mtok":9,"output_per_mtok":9,"retires":"2026-01-01"}}}`))
+		"m-old":{"provider":"openai","input_per_mtok":9,"output_per_mtok":9,"retires":"2026-01-01"},
+		"m-legacy":{"provider":"openai","input_per_mtok":2,"output_per_mtok":8,"retires":"2027-01-14"}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,6 +40,9 @@ func TestDrift_AC_6(t *testing.T) {
 		{"new", m1 + "," + m2 + `,"m-3":{"tool_call":true,"release_date":"2026-12-28","cost":{"input":3,"output":15}}`, "`m-3` (openai, 2026-12-28): 3/15"},
 		{"released just before the last refresh", m1 + "," + m2 + `,"m-3":{"tool_call":true,"release_date":"2026-12-11","cost":{"input":3,"output":15}}`, "`m-3` (openai, 2026-12-11): 3/15"},
 		{"reviewed in an earlier refresh", m1 + "," + m2 + `,"m-3":{"tool_call":true,"release_date":"2026-12-01","cost":{"input":3,"output":15}}`, ""},
+		{"left out on purpose", m1 + "," + m2 + `,"gpt-9-healthcare":{"tool_call":true,"release_date":"2026-12-28"}`, ""},
+		{"text that is not a model ID", m1 + "," + m2 + ",\"m-3` @all\":{\"tool_call\":true,\"release_date\":\"2026-12-28\"}", ""},
+		{"retiring model still has a price", m1 + "," + m2 + `,"m-legacy":{"status":"deprecated","cost":{"input":2,"output":8,"cache_read":0.5}}`, "`m-legacy`: cache read rate: catalog 0.2, models.dev 0.5"},
 		{"no tool calls, so no use to a coding agent", m1 + "," + m2 + `,"m-3":{"release_date":"2026-12-28"}`, ""},
 		{"snapshot of a known model", m1 + "," + m2 + `,"m-2-20261228":{"tool_call":true,"release_date":"2026-12-28"}`, ""},
 	}

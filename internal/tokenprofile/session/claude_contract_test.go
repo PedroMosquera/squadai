@@ -205,3 +205,61 @@ func TestAggregate_PiIDsRepeatAcrossFiles_AC_9(t *testing.T) {
 		t.Errorf("input = %d, want 1000: the same short ID at another time is another entry", got)
 	}
 }
+
+func TestAggregate_SizesActiveSessionsFromTheirStart_C_3(t *testing.T) {
+	home, now := t.TempDir(), time.Now()
+	old, recent := now.Add(-72*time.Hour), now.Add(-time.Hour)
+	line := func(id string, in int, at time.Time) string {
+		return responseLine(id, "claude-opus-5-6", in, 0, 0, 0, 0, at)
+	}
+	path := writeClaudeTranscript(t, home, "-p", "s.jsonl", line("a", 1200, old)+"\n"+line("b", 100, recent))
+	sub := writeClaudeTranscript(t, home, "-p/s/subagents", "agent-1.jsonl", line("c", 50, old))
+	idle := writeClaudeTranscript(t, home, "-p", "idle.jsonl", line("d", 9000, old))
+	for _, f := range []string{sub, idle} {
+		if err := os.Chtimes(f, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeClaudeTranscript(t, home, "-p", "reopened.jsonl", line("e", 8000, old))
+
+	agg := mustAggregate(t, home, AggregateOptions{Since: 24 * time.Hour, WholeSessions: true})
+	if hook := ClaudeTranscriptTokens(path); agg.MaxSessionTokens != 1350 || hook != 1350 {
+		t.Errorf("largest active session: report %d, hook %d, want 1350 in both", agg.MaxSessionTokens, hook)
+	}
+	if agg.Total.TotalTokens != 100 || agg.Total.SessionCount != 1 {
+		t.Errorf("window = %d tokens in %d sessions, want 100 in 1", agg.Total.TotalTokens, agg.Total.SessionCount)
+	}
+	if got := mustAggregate(t, home, AggregateOptions{Since: 24 * time.Hour}).MaxSessionTokens; got != 1300 {
+		t.Errorf("without WholeSessions = %d, want 1300: files untouched in the window are not read", got)
+	}
+}
+
+func TestAggregate_ResponseEndingInTheWindowCounts_C_3(t *testing.T) {
+	home, now := t.TempDir(), time.Now()
+	line := func(out int, at time.Time) string { return responseLine("a", "claude-opus-5-6", 100, out, 0, 0, 0, at) }
+	writeClaudeTranscript(t, home, "-p", "s.jsonl", line(1, now.Add(-25*time.Hour))+"\n"+line(50, now.Add(-23*time.Hour)))
+	if got := mustAggregate(t, home, AggregateOptions{Since: 24 * time.Hour}).Total.TotalTokens; got != 150 {
+		t.Errorf("total = %d, want 150", got)
+	}
+}
+
+func TestAggregate_SizesActivePiSessionsFromTheirStart_AC_8(t *testing.T) {
+	home, now := t.TempDir(), time.Now()
+	path := writePiSession(t, home, "/p", "s.jsonl", piLine("a", 900, now.Add(-72*time.Hour)), piLine("b", 100, now.Add(-time.Hour)))
+	writePiSession(t, home, "/p", "reopened.jsonl", piLine("c", 5000, now.Add(-72*time.Hour)))
+	agg := mustAggregate(t, home, AggregateOptions{Since: 24 * time.Hour})
+	if hook := PiSessionTokens(path); agg.MaxSessionTokens != 1000 || hook != 1000 {
+		t.Errorf("largest active session: report %d, hook %d, want 1000 in both", agg.MaxSessionTokens, hook)
+	}
+	if agg.Total.TotalTokens != 100 || agg.Total.SessionCount != 1 {
+		t.Errorf("window = %d tokens in %d sessions, want 100 in 1", agg.Total.TotalTokens, agg.Total.SessionCount)
+	}
+}
+
+func TestAggregate_PiOneHourCacheWrites_AC_9(t *testing.T) {
+	home := t.TempDir()
+	writePiSession(t, home, "/p", "s.jsonl", `{"type":"message","id":"a","message":{"model":"claude-sonnet-5-6","usage":{"input":0,"output":0,"cacheWrite":2000000,"cacheWrite1h":1000000}}}`)
+	if got := mustAggregate(t, home, AggregateOptions{}).Total.EstimatedCost; math.Abs(got-6.50) > 1e-9 {
+		t.Errorf("cost = %v, want 6.50: 1M at 1.25x and 1M at 2x of $2", got)
+	}
+}

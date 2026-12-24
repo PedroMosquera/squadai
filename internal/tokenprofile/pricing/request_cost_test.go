@@ -17,6 +17,10 @@ func TestRequestCost_LongContextRate_C_2(t *testing.T) {
 		{"cache reads count toward the prompt", "claude-haiku-5-5", Request{Input: 1000, CacheRead: 100000}, (1000*0.50 + 100000*0.05) / 1e6},
 		{"cache writes count toward the prompt", "claude-haiku-5-5", Request{Input: 1000, CacheWrite: 100000}, (1000*0.50 + 100000*0.625) / 1e6},
 		{"output does not", "claude-haiku-5-5", Request{Input: 1000, Output: 200000}, (1000*0.10 + 200000*0.50) / 1e6},
+		{"gpt-4o cached input is half price", "gpt-4o", Request{CacheRead: 1000000}, 1.25},
+		{"gpt-4.1 cached input is a quarter", "gpt-4.1", Request{CacheRead: 1000000}, 0.50},
+		{"gpt-4.1-mini cached input is a quarter", "gpt-4.1-mini", Request{CacheRead: 1000000}, 0.10},
+		{"qwen4-max cached input", "qwen4-max", Request{CacheRead: 1000000}, 0.075},
 		{"openai threshold", "gpt-6.3-astra", Request{Input: 72000, CacheRead: 200001, Output: 1000}, (72000*16 + 200001*0.80 + 1000*60) / 1e6},
 		{"no long rate", "claude-opus-5-6", Request{Input: 900000}, 3.6},
 	}
