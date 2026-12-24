@@ -143,3 +143,33 @@ func TestLegacyMigration_Windsurf_EmptyProfileStillCleansOldFile_C_1(t *testing.
 		t.Errorf("old file = %v, want only my-db", left)
 	}
 }
+
+func TestLegacyMigration_Windsurf_UserCreatedFileLeftEmptyIsKept_C_1(t *testing.T) {
+	project := t.TempDir()
+	path := seedLegacyWindsurf(t, project, map[string]any{"context7": oldContext7}, []string{"context7"})
+	inst := newTestInstaller()
+	actions, err := inst.Plan(windsurf.New(), "", project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range actions {
+		if a.TargetPath != path {
+			continue
+		}
+		preview, err := inst.RenderContent(a)
+		if err != nil || string(preview) != "{}\n" {
+			t.Errorf("preview of the old file = %q (%v), want an empty document", preview, err)
+		}
+	}
+
+	planAndApply(t, inst, windsurf.New(), project)
+
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != "{}\n" {
+		t.Errorf("old file = %q (%v), want it kept as an empty document", data, err)
+	}
+	if keys, _ := managed.ReadManagedKeys(project, legacyWindsurfRel); len(keys) != 0 {
+		t.Errorf("still managing %v in the old file", keys)
+	}
+	assertVerifyPasses(t, inst, windsurf.New(), project)
+}
