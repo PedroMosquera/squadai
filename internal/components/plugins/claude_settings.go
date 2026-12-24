@@ -30,17 +30,10 @@ const (
 
 var claudeOwnedKeys = []string{keyEnabledPlugins, keyMarketplaces}
 
-func IsClaudeDeclaration(action domain.PlannedAction) bool {
-	return action.Component == domain.ComponentPlugins && action.Description == claudeSettingsDescription
-}
-
-// ClaudePluginIDs returns the declared Claude Code plugins, sorted.
-func (i *Installer) ClaudePluginIDs() ([]string, error) {
-	desired, err := i.desiredClaude()
-	if err != nil {
-		return nil, err
-	}
-	return slices.Sorted(maps.Keys(desired[keyEnabledPlugins])), nil
+// AddedClaudePlugins returns the plugins Apply newly enabled in the project's
+// Claude settings, sorted.
+func (i *Installer) AddedClaudePlugins() []string {
+	return i.addedClaudePlugins
 }
 
 type claudeMerge struct {
@@ -194,6 +187,13 @@ func (i *Installer) applyClaudeSettings(action domain.PlannedAction) error {
 	}
 	if _, err := fileutil.WriteAtomic(action.TargetPath, data, 0644); err != nil {
 		return fmt.Errorf("write settings: %w", err)
+	}
+	before, _ := m.existing[keyEnabledPlugins].(map[string]any)
+	after, _ := m.doc[keyEnabledPlugins].(map[string]any)
+	for _, id := range slices.Sorted(maps.Keys(after)) {
+		if after[id] == true && before[id] != true {
+			i.addedClaudePlugins = append(i.addedClaudePlugins, id)
+		}
 	}
 	if i.projectDir == "" {
 		return nil
