@@ -1,7 +1,7 @@
 Run `squadai status --json` and display a rich project status summary.
 
 Show:
-- Detected adapters (Claude Code, Cursor, Windsurf, etc.)
+- Detected adapters (Claude Code, Grok Build (Cursor), Devin Desktop (Windsurf), etc.)
 - Active components and managed file counts
 - MCP server names
 - Health check summary (pass/fail counts)

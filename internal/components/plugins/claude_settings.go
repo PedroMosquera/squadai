@@ -30,7 +30,6 @@ const (
 
 var claudeOwnedKeys = []string{keyEnabledPlugins, keyMarketplaces}
 
-// IsClaudeDeclaration reports whether action writes the plugin declarations.
 func IsClaudeDeclaration(action domain.PlannedAction) bool {
 	return action.Component == domain.ComponentPlugins && action.Description == claudeSettingsDescription
 }

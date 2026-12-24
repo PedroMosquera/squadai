@@ -225,7 +225,6 @@ func configDir(homeDir, goos string) string {
 	return filepath.Join(homeDir, ".codeium", "windsurf")
 }
 
-// devinConfigDir is the Devin CLI's user config directory.
 func devinConfigDir(homeDir, goos string) string {
 	if goos != "windows" {
 		return filepath.Join(homeDir, ".config", "devin")

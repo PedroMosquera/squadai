@@ -8,7 +8,7 @@ The agent config you can verify. Declare it once, apply it to every harness, and
 
 ---
 
-A repo that uses coding agents carries config for each one: OpenCode, Claude Code, Cursor, Windsurf, VS Code Copilot, Pi and Codex. Each has its own instruction file, MCP file, hooks and skills. The copies drift apart, a token lands in a committed MCP file, a hook runs an unpinned `npx` package, and nobody sees the token bill until it arrives.
+A repo that uses coding agents carries config for each one: OpenCode, Claude Code, Grok Build (Cursor), Devin Desktop (Windsurf), VS Code Copilot, Pi and Codex. Each has its own instruction file, MCP file, hooks and skills. The copies drift apart, a token lands in a committed MCP file, a hook runs an unpinned `npx` package, and nobody sees the token bill until it arrives.
 
 SquadAI keeps one declaration in `.squadai/project.json` and writes each harness's native files from it. Then it checks the committed result: drift from the declaration, a security scan of hooks, MCP servers, settings and skills, policy allow-lists, and token budgets enforced inside agent sessions.
 
@@ -214,13 +214,13 @@ Different agents handle sub-agents differently. SquadAI adapts:
 |-------|-------------|-------------------|
 | OpenCode | `AGENTS.md` | Native agent files in `.opencode/agents/` |
 | Claude Code | `AGENTS.md`, imported from `CLAUDE.md` | Native agent files in `.claude/agents/` |
-| Cursor | `AGENTS.md` | Native agent files in `.cursor/agents/` |
-| Windsurf | `AGENTS.md` | Solo all-in-one prompt + workflow files |
+| Grok Build (Cursor) | `AGENTS.md` | Native agent files in `.cursor/agents/` |
+| Devin Desktop (Windsurf) | `AGENTS.md` | Solo all-in-one prompt + workflow files |
 | VS Code Copilot | `AGENTS.md` | Solo all-in-one prompt |
 | Pi | `AGENTS.md` | Native agent files in `.pi/agents/` + prompts in `.pi/prompts/` |
 | Codex | `AGENTS.md` | Solo all-in-one prompt; MCP servers as TOML tables in `~/.codex/config.toml` |
 
-The solo orchestrator block is written once, rendered for the first enabled solo agent (VS Code Copilot, then Windsurf, then Codex).
+The solo orchestrator block is written once, rendered for the first enabled solo agent (VS Code Copilot, then Devin Desktop (Windsurf), then Codex).
 
 ### Migrating to AGENTS.md
 
@@ -238,11 +238,11 @@ Commit the result. `squadai verify --ci` passes once the migrated files are comm
 
 ## SquadAI inside your agent
 
-`squadai apply` registers SquadAI's own MCP server (`squadai mcp-server`) in every enabled agent: Claude Code, OpenCode, Cursor, Windsurf, VS Code Copilot, Pi, and Codex. Your agents can then check `status`, `plan`/`apply`/`verify` config changes, run `doctor`, and search or add project memory without leaving the agent console.
+`squadai apply` registers SquadAI's own MCP server (`squadai mcp-server`) in every enabled agent: Claude Code, OpenCode, Grok Build (Cursor), Devin Desktop (Windsurf), VS Code Copilot, Pi, and Codex. Your agents can then check `status`, `plan`/`apply`/`verify` config changes, run `doctor`, and search or add project memory without leaving the agent console.
 
 Project MCP servers land in each agent's native file: `.mcp.json` (Claude Code and VS Code share it), `.cursor/mcp.json`, `.devin/mcp_config.json`, `.pi/mcp.json` (Pi reads it once you trust the project), `opencode.json`, and `~/.codex/config.toml`. Ownership is tracked per server, so servers you add by hand are never overwritten or removed.
 
-Earlier versions wrote Windsurf servers to `.windsurf/mcp_config.json`, which Devin's docs do not list as a project MCP file. The next `squadai apply` moves the servers SquadAI owns to `.devin/mcp_config.json`. Servers you added to the old file stay there, so move them yourself if Devin should load them.
+Earlier versions wrote Devin Desktop (Windsurf) servers to `.windsurf/mcp_config.json`, which Devin's docs do not list as a project MCP file. The next `squadai apply` moves the servers SquadAI owns to `.devin/mcp_config.json`. Servers you added to the old file stay there, so move them yourself if Devin should load them.
 
 The `squadai` entry is pre-checked in the wizard. Deselect it there, or pass `--mcp=none` (or an explicit `--mcp=` list without `squadai`) to `squadai init` to opt out. The registration invokes the `squadai` binary from PATH; `squadai doctor` warns if it cannot be found.
 

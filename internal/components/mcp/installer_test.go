@@ -1165,7 +1165,6 @@ func TestVerify_Windsurf_MCPConfigFile_FailsWhenOutdated(t *testing.T) {
 	adapter := windsurf.New()
 	inst := newTestInstaller()
 
-	// Write file with wrong mcpServers config.
 	targetPath := filepath.Join(project, ".devin", "mcp_config.json")
 	writeTestJSON(t, targetPath, map[string]interface{}{
 		"mcpServers": map[string]interface{}{

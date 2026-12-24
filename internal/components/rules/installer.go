@@ -103,7 +103,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 
 		desc := "write structured rules file"
 		if cap := adapter.RulesFileSizeCap(); cap > 0 && len(expectedContent) > cap {
-			desc = fmt.Sprintf("write structured rules file (WARNING: content is %d chars, exceeds %d-char cap — Windsurf will truncate)", len(expectedContent), cap)
+			desc = fmt.Sprintf("write structured rules file (WARNING: content is %d chars, exceeds %d-char cap, Devin Desktop (Windsurf) will truncate)", len(expectedContent), cap)
 		}
 
 		if string(existing) == expectedContent {
@@ -269,7 +269,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 				Check:    "rules-file-size-cap",
 				Passed:   false,
 				Severity: domain.SeverityWarning,
-				Message: fmt.Sprintf("rules content is %d chars, exceeds %d-char cap for %s — Windsurf will truncate content beyond the limit",
+				Message: fmt.Sprintf("rules content is %d chars, exceeds %d-char cap for %s, Devin Desktop (Windsurf) will truncate content beyond the limit",
 					len(expectedContent), cap, adapter.ID()),
 			})
 		} else if cap := adapter.RulesFileSizeCap(); cap > 0 {
