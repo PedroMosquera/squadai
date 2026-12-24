@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/PedroMosquera/squadai/internal/adapters/cursor"
+	"github.com/PedroMosquera/squadai/internal/adapters/windsurf"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/marker"
@@ -515,5 +517,29 @@ func TestRun_ResultsAreSorted(t *testing.T) {
 		if r1[i].Name != r2[i].Name {
 			t.Errorf("result[%d] differs: %q vs %q", i, r1[i].Name, r2[i].Name)
 		}
+	}
+}
+
+func TestRunAgents_NamesTheBinaryItFound_AC_4(t *testing.T) {
+	for _, tc := range []struct{ adapter, binary string }{
+		{"windsurf", "devin"},
+		{"windsurf", "devin-desktop"},
+		{"cursor", "cursor-agent"},
+	} {
+		t.Run(tc.binary, func(t *testing.T) {
+			path := "/usr/local/bin/" + tc.binary
+			looker := fakeLooker{found: map[string]string{tc.binary: path}}
+			var adapter domain.Adapter = windsurf.NewWithDeps(looker.LookPath, os.Stat)
+			if tc.adapter == "cursor" {
+				adapter = cursor.NewWithDeps(looker.LookPath, os.Stat)
+			}
+			d := NewWithDeps(t.TempDir(), t.TempDir(), []domain.Adapter{adapter}, nil, looker, fakeRunner{})
+
+			results := d.runAgents(context.Background())
+
+			if len(results) != 1 || !strings.Contains(results[0].Message, path) {
+				t.Errorf("results = %+v, want one message naming %s", results, path)
+			}
+		})
 	}
 }

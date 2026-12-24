@@ -49,10 +49,13 @@ func (a *Adapter) Lane() domain.AdapterLane {
 	return domain.LanePersonal
 }
 
+// Binaries are the commands that mark the agent as installed.
+var Binaries = []string{"windsurf", "devin-desktop", "devin"}
+
 // Detect checks whether a Devin Desktop or Devin CLI binary is on PATH and
 // whether either config directory exists.
 func (a *Adapter) Detect(_ context.Context, homeDir string) (installed bool, configFound bool, err error) {
-	for _, bin := range []string{"windsurf", "devin-desktop", "devin"} {
+	for _, bin := range Binaries {
 		if _, lookErr := a.lookPath(bin); lookErr == nil {
 			installed = true
 			break
