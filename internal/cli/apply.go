@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -503,11 +502,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	if note := agentsMDMigrationNote(report); note != "" {
 		fmt.Fprintln(stdout, note)
 	}
-	note, err := claudePluginInstallNote(report, p.ComponentInstallers())
-	if err != nil {
-		return fmt.Errorf("list declared Claude plugins: %w", err)
-	}
-	if note != "" {
+	if note := claudePluginInstallNote(p.ComponentInstallers()); note != "" {
 		fmt.Fprintln(stdout, note)
 	}
 
@@ -539,23 +534,16 @@ func agentsMDMigrationNote(report *domain.ApplyReport) string {
 }
 
 // claudePluginInstallNote returns the install commands to pass on to teammates
-// when this apply wrote Claude plugin declarations, or "".
-func claudePluginInstallNote(report *domain.ApplyReport, installers map[domain.ComponentID]domain.ComponentInstaller) (string, error) {
-	wrote := slices.ContainsFunc(report.Steps, func(s domain.StepResult) bool {
-		return s.Status == domain.StepSuccess && s.Action.Action != domain.ActionSkip && plugins.IsClaudeDeclaration(s.Action)
-	})
+// for the Claude plugins this apply newly declared, or "".
+func claudePluginInstallNote(installers map[domain.ComponentID]domain.ComponentInstaller) string {
 	installer, ok := installers[domain.ComponentPlugins].(*plugins.Installer)
-	if !wrote || !ok {
-		return "", nil
-	}
-	ids, err := installer.ClaudePluginIDs()
-	if err != nil || len(ids) == 0 {
-		return "", err
+	if !ok || len(installer.AddedClaudePlugins()) == 0 {
+		return ""
 	}
 	var b strings.Builder
 	b.WriteString("Note: declaring a Claude Code plugin does not install it. You and each teammate must run:")
-	for _, id := range ids {
+	for _, id := range installer.AddedClaudePlugins() {
 		fmt.Fprintf(&b, "\n  claude plugin install %s --scope project", id)
 	}
-	return b.String(), nil
+	return b.String()
 }

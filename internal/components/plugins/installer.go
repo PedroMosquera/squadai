@@ -32,6 +32,8 @@ type Installer struct {
 	// projectDir is captured during Plan so Apply can record ownership in the
 	// managed sidecar.
 	projectDir string
+
+	addedClaudePlugins []string
 }
 
 // New returns a plugin installer. cfg may be nil for backward compatibility.

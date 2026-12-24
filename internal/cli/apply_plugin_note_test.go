@@ -72,3 +72,42 @@ func TestRunApply_ClaudePluginDeclarationTellsTeammatesToInstall_AC_3(t *testing
 		t.Errorf("nothing was written the second time, yet:\n%s", again)
 	}
 }
+
+func TestRunApply_ClaudePluginNoteNamesOnlyNewDeclarations_AC_3(t *testing.T) {
+	plugin := func(id string) domain.PluginDef {
+		return domain.PluginDef{Enabled: true, SupportedAgents: []string{"claude-code"}, InstallMethod: "claude_plugin", PluginID: id}
+	}
+	declare := func(ids ...string) func(*domain.ProjectConfig) {
+		return func(proj *domain.ProjectConfig) {
+			declareTeamPlugin(proj)
+			for _, id := range ids {
+				proj.Plugins[id] = plugin(id)
+			}
+		}
+	}
+	project := setupPluginApply(t, declare("code-review@claude-plugins-official"))
+	runApplyOutput(t)
+	redeclare := func(ids ...string) {
+		proj := &domain.ProjectConfig{
+			Version:    1,
+			Adapters:   map[string]domain.AdapterConfig{string(domain.AgentClaudeCode): {Enabled: true}},
+			Components: map[string]domain.ComponentConfig{},
+		}
+		declare(ids...)(proj)
+		writeProjectFile(t, project, proj)
+	}
+
+	redeclare()
+	if out := runApplyOutput(t); strings.Contains(out, "claude plugin install") {
+		t.Errorf("dropping a plugin declares nothing new, yet:\n%s", out)
+	}
+
+	redeclare("linter@team-tools")
+	out := runApplyOutput(t)
+	if !strings.Contains(out, "claude plugin install linter@team-tools --scope project") {
+		t.Errorf("the new plugin is not named:\n%s", out)
+	}
+	if strings.Contains(out, "install formatter@team-tools") {
+		t.Errorf("an already declared plugin is named again:\n%s", out)
+	}
+}
