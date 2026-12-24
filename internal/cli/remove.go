@@ -467,11 +467,11 @@ func planRemoval(projectDir, path string) (removal, error) {
 	if len(doc) == 0 && stale.Created {
 		return removal{kind: removalDelete}, nil
 	}
-	out, err := json.MarshalIndent(doc, "", "  ")
+	out, err := fileutil.ReadKeyOrder(data).Marshal(doc)
 	if err != nil {
 		return removal{}, fmt.Errorf("marshal %s: %w", path, err)
 	}
-	return removal{kind: removalStrip, content: append(out, '\n'), perm: perm}, nil
+	return removal{kind: removalStrip, content: out, perm: perm}, nil
 }
 
 func printKept(w io.Writer, kept []string) {

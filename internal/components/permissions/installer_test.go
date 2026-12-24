@@ -492,6 +492,13 @@ func TestApply_KeepsOtherComponentsOwnershipInSharedFile(t *testing.T) {
 
 func applyThenInspect(t *testing.T, adapter domain.Adapter, rel, seed string) map[string]any {
 	t.Helper()
+	return applyThenEditThenInspect(t, adapter, rel, seed, "")
+}
+
+// applyThenEditThenInspect is applyThenInspect with the file replaced by edited
+// in between, unless edited is empty.
+func applyThenEditThenInspect(t *testing.T, adapter domain.Adapter, rel, seed, edited string) map[string]any {
+	t.Helper()
 	projectDir := t.TempDir()
 	path := filepath.Join(projectDir, rel)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -508,6 +515,11 @@ func applyThenInspect(t *testing.T, adapter domain.Adapter, rel, seed string) ma
 	for _, a := range actions {
 		if err := inst.Apply(a); err != nil {
 			t.Fatalf("apply: %v", err)
+		}
+	}
+	if edited != "" {
+		if err := os.WriteFile(path, []byte(edited), 0o644); err != nil {
+			t.Fatal(err)
 		}
 	}
 	stale, _, err := managed.InspectStale(projectDir, path)

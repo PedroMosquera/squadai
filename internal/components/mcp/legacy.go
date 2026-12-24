@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -171,7 +170,7 @@ func (i *Installer) applyLegacyMigration(action domain.PlannedAction) error {
 		return managed.RemoveManagedFile(cfg.projectDir, rel)
 	}
 	if doc != nil {
-		data, err := marshalJSONDoc(doc)
+		data, err := fileutil.MarshalForFile(action.TargetPath, doc)
 		if err != nil {
 			return err
 		}
@@ -194,14 +193,4 @@ func (i *Installer) applyLegacyMigration(action domain.PlannedAction) error {
 		return managed.RemoveManagedFile(cfg.projectDir, rel)
 	}
 	return managed.WriteManagedKeys(cfg.projectDir, rel, remaining)
-}
-
-// marshalJSONDoc uses the same layout as fileutil.MergeAndWriteJSON so a
-// rewrite does not churn formatting.
-func marshalJSONDoc(doc map[string]any) ([]byte, error) {
-	data, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("marshal JSON: %w", err)
-	}
-	return append(data, '\n'), nil
 }

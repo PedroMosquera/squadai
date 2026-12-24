@@ -336,12 +336,7 @@ func (i *Installer) RenderContent(action domain.PlannedAction) ([]byte, error) {
 
 	sort.Strings(managedKeys)
 
-	data, err := json.MarshalIndent(existing, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("marshal settings: %w", err)
-	}
-	data = append(data, '\n')
-	return data, nil
+	return fileutil.MarshalForFile(action.TargetPath, existing)
 }
 
 // managedKeysMatch checks whether all managed settings keys in the document

@@ -192,7 +192,7 @@ func (i *Installer) applyServers(action domain.PlannedAction) error {
 	if err := os.MkdirAll(filepath.Dir(action.TargetPath), 0755); err != nil {
 		return fmt.Errorf("create config dir: %w", err)
 	}
-	data, err := marshalJSONDoc(m.doc)
+	data, err := fileutil.MarshalForFile(action.TargetPath, m.doc)
 	if err != nil {
 		return err
 	}
@@ -217,5 +217,5 @@ func (i *Installer) renderServersContent(action domain.PlannedAction) ([]byte, e
 	if err != nil {
 		return nil, err
 	}
-	return marshalJSONDoc(m.doc)
+	return fileutil.MarshalForFile(action.TargetPath, m.doc)
 }

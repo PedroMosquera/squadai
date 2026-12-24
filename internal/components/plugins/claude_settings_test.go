@@ -2,13 +2,16 @@ package plugins
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/PedroMosquera/squadai/internal/adapters/claude"
 	"github.com/PedroMosquera/squadai/internal/adapters/opencode"
 	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 )
 
 func declaredMarketplacePlugin() map[string]domain.PluginDef {
@@ -149,5 +152,30 @@ func TestPlan_ClaudePluginDeclarationDoesNothingForOpenCode(t *testing.T) {
 	}
 	if len(actions) != 0 {
 		t.Errorf("OpenCode has no Claude plugin mechanism, want no actions, got %+v", actions)
+	}
+}
+
+func TestApply_ClaudeSettings_AC_1_KeepsUserKeyOrder(t *testing.T) {
+	project := t.TempDir()
+	path := filepath.Join(project, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"model":"sonnet","enabledPlugins":{"z@m":true,"a@m":true},"env":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	planAndApply(t, New(declaredMarketplacePlugin(), &domain.MergedConfig{}), claude.New(), t.TempDir(), project)
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	order := fileutil.ReadKeyOrder(data)
+	if got, want := order.Keys(), []string{"model", "enabledPlugins", "env", "extraKnownMarketplaces"}; !slices.Equal(got, want) {
+		t.Errorf("keys = %v, want %v", got, want)
+	}
+	if got, want := order.Child("enabledPlugins").Keys(), []string{"z@m", "a@m", "formatter@team-tools"}; !slices.Equal(got, want) {
+		t.Errorf("enabledPlugins keys = %v, want %v", got, want)
 	}
 }

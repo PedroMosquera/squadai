@@ -1,0 +1,154 @@
+package fileutil
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"slices"
+)
+
+// KeyOrder is the order in which a JSON object lists its keys, at every level
+// of nested objects. Objects inside arrays are not tracked.
+type KeyOrder struct {
+	keys     []string
+	children map[string]*KeyOrder
+}
+
+// ReadKeyOrder returns the key order of the JSON object in data, or an empty
+// order when data does not hold one.
+func ReadKeyOrder(data []byte) *KeyOrder {
+	o, err := readKeyOrder(json.NewDecoder(bytes.NewReader(data)))
+	if err != nil {
+		return &KeyOrder{}
+	}
+	return o
+}
+
+// readKeyOrder consumes the next value of dec.
+func readKeyOrder(dec *json.Decoder) (*KeyOrder, error) {
+	o := &KeyOrder{}
+	start, err := dec.Token()
+	if err != nil || start != json.Delim('{') && start != json.Delim('[') {
+		return o, err
+	}
+	for dec.More() {
+		var name string
+		if start == json.Delim('{') {
+			key, err := dec.Token()
+			if err != nil {
+				return nil, err
+			}
+			name, _ = key.(string)
+		}
+		child, err := readKeyOrder(dec)
+		if err != nil {
+			return nil, err
+		}
+		if start == json.Delim('[') {
+			continue
+		}
+		if _, repeated := o.children[name]; !repeated {
+			o.keys = append(o.keys, name)
+		}
+		*o.Child(name) = *child
+	}
+	_, err = dec.Token()
+	return o, err
+}
+
+// ReadFileKeyOrder is ReadKeyOrder for the file at path. A missing file has an
+// empty order.
+func ReadFileKeyOrder(path string) (*KeyOrder, error) {
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("read key order: %w", err)
+	}
+	return ReadKeyOrder(data), nil
+}
+
+// Keys returns the keys in order.
+func (o *KeyOrder) Keys() []string {
+	return slices.Clone(o.keys)
+}
+
+// Child returns the order of the object under key. Changes to it show up in o.
+func (o *KeyOrder) Child(key string) *KeyOrder {
+	if o.children == nil {
+		o.children = make(map[string]*KeyOrder)
+	}
+	if o.children[key] == nil {
+		o.children[key] = &KeyOrder{}
+	}
+	return o.children[key]
+}
+
+// Insert places keys ahead of the one at index i, or last when i is the number of keys.
+func (o *KeyOrder) Insert(i int, keys ...string) {
+	o.keys = slices.Insert(o.keys, i, keys...)
+}
+
+// Marshal renders doc as indented JSON with a final newline. Keys come out in
+// order; the ones o does not list follow, sorted.
+func (o *KeyOrder) Marshal(doc map[string]any) ([]byte, error) {
+	var compact, out bytes.Buffer
+	if err := o.write(&compact, doc); err != nil {
+		return nil, fmt.Errorf("marshal JSON: %w", err)
+	}
+	if err := json.Indent(&out, compact.Bytes(), "", "  "); err != nil {
+		return nil, fmt.Errorf("marshal JSON: %w", err)
+	}
+	out.WriteByte('\n')
+	return out.Bytes(), nil
+}
+
+func (o *KeyOrder) write(buf *bytes.Buffer, value any) error {
+	obj, ok := value.(map[string]any)
+	if !ok || obj == nil {
+		data, err := json.Marshal(value)
+		buf.Write(data)
+		return err
+	}
+	keys := make([]string, 0, len(obj))
+	listed := make(map[string]bool, len(o.keys))
+	for _, k := range o.keys {
+		if _, present := obj[k]; present {
+			keys = append(keys, k)
+			listed[k] = true
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(obj)) {
+		if !listed[k] {
+			keys = append(keys, k)
+		}
+	}
+	buf.WriteByte('{')
+	for i, k := range keys {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		name, err := json.Marshal(k)
+		if err != nil {
+			return err
+		}
+		buf.Write(name)
+		buf.WriteByte(':')
+		if err := o.Child(k).write(buf, obj[k]); err != nil {
+			return err
+		}
+	}
+	buf.WriteByte('}')
+	return nil
+}
+
+// MarshalForFile renders doc for the JSON file at path, keeping the key order
+// the file has now.
+func MarshalForFile(path string, doc map[string]any) ([]byte, error) {
+	order, err := ReadFileKeyOrder(path)
+	if err != nil {
+		return nil, err
+	}
+	return order.Marshal(doc)
+}
