@@ -26,8 +26,8 @@ type MergeConflict struct {
 // Per-key behavior:
 //   - Absent from existing            → written; key added to newlyManaged.
 //   - Present AND in managed          → overwritten; key added to newlyManaged.
-//   - Present, not managed, identical → kept; key added to newlyManaged
-//     (SquadAI now claims it, since existing == incoming).
+//   - Present, not managed, identical → kept; key NOT added to newlyManaged,
+//     because the user wrote it and removal deletes every managed key.
 //   - Present, not managed, different → existing kept; emitted as MergeConflict;
 //     key NOT added to newlyManaged.
 //
@@ -76,7 +76,6 @@ func MergeJSON(existing, incoming map[string]any, managed []string) (merged map[
 			claimed[k] = true
 
 		case reflect.DeepEqual(existingVal, incomingVal):
-			claimed[k] = true
 
 		default:
 			conflicts = append(conflicts, MergeConflict{

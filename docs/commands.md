@@ -539,6 +539,7 @@ The `--force` flag is required to prevent accidental removal. Without it, the co
 Behavior:
 - Files that are entirely managed (e.g., `.opencode/agents/orchestrator.md`, `.cursor/mcp.json`) are deleted
 - Files that contain both managed and user content (e.g., `AGENTS.md` with user notes outside markers) have only the managed marker blocks stripped; user content is preserved
+- An MCP server, OpenCode or Claude setting, plugin or package you already had stays, even when `project.json` declares it with the same value. If its declared value changes later, `apply` reports a conflict instead of changing your entry
 - The `.squadai/` config directory is not removed — only the generated output files
 
 **Example:**
