@@ -59,18 +59,31 @@ func (a *Adapter) Detect(_ context.Context, homeDir string) (installed bool, con
 		}
 	}
 
-	for _, dir := range []string{ConfigDir(homeDir), devinConfigDir(homeDir, runtime.GOOS)} {
-		info, statErr := a.statPath(dir)
-		if statErr != nil {
-			if os.IsNotExist(statErr) {
-				continue
-			}
-			return false, false, statErr
-		}
-		configFound = configFound || info.IsDir()
-	}
+	codeium, codeiumErr := a.dirExists(ConfigDir(homeDir))
+	devin, devinErr := a.dirExists(devinConfigDir(homeDir, runtime.GOOS))
+	configFound = codeium || devin
 
+	// The Devin directory is the secondary signal: failing to stat it must not
+	// discard a binary found on PATH.
+	statErr := codeiumErr
+	if statErr == nil && !installed {
+		statErr = devinErr
+	}
+	if statErr != nil && !configFound {
+		return false, false, statErr
+	}
 	return installed, configFound, nil
+}
+
+func (a *Adapter) dirExists(path string) (bool, error) {
+	info, err := a.statPath(path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return info.IsDir(), nil
 }
 
 // GlobalConfigDir returns ~/.codeium/windsurf.

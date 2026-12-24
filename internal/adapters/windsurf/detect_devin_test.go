@@ -51,3 +51,40 @@ func TestDetect_DevinConfigDir_AC_4(t *testing.T) {
 		t.Errorf("installed=%v configFound=%v, want false, true", installed, configFound)
 	}
 }
+
+func TestDetect_StatErrorOnOneLocationKeepsOtherResults_AC_4(t *testing.T) {
+	home := t.TempDir()
+	codeium, devin := ConfigDir(home), devinConfigDir(home, runtime.GOOS)
+	dirInfo, err := os.Stat(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	denied := fmt.Errorf("permission denied")
+	cases := []struct {
+		name                       string
+		binary                     string
+		stat                       map[string]error
+		installed, found, wantsErr bool
+	}{
+		{name: "devin dir fails, codeium found", binary: "windsurf", stat: map[string]error{codeium: nil, devin: denied}, installed: true, found: true},
+		{name: "codeium fails, devin dir found", stat: map[string]error{codeium: denied, devin: nil}, found: true},
+		{name: "devin dir fails, binary only", binary: "windsurf", stat: map[string]error{codeium: os.ErrNotExist, devin: denied}, installed: true},
+		{name: "devin dir fails, nothing else", stat: map[string]error{codeium: os.ErrNotExist, devin: denied}, wantsErr: true},
+		{name: "codeium fails, nothing else", stat: map[string]error{codeium: denied, devin: os.ErrNotExist}, wantsErr: true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			stat := func(path string) (os.FileInfo, error) {
+				if err := c.stat[path]; err != nil {
+					return nil, err
+				}
+				return dirInfo, nil
+			}
+			installed, found, err := NewWithDeps(onPath(c.binary), stat).Detect(context.Background(), home)
+			if (err != nil) != c.wantsErr || installed != c.installed || found != c.found {
+				t.Errorf("installed=%v configFound=%v err=%v, want %v, %v, error %v",
+					installed, found, err, c.installed, c.found, c.wantsErr)
+			}
+		})
+	}
+}
