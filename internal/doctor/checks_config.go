@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -67,6 +68,10 @@ func (d *Doctor) checkModelsCatalogFreshness() CheckResult {
 		cat.UpdatedString())
 }
 
+// claudeModelAlias matches the names Claude Code resolves to a model itself:
+// https://code.claude.com/docs/en/model-config
+var claudeModelAlias = regexp.MustCompile(`^(?:best|default|fable|haiku|inherit|opus|opusplan|sonnet)(?:\[1m\])?$`)
+
 // checkModelsKnown warns when the project config references concrete models
 // that are retired or about to be, or that the catalog does not know: those
 // have no price and tokenize with the chars/4 fallback.
@@ -86,17 +91,15 @@ func (d *Doctor) checkModelsKnown() CheckResult {
 			configured = append(configured, concreteModel)
 		}
 	}
+	var pinned []string
 	for _, agent := range proj.Agents {
-		configured = append(configured, agent.Model)
+		pinned = append(pinned, agent.Model)
 	}
 	for _, command := range proj.Commands {
-		configured = append(configured, command.Model)
+		pinned = append(pinned, command.Model)
 	}
-	// A name without a digit that the catalog lacks is one the harness resolves
-	// itself, such as "sonnet" or "inherit".
-	configured = slices.DeleteFunc(configured, func(id string) bool {
-		return !cat.Known(id) && !strings.ContainsAny(strings.TrimSuffix(id, "[1m]"), "0123456789")
-	})
+	configured = append(configured, slices.DeleteFunc(pinned, claudeModelAlias.MatchString)...)
+	configured = slices.DeleteFunc(configured, func(id string) bool { return id == "" })
 	if len(configured) == 0 {
 		return pass(catConfig, "models-known", "no concrete model overrides configured", "")
 	}
