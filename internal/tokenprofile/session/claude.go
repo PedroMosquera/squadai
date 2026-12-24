@@ -73,32 +73,40 @@ type claudeResponses struct {
 }
 
 type claudeResponse struct {
-	session string
-	model   string
-	usage   pricing.Request
+	sessions []string
+	model    string
+	usage    pricing.Request
 }
 
-func (rs *claudeResponses) record(id string, r claudeResponse) {
+func (rs *claudeResponses) record(id, session, model string, usage pricing.Request) {
 	if i, ok := rs.byID[id]; ok {
-		if r.usage.Output > rs.list[i].usage.Output {
-			rs.list[i].usage = r.usage
+		r := &rs.list[i]
+		if usage.Output > r.usage.Output {
+			r.usage = usage
+		}
+		if !slices.Contains(r.sessions, session) {
+			r.sessions = append(r.sessions, session)
 		}
 		return
 	}
 	if id != "" {
 		rs.byID[id] = len(rs.list)
 	}
-	rs.list = append(rs.list, r)
+	rs.list = append(rs.list, claudeResponse{sessions: []string{session}, model: model, usage: usage})
 }
 
+// addTo adds each response once to the usage, and to the size of every session
+// that holds it.
 func (rs *claudeResponses) addTo(agg *Aggregation) {
 	sessions := map[string]*sessionTally{}
 	for _, r := range rs.list {
 		agg.addRequest(r.model, r.usage)
-		if sessions[r.session] == nil {
-			sessions[r.session] = &sessionTally{}
+		for _, id := range r.sessions {
+			if sessions[id] == nil {
+				sessions[id] = &sessionTally{}
+			}
+			sessions[id].add(r.model, r.usage)
 		}
-		sessions[r.session].add(r.model, r.usage)
 	}
 	for _, s := range sessions {
 		agg.addSession(s)
@@ -200,16 +208,12 @@ func scanClaudeTranscript(path, session string, cutoff time.Time, responses *cla
 		if beforeCutoff(ev.Timestamp, cutoff) {
 			continue
 		}
-		responses.record(ev.Message.ID, claudeResponse{
-			session: session,
-			model:   ev.Message.Model,
-			usage: pricing.Request{
-				Input:        u.InputTokens,
-				Output:       u.OutputTokens,
-				CacheRead:    u.CacheReadInputTokens,
-				CacheWrite:   u.CacheCreationInputTokens,
-				CacheWrite1h: min(u.CacheCreation.Ephemeral1hInputTokens, u.CacheCreationInputTokens),
-			},
+		responses.record(ev.Message.ID, session, ev.Message.Model, pricing.Request{
+			Input:        u.InputTokens,
+			Output:       u.OutputTokens,
+			CacheRead:    u.CacheReadInputTokens,
+			CacheWrite:   u.CacheCreationInputTokens,
+			CacheWrite1h: min(u.CacheCreation.Ephemeral1hInputTokens, u.CacheCreationInputTokens),
 		})
 	}
 }

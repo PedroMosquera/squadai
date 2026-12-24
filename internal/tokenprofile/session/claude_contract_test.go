@@ -40,6 +40,20 @@ func TestAggregate_ClaudeResponseCountsOnce_C_3(t *testing.T) {
 	}
 }
 
+func TestAggregate_ClaudeResumedSessionKeepsItsSize_C_3(t *testing.T) {
+	home, now := t.TempDir(), time.Now()
+	copied := responseLine("m1", "claude-opus-5-6", 1000, 500, 0, 0, 0, now)
+	writeClaudeTranscript(t, home, "-p", "a.jsonl", copied)
+	resumed := writeClaudeTranscript(t, home, "-p", "b.jsonl", copied+"\n"+responseLine("m2", "claude-opus-5-6", 10, 5, 0, 0, 0, now))
+	agg := mustAggregate(t, home, AggregateOptions{})
+	if hook := ClaudeTranscriptTokens(resumed); agg.MaxSessionTokens != 1515 || hook != 1515 {
+		t.Errorf("largest session: report %d, hook %d, want 1515 in both", agg.MaxSessionTokens, hook)
+	}
+	if agg.Total.TotalTokens != 1515 || agg.Total.SessionCount != 2 {
+		t.Errorf("total = %d in %d sessions, want 1515 in 2", agg.Total.TotalTokens, agg.Total.SessionCount)
+	}
+}
+
 func TestAggregate_ClaudePartialCountIsReplaced_C_3(t *testing.T) {
 	home, now := t.TempDir(), time.Now()
 	path := writeClaudeTranscript(t, home, "-p", "s1.jsonl", strings.Join([]string{
@@ -177,5 +191,17 @@ func TestAggregate_PiForkCountsOnce_AC_9(t *testing.T) {
 	agg := mustAggregate(t, home, AggregateOptions{})
 	if agg.Total.InputTokens != 1000 || agg.Total.SessionCount != 2 {
 		t.Errorf("input=%d sessions=%d, want 1000 and 2: /fork copies earlier entries", agg.Total.InputTokens, agg.Total.SessionCount)
+	}
+	if agg.MaxSessionTokens != 1000 {
+		t.Errorf("largest session = %d, want the fork with its copied entries, 1000", agg.MaxSessionTokens)
+	}
+}
+
+func TestAggregate_PiIDsRepeatAcrossFiles_AC_9(t *testing.T) {
+	home, now := t.TempDir(), time.Now()
+	writePiSession(t, home, "/p", "1.jsonl", piLine("a", 900, now.Add(-time.Hour)))
+	writePiSession(t, home, "/p", "2.jsonl", piLine("a", 100, now))
+	if got := mustAggregate(t, home, AggregateOptions{}).Total.InputTokens; got != 1000 {
+		t.Errorf("input = %d, want 1000: the same short ID at another time is another entry", got)
 	}
 }

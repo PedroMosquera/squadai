@@ -133,15 +133,15 @@ func scanPiSession(path string, cutoff time.Time, seen map[piEntryKey]bool, agg 
 		if u == nil || *u == (piUsage{}) || beforeCutoff(e.Timestamp, cutoff) {
 			continue
 		}
+		r := pricing.Request{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}
+		tally.add(model, r)
 		if key := (piEntryKey{e.ID, e.Timestamp}); e.ID != "" {
 			if seen[key] {
 				continue
 			}
 			seen[key] = true
 		}
-		r := pricing.Request{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}
 		agg.addRequest(model, r)
-		tally.add(model, r)
 	}
 	agg.addSession(&tally)
 }
