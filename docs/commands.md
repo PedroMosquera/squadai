@@ -600,7 +600,7 @@ The table below is for Claude Code. Codex and Pi differences follow it.
 
 The daily budget counts the last 24 hours of Claude Code usage for this project. The session budget counts the current session from its start. Both include the sub-agents a session started, and count each response once even when the transcript repeats it.
 
-Each agent's hooks count that agent's own usage. `token-usage --against-budget` checks the project as a whole: the daily figure adds up Claude Code and Pi, and the session figure is the largest session active in the last 24 hours. OpenCode usage is in the `token-usage` report but not in budgets, because OpenCode only reports whole calendar days. Session files left by OpenCode versions that wrote JSON still count in `--against-budget`.
+Each agent's hooks count that agent's own usage. `token-usage --against-budget` checks the project as a whole: the daily figure adds up Claude Code and Pi, and the session figure is the largest session active in the last 24 hours. OpenCode usage is in the `token-usage` report but not in budgets, because OpenCode only reports whole calendar days. Session files left by OpenCode versions that wrote JSON still count in `--against-budget`, whichever project they came from.
 
 Each entry runs `squadai budget-hook --event <name>`, an internal command that reads the hook input on stdin. It needs `squadai` on the `PATH` Claude Code runs hooks with. It reads only the project config and local transcripts, makes no network calls, and has a 10 second timeout.
 
