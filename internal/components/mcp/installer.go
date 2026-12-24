@@ -655,7 +655,11 @@ func (i *Installer) RenderContent(action domain.PlannedAction) ([]byte, error) {
 	}
 	if strings.HasPrefix(action.Description, legacyPrefix) {
 		doc, err := i.legacyRemainder(action.Agent)
-		if err != nil || len(doc) == 0 {
+		if err != nil || doc == nil {
+			return nil, err
+		}
+		remove, err := i.removesLegacyFile(action.Agent, doc)
+		if err != nil || remove {
 			return nil, err
 		}
 		return marshalJSONDoc(doc)

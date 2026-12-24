@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
@@ -119,6 +120,19 @@ func (i *Installer) legacyRemainder(agent domain.AgentID) (map[string]any, error
 	return doc, nil
 }
 
+// removesLegacyFile reports whether the migration deletes the legacy file: it
+// is left empty and squadai created it.
+func (i *Installer) removesLegacyFile(agent domain.AgentID, doc map[string]any) (bool, error) {
+	if doc == nil || len(doc) > 0 {
+		return false, nil
+	}
+	created, err := managed.ListCreatedFiles(i.agentConfigs[agent].projectDir)
+	if err != nil {
+		return false, fmt.Errorf("list created files: %w", err)
+	}
+	return slices.Contains(created, i.legacyRelPath(agent)), nil
+}
+
 // applyLegacyMigration removes squadai's servers from the legacy location and
 // gives up ownership of its root key. It refuses to run until the new MCP file
 // holds the desired servers, so a blocked or failed write never leaves the
@@ -142,8 +156,12 @@ func (i *Installer) applyLegacyMigration(action domain.PlannedAction) error {
 		return err
 	}
 	rel := i.legacyRelPath(action.Agent)
+	remove, err := i.removesLegacyFile(action.Agent, doc)
+	if err != nil {
+		return err
+	}
 
-	if doc != nil && len(doc) == 0 {
+	if remove {
 		if err := os.Remove(action.TargetPath); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("remove legacy MCP config: %w", err)
 		}
