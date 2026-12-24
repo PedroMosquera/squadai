@@ -1,5 +1,7 @@
 package domain
 
+import "regexp"
+
 // UserConfig represents ~/.squadai/config.json.
 type UserConfig struct {
 	Version    int                        `json:"version"`
@@ -193,6 +195,12 @@ type PluginDef struct {
 	// syntax ("npm:@scope/pkg@1.2.3" or "git:github.com/org/repo@v1").
 	Package string `json:"package,omitempty"`
 }
+
+var claudePluginID = regexp.MustCompile(`^\w[\w.-]*(@\w[\w.-]*)?$`)
+
+// ValidClaudePluginID reports whether id is <plugin> or <plugin>@<marketplace>
+// in characters that are safe to print inside a shell command.
+func ValidClaudePluginID(id string) bool { return claudePluginID.MatchString(id) }
 
 // PluginMarketplace is a Claude Code marketplace source, written verbatim as
 // the "source" of an extraKnownMarketplaces entry. Source is one of github

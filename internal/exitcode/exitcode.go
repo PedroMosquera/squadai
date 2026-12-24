@@ -92,7 +92,7 @@ func ErrApplyFailed(hint string) *AppError {
 
 // ErrPlanFailed reports that plan generation failed.
 func ErrPlanFailed(cause error) *AppError {
-	return Wrap(Config, "E-303", "plan generation failed",
+	return Wrap(Config, "E-303", fmt.Sprintf("plan generation failed: %v", cause),
 		"Check your project.json and policy.json for errors, then run 'squadai validate-policy'.", cause)
 }
 

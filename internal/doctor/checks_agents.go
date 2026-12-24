@@ -65,6 +65,7 @@ func (d *Doctor) runAgents(ctx context.Context) []CheckResult {
 		if adapter.ID() == domain.AgentClaudeCode {
 			results = append(results, d.checkAgentTeams())
 			results = append(results, d.checkHooks()...)
+			results = append(results, d.checkClaudePlugins()...)
 		}
 	}
 	return results

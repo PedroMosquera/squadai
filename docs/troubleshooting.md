@@ -136,6 +136,10 @@ A managed file exists but its content does not match what SquadAI would write to
 squadai apply
 ```
 
+**`squadai verify --ci` fails after a SquadAI upgrade**
+
+A new release can write a managed file differently, so files applied by the old one no longer match. Run `squadai apply` with the new version and commit the result. Until everyone on the team and the CI job use the same version, the older one reports the new files as stale. The GitHub Action installs the latest release unless you set its `version` input.
+
 **`squadai verify` reports missing marker blocks**
 
 The marker block was removed from a file that SquadAI shares with user content (e.g., `CLAUDE.md`, `AGENTS.md`). SquadAI only touches content inside `<!-- squadai:... -->` blocks — content outside is never modified. Re-run apply to re-inject the marker block.
