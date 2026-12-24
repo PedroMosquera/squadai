@@ -1,0 +1,67 @@
+package cli
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func fakeOpenCode(t *testing.T, script string) (argsFile string) {
+	t.Helper()
+	home, bin, project := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Chdir(project)
+	db := filepath.Join(home, "data", "opencode", "opencode.db")
+	if err := os.MkdirAll(filepath.Dir(db), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(db, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	argsFile = filepath.Join(home, "args")
+	body := "#!/bin/sh\necho \"$@\" > '" + argsFile + "'\n" + script + "\n"
+	if err := os.WriteFile(filepath.Join(bin, "opencode"), []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return argsFile
+}
+
+func TestRunTokenUsage_IncludesOpenCode_AC_5(t *testing.T) {
+	argsFile := fakeOpenCode(t, `echo '{"sessions":2,"models":[{"model":{"id":"gpt-6.2-sol"},"tokens":{"input":1000,"output":100}}]}'`)
+	var out bytes.Buffer
+	if err := RunTokenUsage([]string{"--since=30d"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "gpt-6.2-sol") {
+		t.Errorf("report has no OpenCode row:\n%s", out.String())
+	}
+	args, _ := os.ReadFile(argsFile)
+	if got, want := strings.TrimSpace(string(args)), "stats --json --models --project . --days 30"; got != want {
+		t.Errorf("opencode args = %q, want %q", got, want)
+	}
+}
+
+func TestRunTokenUsage_AllTimeOpenCode_AC_5(t *testing.T) {
+	argsFile := fakeOpenCode(t, `echo '{"sessions":0,"models":[]}'`)
+	if err := RunTokenUsage([]string{"--since=all"}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if args, _ := os.ReadFile(argsFile); !strings.Contains(string(args), "--all") {
+		t.Errorf("opencode args = %q, want --all", args)
+	}
+}
+
+func TestRunTokenUsage_WarnsWhenOpenCodeUnreadable_AC_5(t *testing.T) {
+	fakeOpenCode(t, "exit 1")
+	var out bytes.Buffer
+	if err := RunTokenUsage(nil, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "OpenCode usage is not included") {
+		t.Errorf("report hides the missing OpenCode usage:\n%s", out.String())
+	}
+}

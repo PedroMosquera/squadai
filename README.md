@@ -175,7 +175,7 @@ With `enforcement` set to `warn`, `ask` or `block`, `squadai apply` installs bud
 Outside a session:
 
 ```sh
-squadai token-usage                    # real usage from Claude Code, OpenCode and Pi transcripts
+squadai token-usage                    # real usage from Claude Code, OpenCode and Pi, sub-agents included
 squadai token-usage --against-budget   # exits 9 when over budget under block
 squadai token-budget                   # per-session token cost of the installed agent files
 ```
