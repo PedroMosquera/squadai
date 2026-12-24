@@ -395,7 +395,7 @@ Body here.
 		"maxTurns: 10",
 		"memory:",
 		"- memory/project.md",
-		"effort: normal",
+		"effort: medium",
 		"Body here.",
 	}
 	for _, want := range checks {
