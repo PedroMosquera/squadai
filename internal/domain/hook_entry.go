@@ -6,7 +6,7 @@ import "encoding/json"
 // "command" handlers.
 type HookEntry struct {
 	Type    string `json:"type"`
-	Command string `json:"command"`
+	Command string `json:"command,omitempty"`
 	Async   bool   `json:"async,omitempty"`
 	Timeout int    `json:"timeout,omitempty"` // seconds; 0 = agent default
 	// OnFailure "block" makes a hook that cannot start, times out or exits
