@@ -32,7 +32,7 @@ func TestRunApply_GithubMCPAllHarnessesScansClean(t *testing.T) {
 	for _, f := range []string{
 		filepath.Join(project, ".mcp.json"),
 		filepath.Join(project, ".cursor", "mcp.json"),
-		filepath.Join(project, ".windsurf", "mcp_config.json"),
+		filepath.Join(project, ".devin", "mcp_config.json"),
 		filepath.Join(project, ".pi", "mcp.json"),
 		filepath.Join(project, "opencode.json"),
 		filepath.Join(home, ".codex", "config.toml"),

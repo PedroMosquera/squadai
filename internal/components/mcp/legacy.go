@@ -13,13 +13,9 @@ import (
 
 const legacyPrefix = "mcp:legacy:"
 
-// Legacy locations were only ever tracked per top-level key, so inside an
-// owned legacy root key squadai cannot tell its own servers from ones the user
-// added later. Every apply used
-// to overwrite the whole key with the desired set, so a name in the desired set
-// is treated as squadai's; any other name is left for the user. A server
-// removed from the squadai config before this migration therefore stays behind
-// in the legacy file.
+// Ownership in a legacy file follows ownedServers. Where the record names only
+// the root key, a server dropped from the squadai config before the migration
+// stays behind.
 
 // legacyRelPath returns the legacy path relative to the project, which is how
 // the managed sidecar keys it.
@@ -101,9 +97,17 @@ func (i *Installer) legacyRemainder(agent domain.AgentID) (map[string]any, error
 	if !ok {
 		return doc, nil
 	}
+	desired, err := i.desiredServers(agent)
+	if err != nil {
+		return nil, err
+	}
+	owned, _, _, err := ownedServers(cfg.projectDir, cfg.legacyPath, cfg.legacyRootKey, desired)
+	if err != nil {
+		return nil, err
+	}
 	kept := make(map[string]any, len(servers))
 	for name, v := range servers {
-		if _, ours := i.servers[name]; !ours {
+		if !owned[name] {
 			kept[name] = v
 		}
 	}
@@ -121,13 +125,16 @@ func (i *Installer) legacyRemainder(agent domain.AgentID) (map[string]any, error
 // agent with neither copy.
 func (i *Installer) applyLegacyMigration(action domain.PlannedAction) error {
 	cfg := i.agentConfigs[action.Agent]
-	current, err := i.serversCurrent(action.Agent, cfg.configPath, cfg.projectDir)
-	if err != nil {
-		return fmt.Errorf("read MCP config: %w", err)
-	}
-	if !current {
-		return fmt.Errorf("%s does not hold the squadai MCP servers yet; left %s unchanged",
-			cfg.configPath, action.TargetPath)
+	// With no servers configured there is nothing the new file has to hold.
+	if len(i.servers) > 0 {
+		current, err := i.serversCurrent(action.Agent, cfg.configPath, cfg.projectDir)
+		if err != nil {
+			return fmt.Errorf("read MCP config: %w", err)
+		}
+		if !current {
+			return fmt.Errorf("%s does not hold the squadai MCP servers yet; left %s unchanged",
+				cfg.configPath, action.TargetPath)
+		}
 	}
 
 	doc, err := i.legacyRemainder(action.Agent)

@@ -681,7 +681,7 @@ func TestMultiAdapter_Cursor_NodeReact_Reversibility(t *testing.T) {
 // ─── Windsurf / Node React ────────────────────────────────────────────────────
 
 // TestMultiAdapter_Windsurf_NodeReact_MCPFormat verifies Windsurf writes
-// .windsurf/mcp_config.json with "mcpServers" key for a Node/React project.
+// .devin/mcp_config.json with "mcpServers" key for a Node/React project.
 func TestMultiAdapter_Windsurf_NodeReact_MCPFormat(t *testing.T) {
 	t.Parallel()
 
@@ -701,14 +701,14 @@ func TestMultiAdapter_Windsurf_NodeReact_MCPFormat(t *testing.T) {
 		t.Fatal("Windsurf/NodeReact/MCPFormat: apply should succeed")
 	}
 
-	// Windsurf uses MCPConfigFile strategy: .windsurf/mcp_config.json with "mcpServers" key.
-	mcpJSON := filepath.Join(dir, ".windsurf", "mcp_config.json")
-	assertFileExists(t, mcpJSON, "Windsurf/NodeReact: .windsurf/mcp_config.json")
-	assertJSONKey(t, mcpJSON, "mcpServers", "Windsurf/NodeReact: .windsurf/mcp_config.json has 'mcpServers' key")
+	// Windsurf uses MCPConfigFile strategy: .devin/mcp_config.json with "mcpServers" key.
+	mcpJSON := filepath.Join(dir, ".devin", "mcp_config.json")
+	assertFileExists(t, mcpJSON, "Windsurf/NodeReact: .devin/mcp_config.json")
+	assertJSONKey(t, mcpJSON, "mcpServers", "Windsurf/NodeReact: .devin/mcp_config.json has 'mcpServers' key")
 
 	data, err := os.ReadFile(mcpJSON)
 	if err != nil {
-		t.Fatalf("read .windsurf/mcp_config.json: %v", err)
+		t.Fatalf("read .devin/mcp_config.json: %v", err)
 	}
 	if strings.Contains(string(data), `"servers":`) {
 		t.Error("Windsurf/NodeReact: mcp_config.json must not have 'servers' key (should be 'mcpServers')")
@@ -808,7 +808,7 @@ func TestMultiAdapter_Windsurf_NodeReact_Reversibility(t *testing.T) {
 		t.Fatal("Windsurf/NodeReact/Reversibility: apply should succeed before remove test")
 	}
 
-	assertFileExists(t, filepath.Join(dir, ".windsurf", "mcp_config.json"), "Windsurf/NodeReact: .windsurf/mcp_config.json before remove")
+	assertFileExists(t, filepath.Join(dir, ".devin", "mcp_config.json"), "Windsurf/NodeReact: .devin/mcp_config.json before remove")
 
 	removeReport, err := cli.Remove(cli.RemoveOptions{ProjectDir: dir})
 	if err != nil {

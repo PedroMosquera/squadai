@@ -240,7 +240,9 @@ Commit the result. `squadai verify --ci` passes once the migrated files are comm
 
 `squadai apply` registers SquadAI's own MCP server (`squadai mcp-server`) in every enabled agent: Claude Code, OpenCode, Cursor, Windsurf, VS Code Copilot, Pi, and Codex. Your agents can then check `status`, `plan`/`apply`/`verify` config changes, run `doctor`, and search or add project memory without leaving the agent console.
 
-Project MCP servers land in each agent's native file: `.mcp.json` (Claude Code and VS Code share it), `.cursor/mcp.json`, `.windsurf/mcp_config.json`, `.pi/mcp.json` (Pi reads it once you trust the project), `opencode.json`, and `~/.codex/config.toml`. Ownership is tracked per server, so servers you add by hand are never overwritten or removed.
+Project MCP servers land in each agent's native file: `.mcp.json` (Claude Code and VS Code share it), `.cursor/mcp.json`, `.devin/mcp_config.json`, `.pi/mcp.json` (Pi reads it once you trust the project), `opencode.json`, and `~/.codex/config.toml`. Ownership is tracked per server, so servers you add by hand are never overwritten or removed.
+
+Earlier versions wrote Windsurf servers to `.windsurf/mcp_config.json`, which Devin's docs do not list as a project MCP file. The next `squadai apply` moves the servers SquadAI owns to `.devin/mcp_config.json`. Servers you added to the old file stay there, so move them yourself if Devin should load them.
 
 The `squadai` entry is pre-checked in the wizard. Deselect it there, or pass `--mcp=none` (or an explicit `--mcp=` list without `squadai`) to `squadai init` to opt out. The registration invokes the `squadai` binary from PATH; `squadai doctor` warns if it cannot be found.
 

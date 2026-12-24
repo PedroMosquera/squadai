@@ -1402,7 +1402,7 @@ func TestMCPInstallation_Cursor_MCPConfigFile(t *testing.T) {
 	assertJSONKey(t, mcpJSON, "mcpServers", "MCP/Cursor: has 'mcpServers' key")
 }
 
-// TestMCPInstallation_Windsurf_MCPConfigFile verifies Windsurf uses .windsurf/mcp_config.json.
+// TestMCPInstallation_Windsurf_MCPConfigFile verifies Windsurf uses .devin/mcp_config.json.
 func TestMCPInstallation_Windsurf_MCPConfigFile(t *testing.T) {
 	home := t.TempDir()
 	project := t.TempDir()
@@ -1445,9 +1445,9 @@ func TestMCPInstallation_Windsurf_MCPConfigFile(t *testing.T) {
 		t.Fatal("apply should succeed")
 	}
 
-	// .windsurf/mcp_config.json must exist with mcpServers key.
-	mcpJSON := filepath.Join(project, ".windsurf", "mcp_config.json")
-	assertFileExists(t, mcpJSON, "MCP/Windsurf: .windsurf/mcp_config.json")
+	// .devin/mcp_config.json must exist with mcpServers key.
+	mcpJSON := filepath.Join(project, ".devin", "mcp_config.json")
+	assertFileExists(t, mcpJSON, "MCP/Windsurf: .devin/mcp_config.json")
 	assertJSONKey(t, mcpJSON, "mcpServers", "MCP/Windsurf: has 'mcpServers' key")
 }
 

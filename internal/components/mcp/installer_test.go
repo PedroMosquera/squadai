@@ -920,7 +920,7 @@ func TestPlan_Windsurf_MCPConfigFile_ReturnsCreate(t *testing.T) {
 	if actions[0].Action != domain.ActionCreate {
 		t.Errorf("Action = %q, want %q", actions[0].Action, domain.ActionCreate)
 	}
-	expected := filepath.Join(project, ".windsurf", "mcp_config.json")
+	expected := filepath.Join(project, ".devin", "mcp_config.json")
 	if actions[0].TargetPath != expected {
 		t.Errorf("TargetPath = %q, want %q", actions[0].TargetPath, expected)
 	}
@@ -1165,12 +1165,12 @@ func TestVerify_Windsurf_MCPConfigFile_FailsWhenOutdated(t *testing.T) {
 	adapter := windsurf.New()
 	inst := newTestInstaller()
 
-	// Write file with wrong mcpServers config — note Windsurf uses "serverUrl" for remote.
-	targetPath := filepath.Join(project, ".windsurf", "mcp_config.json")
+	// Write file with wrong mcpServers config.
+	targetPath := filepath.Join(project, ".devin", "mcp_config.json")
 	writeTestJSON(t, targetPath, map[string]interface{}{
 		"mcpServers": map[string]interface{}{
 			"context7": map[string]interface{}{
-				"serverUrl": "https://wrong-url.com/mcp",
+				"url": "https://wrong-url.com/mcp",
 			},
 		},
 	})
@@ -1227,32 +1227,6 @@ func TestApply_Cursor_UsesMcpServersRootKey(t *testing.T) {
 	}
 	if _, ok := doc["servers"]; ok {
 		t.Error("Cursor MUST NOT use 'servers' root key")
-	}
-}
-
-// ─── Fix 2: Windsurf uses "serverUrl" for remote servers ────────────────────
-
-func TestApply_Windsurf_UsesServerUrlField(t *testing.T) {
-	project := t.TempDir()
-	adapter := windsurf.New()
-	inst := newTestInstaller()
-
-	actions, _ := inst.Plan(adapter, t.TempDir(), project)
-	if err := inst.Apply(actions[0]); err != nil {
-		t.Fatal(err)
-	}
-
-	doc := readTestJSON(t, actions[0].TargetPath)
-	serversMap := doc["mcpServers"].(map[string]interface{})
-	server := serversMap["context7"].(map[string]interface{})
-	if _, ok := server["serverUrl"]; !ok {
-		t.Error("Windsurf remote servers MUST use 'serverUrl' field")
-	}
-	if _, ok := server["url"]; ok {
-		t.Error("Windsurf remote servers MUST NOT use 'url' field")
-	}
-	if server["serverUrl"] != "https://mcp.context7.com/mcp" {
-		t.Errorf("serverUrl = %v, want https://mcp.context7.com/mcp", server["serverUrl"])
 	}
 }
 
@@ -1420,7 +1394,7 @@ func TestRoundTrip_AllAgents_CorrectFormat(t *testing.T) {
 		{"Claude", claude.New(), "mcpServers", "url", "configfile"},
 		{"VSCode", vscode.New(), "mcpServers", "url", "configfile"},
 		{"Cursor", cursor.New(), "mcpServers", "url", "configfile"},
-		{"Windsurf", windsurf.New(), "mcpServers", "serverUrl", "configfile"},
+		{"Windsurf", windsurf.New(), "mcpServers", "url", "configfile"},
 	}
 
 	for _, tt := range tests {
@@ -1637,7 +1611,7 @@ func TestApply_SquadaiServer_AllAdapters(t *testing.T) {
 		{"pi_mcp_json", pi.New(), filepath.Join(".pi", "mcp.json"), "mcpServers", "", false},
 		{"claude_mcp_json", claude.New(), ".mcp.json", "mcpServers", "", false},
 		{"cursor_mcp_json", cursor.New(), filepath.Join(".cursor", "mcp.json"), "mcpServers", "", false},
-		{"windsurf_mcp_config", windsurf.New(), filepath.Join(".windsurf", "mcp_config.json"), "mcpServers", "", false},
+		{"windsurf_mcp_config", windsurf.New(), filepath.Join(".devin", "mcp_config.json"), "mcpServers", "", false},
 		{"vscode_mcp_json", vscode.New(), ".mcp.json", "mcpServers", "", false},
 	}
 
