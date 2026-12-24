@@ -15,9 +15,9 @@ import (
 
 const budgetHookWindow = 24 * time.Hour
 
-// ccusageTimeout stays under the 10s hook timeout so a slow ccusage ends in
-// the fail-open path instead of a hook timeout.
-var ccusageTimeout = 8 * time.Second
+// ccusageTimeout stays well under the 10s hook timeout: a slow ccusage must end
+// in the fail-open path, because under block a hook timeout refuses the call.
+var ccusageTimeout = 5 * time.Second
 
 // harnessUsage returns the last 24h of usage as the harness recorded it, with
 // MaxSessionTokens set to the current session: inside a session the session

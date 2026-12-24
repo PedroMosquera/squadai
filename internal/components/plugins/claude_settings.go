@@ -54,6 +54,9 @@ func (i *Installer) desiredClaude() (map[string]map[string]any, error) {
 		if def.InstallMethod != "claude_plugin" || def.PluginID == "" || !i.active(def, domain.AgentClaudeCode) {
 			continue
 		}
+		if !domain.ValidClaudePluginID(def.PluginID) {
+			return nil, fmt.Errorf("plugin %q: plugin_id %q must be <plugin>@<marketplace>, using only letters, digits, '.', '_' and '-'", name, def.PluginID)
+		}
 		plugins[def.PluginID] = true
 		_, market, ok := strings.Cut(def.PluginID, "@")
 		if _, dup := markets[market]; !ok || dup || def.Marketplace == nil {

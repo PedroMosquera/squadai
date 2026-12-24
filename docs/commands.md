@@ -600,6 +600,16 @@ The table below is for Claude Code. Codex and Pi differences follow it.
 
 The daily budget counts the last 24 hours of usage for this project, the same total `token-usage --against-budget` reports. The session budget counts the current session's transcript.
 
+#### When the hook itself fails under `block`
+
+Under `block`, every tool call and prompt is also refused while the hook cannot run, in Claude Code and in Codex:
+
+- `squadai` is not on the `PATH` the agent runs hooks with, for example because a teammate has not installed it.
+- `.squadai/project.json`, `.squadai/policy.json` or `~/.squadai/config.json` cannot be read. A merge conflict is enough.
+- The hook takes longer than 10 seconds.
+
+The agent cannot repair the file, because its own tool calls are refused. Install `squadai`, or fix the file in an editor; `squadai status` names the file it cannot read. To get working before that, delete the `squadai budget-hook` entries from `.claude/settings.json` or `.codex/hooks.json`. The next `squadai apply` adds them back.
+
 Each entry runs `squadai budget-hook --event <name>`, an internal command that reads the hook input on stdin. It needs `squadai` on the `PATH` Claude Code runs hooks with. It reads only the project config and local transcripts, makes no network calls, and has a 10 second timeout.
 
 ### Codex
@@ -607,9 +617,10 @@ Each entry runs `squadai budget-hook --event <name>`, an internal command that r
 `apply` merges entries into the project's `.codex/hooks.json`, which uses the Claude Code hooks schema. Each runs `squadai budget-hook --harness codex --event <name>`. Codex project hooks have the same contract as Claude Code for these events: exit 2 refuses a tool call or prompt with stderr as the reason, `systemMessage` shows a warning, and a blocking `Stop` would keep Codex working, so `Stop` only warns here too.
 
 - `block` installs `PreToolUse`, `UserPromptSubmit` and `Stop`. The `PreToolUse` and `UserPromptSubmit` entries carry `onFailure: "block"`, so a hook that cannot start or times out also refuses (Codex 0.173.0 or later; older versions ignore the field and let the action through).
+- `apply` says so when it changes these hooks, because Codex then skips them until each teammate trusts them again under `/hooks`.
 - `ask` behaves like `warn` (`UserPromptSubmit`, `Stop`). Codex rejects `permissionDecision: "ask"` from a hook.
 - Codex runs project hooks only after you trust the project and then review and trust each new or changed hook in Codex. squadai does not write that trust for you.
-- Usage comes from `ccusage codex session --json --offline` ([ccusage](https://github.com/ccusage/ccusage)), because the Codex session log format is not documented. ccusage reports no project directory, so the daily budget counts every Codex session with activity in the last 24 hours, in full, across all projects. The session budget counts the current session. Without `ccusage` on the `PATH` (or if it fails or exceeds 8 seconds), the hook allows everything and warns once per session that the budget is not enforced.
+- Usage comes from `ccusage codex session --json --offline` ([ccusage](https://github.com/ccusage/ccusage)), because the Codex session log format is not documented. ccusage reports no project directory, so the daily budget counts every Codex session with activity in the last 24 hours, in full, across all projects. The session budget counts the current session. Without `ccusage` on the `PATH` (or if it fails or exceeds 5 seconds), the hook allows everything and warns once per session that the budget is not enforced.
 
 ### Pi
 

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/PedroMosquera/squadai/internal/components/hooks"
+	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
 	"github.com/PedroMosquera/squadai/internal/tokenprofile/session"
 )
@@ -238,5 +240,12 @@ func TestBudgetHook_CodexCcusageChildHoldingStdoutDoesNotOutliveTimeout(t *testi
 	}
 	if code != 0 || err != nil {
 		t.Errorf("code %d (%v), want the call allowed", code, err)
+	}
+}
+
+func TestCcusageTimeoutLeavesHalfTheHookTimeout_AC_1(t *testing.T) {
+	entry := hooks.CodexBudgetHooks(domain.UsageConfig{DailyTokenBudget: 1, Enforcement: "block"})["PreToolUse"][0].Hooks[0]
+	if hook := time.Duration(entry.Timeout) * time.Second; 2*ccusageTimeout > hook {
+		t.Errorf("ccusage may take %v of the hook's %v, after which Codex refuses the call", ccusageTimeout, hook)
 	}
 }

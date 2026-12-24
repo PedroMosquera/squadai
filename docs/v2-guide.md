@@ -317,7 +317,7 @@ Declaring a plugin does not install it. Claude Code registers a declared marketp
 claude plugin install <plugin>@<marketplace> --scope project
 ```
 
-`apply` prints those commands when it writes the declarations. To opt out of a project plugin locally, set it to `false` in `.claude/settings.local.json`.
+`apply` prints those commands when it writes the declarations, and `squadai doctor` lists the ones still missing on your machine. To opt out of a project plugin locally, set it to `false` in `.claude/settings.local.json`.
 
 Other agents have their own plugin systems, and a Claude plugin cannot be loaded by them, so `claude_plugin` declarations write nothing for them. Pi and OpenCode load plugins as packages instead, declared with `install_method: "package"`:
 

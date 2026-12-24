@@ -195,8 +195,7 @@ func (a *Adapter) WorkflowsDir(projectDir string) string {
 // MCPRootKey returns "mcpServers" — Windsurf uses the standard mcpServers key.
 func (a *Adapter) MCPRootKey() string { return "mcpServers" }
 
-// MCPURLKey returns "url", the key of the project file. The user-level file
-// under ~/.codeium takes "serverUrl" instead.
+// MCPURLKey returns "url", the server address key of the project file.
 func (a *Adapter) MCPURLKey() string { return "url" }
 
 // MCPConfigPath returns <projectDir>/.devin/mcp_config.json

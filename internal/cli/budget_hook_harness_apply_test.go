@@ -159,3 +159,27 @@ func TestRunApply_EnforcementUnsetInstallsNoCodexOrPiEnforcement(t *testing.T) {
 		t.Errorf("pi extension written with enforcement unset")
 	}
 }
+
+func TestRunApply_SaysWhenCodexMustTrustHooksAgain_AC_1(t *testing.T) {
+	project := setupCodexPiProject(t)
+	setBudgetUsage(t, project, map[string]any{"daily_token_budget": 1000, "enforcement": "warn"})
+	const note = "Open /hooks in Codex"
+	if out := runApplyOutput(t); !strings.Contains(out, note) {
+		t.Errorf("new hooks: no trust note in:\n%s", out)
+	}
+	if out := runApplyOutput(t); strings.Contains(out, note) {
+		t.Errorf("nothing changed, yet the note is there:\n%s", out)
+	}
+	setBudgetUsage(t, project, map[string]any{"daily_token_budget": 1000, "enforcement": "block"})
+	if out := runApplyOutput(t); !strings.Contains(out, note) {
+		t.Errorf("changed hooks: no trust note in:\n%s", out)
+	}
+	if err := os.WriteFile(filepath.Join(project, ".codex", "hooks.json"), []byte(userCodexHooks), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runApplyOutput(t)
+	setBudgetUsage(t, project, map[string]any{"daily_token_budget": 1000, "enforcement": "off"})
+	if out := runApplyOutput(t); strings.Contains(out, note) {
+		t.Errorf("only user hooks are left, yet the note is there:\n%s", out)
+	}
+}

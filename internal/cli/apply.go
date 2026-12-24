@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/backup"
+	"github.com/PedroMosquera/squadai/internal/components/hooks"
 	"github.com/PedroMosquera/squadai/internal/components/legacyinstructions"
 	"github.com/PedroMosquera/squadai/internal/components/plugins"
 	"github.com/PedroMosquera/squadai/internal/config"
@@ -502,6 +504,9 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	if note := agentsMDMigrationNote(report); note != "" {
 		fmt.Fprintln(stdout, note)
 	}
+	if note := codexHookTrustNote(report, projectDir); note != "" {
+		fmt.Fprintln(stdout, note)
+	}
 	if note := claudePluginInstallNote(p.ComponentInstallers()); note != "" {
 		fmt.Fprintln(stdout, note)
 	}
@@ -528,6 +533,21 @@ func agentsMDMigrationNote(report *domain.ApplyReport) string {
 		if s.Status == domain.StepSuccess && s.Action.Action != domain.ActionSkip && legacyinstructions.IsMigration(s.Action) {
 			return "Note: squadai now writes shared instructions to AGENTS.md; CLAUDE.md imports it. " +
 				"Old squadai blocks were removed from per-harness instruction files; your own content was kept."
+		}
+	}
+	return ""
+}
+
+// codexHookTrustNote returns the notice for an apply that changed SquadAI's
+// Codex hooks, or "".
+func codexHookTrustNote(report *domain.ApplyReport, projectDir string) string {
+	path := hooks.CodexHooksPath(projectDir)
+	for _, s := range report.Steps {
+		if s.Status != domain.StepSuccess || s.Action.Action == domain.ActionSkip || s.Action.TargetPath != path {
+			continue
+		}
+		if data, err := os.ReadFile(path); err == nil && bytes.Contains(data, []byte(`"squadai `)) {
+			return "Note: Codex skips new and changed hooks until you trust them. Open /hooks in Codex to review them; each teammate does this once."
 		}
 	}
 	return ""
