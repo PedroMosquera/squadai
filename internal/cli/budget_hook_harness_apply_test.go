@@ -68,8 +68,9 @@ func codexHookCommands(t *testing.T, project string) map[string][]string {
 	for ev, groups := range doc.Hooks {
 		for _, g := range groups {
 			for _, h := range g.Hooks {
-				if h.OnFailure != "" {
-					t.Errorf("%s %q carries onFailure, which Codex does not define", ev, h.Command)
+				blockable := ev != "Stop" && strings.HasPrefix(h.Command, "squadai budget-hook ")
+				if h.OnFailure != "" && (!blockable || h.OnFailure != "block") {
+					t.Errorf("%s %q carries onFailure %q", ev, h.Command, h.OnFailure)
 				}
 				out[ev] = append(out[ev], h.Command)
 			}

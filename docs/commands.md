@@ -606,7 +606,7 @@ Each entry runs `squadai budget-hook --event <name>`, an internal command that r
 
 `apply` merges entries into the project's `.codex/hooks.json`, which uses the Claude Code hooks schema. Each runs `squadai budget-hook --harness codex --event <name>`. Codex project hooks have the same contract as Claude Code for these events: exit 2 refuses a tool call or prompt with stderr as the reason, `systemMessage` shows a warning, and a blocking `Stop` would keep Codex working, so `Stop` only warns here too.
 
-- `block` installs `PreToolUse`, `UserPromptSubmit` and `Stop`. Codex has no `onFailure`, so a hook that cannot start or times out lets the action through.
+- `block` installs `PreToolUse`, `UserPromptSubmit` and `Stop`. The `PreToolUse` and `UserPromptSubmit` entries carry `onFailure: "block"`, so a hook that cannot start or times out also refuses (Codex 0.173.0 or later; older versions ignore the field and let the action through).
 - `ask` behaves like `warn` (`UserPromptSubmit`, `Stop`). Codex rejects `permissionDecision: "ask"` from a hook.
 - Codex runs project hooks only after you trust the project and then review and trust each new or changed hook in Codex. squadai does not write that trust for you.
 - Usage comes from `ccusage codex session --json --offline` ([ccusage](https://github.com/ccusage/ccusage)), because the Codex session log format is not documented. ccusage reports no project directory, so the daily budget counts every Codex session with activity in the last 24 hours, in full, across all projects. The session budget counts the current session. Without `ccusage` on the `PATH` (or if it fails or exceeds 8 seconds), the hook allows everything and warns once per session that the budget is not enforced.
