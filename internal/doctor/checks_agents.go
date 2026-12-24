@@ -149,8 +149,6 @@ func (d *Doctor) checkHooks() []CheckResult {
 		"Run 'squadai apply' to merge required hooks into .claude/settings.json")}
 }
 
-// agentBinaryNames returns the binaries that can stand for an agent ID, in the
-// order to look them up.
 func agentBinaryNames(agentID string) []string {
 	names := map[string][]string{
 		"claude":   {"claude"},
