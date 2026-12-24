@@ -662,7 +662,7 @@ func (i *Installer) RenderContent(action domain.PlannedAction) ([]byte, error) {
 		if err != nil || remove {
 			return nil, err
 		}
-		return marshalJSONDoc(doc)
+		return fileutil.MarshalForFile(action.TargetPath, doc)
 	}
 	return i.renderServersContent(action)
 }

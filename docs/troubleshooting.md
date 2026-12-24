@@ -372,6 +372,21 @@ squadai backup list
 squadai restore <backup-id>
 ```
 
+**My OpenCode permission rules stopped working after apply**
+
+OpenCode applies the last rule that matches, so the order of the rules in `opencode.json` decides. Older SquadAI releases sorted them alphabetically. SquadAI now keeps your order, but it cannot tell how an already sorted file looked before. Move your rules back by hand, or copy them from an old backup (`squadai backup list`).
+
+SquadAI also adds its own rules to `bash` and `read`. Each goes right after your last rule there that covers the same commands or paths, so it applies after a broad `"*": "allow"`, while a narrower rule of yours further down still wins. SquadAI leaves a rule out if that section already has it, if a `deny` of yours already covers it, or if it would weaken a `deny` in the file. Where rules are added, a single word such as `"bash": "ask"` becomes `"bash": {"*": "ask"}`, which means the same.
+
+OpenCode 2 calls `bash` `shell` and reads both names. OpenCode 1 reads only `bash`. If your file has a `shell` section, SquadAI adds its rules to both, so they work in either version. If you add `shell` after the first `apply`, delete the `_squadai_permissions` line (and the comma before it, if it was the last one) and run `apply` again. SquadAI does not add rules to a file that still has that line.
+
+Your order can still switch SquadAI's rules off, or the other way round:
+
+- A `"*": "allow"` further down than SquadAI's rules overrides them. This happens when `"*"` sits directly under `permission`, after `bash` or `read`, or when one of these rules was already in your file above it. Write it first.
+- Put an exception such as `"./.env.example": "allow"` inside `read`. Under a top-level `"*"` that comes before `read`, SquadAI's `deny` for `./.env*` applies later and wins.
+- With both `bash` and `shell` in the file, put your exceptions in the one that comes last. OpenCode 2 reads SquadAI's rules there after everything in the first one.
+- OpenCode reads your global `opencode.json` before the project's. If a `deny` for commands like `rm` or `sudo` is only in the global file, SquadAI's `ask` in the project file comes later and wins. Repeat the `deny` in the project file.
+
 **A permission rule of mine is gone after remove**
 
 `remove` takes out only the entries SquadAI added to `permissions` (`.claude/settings.json`), `permission` (`opencode.json`) and `files.readonlyInclude` (`.vscode/settings.json`), and keeps your own. A project applied with an older SquadAI release has no record of which entries SquadAI added (its `.squadai/managed.json` has no `managed_paths` for the file). For those projects, `remove` strips every entry that matches one of SquadAI's exactly, same rule and same value, and keeps the rest. A rule you wrote that is identical to one of SquadAI's is removed with it, and re-running apply first does not change that. Restore it from the backup `remove` reports:

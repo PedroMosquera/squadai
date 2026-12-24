@@ -136,7 +136,7 @@ func RegisterLegacyOwnership(key, marker string, owned func(current any) [][]str
 // plugin packages), the legacy ownership registered for a key recorded whole
 // by an older binary, otherwise the whole owned top-level key. This is the
 // single place that interprets the sidecar for removal. Output matches
-// MergeAndWriteJSON's format.
+// MergeAndWriteJSON's format and keeps the key order of data.
 func stripOwnedJSON(data []byte, entry managedFileEntry) (out []byte, found, empty bool) {
 	var obj map[string]any
 	if err := json.Unmarshal(data, &obj); err != nil || obj == nil {
@@ -195,11 +195,11 @@ func stripOwnedJSON(data []byte, entry managedFileEntry) (out []byte, found, emp
 	if !found {
 		return data, false, false
 	}
-	out, err := json.MarshalIndent(obj, "", "  ")
+	out, err := fileutil.ReadKeyOrder(data).Marshal(obj)
 	if err != nil {
 		return data, false, false
 	}
-	return append(out, '\n'), true, len(obj) == 0
+	return out, true, len(obj) == 0
 }
 
 // removePath deletes the object child or string array element that path

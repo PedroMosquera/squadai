@@ -1,7 +1,6 @@
 package fileutil
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"reflect"
@@ -123,9 +122,9 @@ type MergeAndWriteResult struct {
 // ApplyPolicy that carries the user's per-key consent from the review
 // screen down to the installer.
 //
-// Output is marshaled with 2-space indentation and a trailing newline, which
-// matches the style SquadAI uses elsewhere and minimizes churn when
-// co-existing with user-maintained files. Installers with different style
+// Output keeps the file's key order, with 2-space indentation and a trailing
+// newline, which matches the style SquadAI uses elsewhere and minimizes churn
+// when co-existing with user-maintained files. Installers with different style
 // needs should use MergeJSON directly and write themselves.
 //
 // Returns an error only for IO / parse failures. Unresolved conflicts are
@@ -166,11 +165,10 @@ func MergeAndWriteJSON(path string, incoming map[string]any, managedKeys, overri
 		return MergeAndWriteResult{Conflicts: conflicts}, nil
 	}
 
-	data, err := json.MarshalIndent(merged, "", "  ")
+	data, err := MarshalForFile(path, merged)
 	if err != nil {
-		return MergeAndWriteResult{}, fmt.Errorf("marshal merged: %w", err)
+		return MergeAndWriteResult{}, err
 	}
-	data = append(data, '\n')
 
 	wr, err := WriteAtomic(path, data, perm)
 	if err != nil {

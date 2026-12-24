@@ -181,7 +181,7 @@ func (i *Installer) applyClaudeSettings(action domain.PlannedAction) error {
 	if len(m.conflicts) > 0 {
 		return &domain.ConflictError{TargetPath: action.TargetPath, Conflicts: conflictsToDomain(m.conflicts)}
 	}
-	data, err := marshalSettings(m.doc)
+	data, err := fileutil.MarshalForFile(action.TargetPath, m.doc)
 	if err != nil {
 		return err
 	}
@@ -219,7 +219,7 @@ func (i *Installer) renderClaudeSettings(action domain.PlannedAction) ([]byte, e
 	if err != nil {
 		return nil, err
 	}
-	return marshalSettings(m.doc)
+	return fileutil.MarshalForFile(action.TargetPath, m.doc)
 }
 
 // verifyClaudeSettings reports one result per active claude_plugin
@@ -273,14 +273,6 @@ func toJSONValue(v any) (any, error) {
 	var out any
 	err = json.Unmarshal(data, &out)
 	return out, err
-}
-
-func marshalSettings(doc map[string]any) ([]byte, error) {
-	data, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("marshal settings: %w", err)
-	}
-	return append(data, '\n'), nil
 }
 
 func relToProject(projectDir, path string) string {

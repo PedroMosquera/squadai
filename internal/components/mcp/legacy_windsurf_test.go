@@ -1,6 +1,8 @@
 package mcp
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -172,4 +174,27 @@ func TestLegacyMigration_Windsurf_UserCreatedFileLeftEmptyIsKept_C_1(t *testing.
 		t.Errorf("still managing %v in the old file", keys)
 	}
 	assertVerifyPasses(t, inst, windsurf.New(), project)
+}
+
+func TestLegacyMigration_Windsurf_AC_1_KeepsUserKeyOrder(t *testing.T) {
+	project := t.TempDir()
+	path := seedLegacyWindsurf(t, project, nil, []string{"context7"})
+	seed := `{"z":1,"mcpServers":{"pg":{"command":"pg","args":[]},"context7":{},"a-db":{"url":"u"}},"b":2}`
+	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	planAndApply(t, newTestInstaller(), windsurf.New(), project)
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got bytes.Buffer
+	if err := json.Compact(&got, data); err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"z":1,"mcpServers":{"pg":{"command":"pg","args":[]},"a-db":{"url":"u"}},"b":2}`; got.String() != want {
+		t.Errorf("got  %s\nwant %s", got.String(), want)
+	}
 }
