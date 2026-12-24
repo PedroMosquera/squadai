@@ -195,6 +195,10 @@ func TestLoad_RefusesControlCharactersInNames_AC_3(t *testing.T) {
 		"nested name":     `{"version":1,"adapters":{"claude-code":{"settings":{"a":[{"\u001b[2K":1}]}}}}`,
 		"methodology":     `{"version":1,"methodology":"` + fake + `"}`,
 		"preset":          `{"version":1,"preset":"` + fake + `"}`,
+		"repeated key":    `{"version":1,"plugins":{"` + fake + `":{"install_method":"skill_files"}},"plugins":{}}`,
+		"language":        `{"version":1,"meta":{"language":"` + fake + `"}}`,
+		"package":         `{"version":1,"plugins":{"p":{"install_method":"package","package":"` + fake + `"}}}`,
+		"profile model":   `{"version":1,"models":{"profiles":{"p":{"adapters":{"opencode":"` + fake + `"}}}}}`,
 		"standards file":  `{"version":1,"rules":{"team_standards_file":"` + fake + `"}}`,
 		"default profile": `{"version":1,"context":{"default_profile":"` + fake + `"}}`,
 	}
@@ -220,11 +224,19 @@ func TestLoad_RefusesControlCharactersInNames_AC_3(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, ".squadai"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(PolicyConfigPath(dir), []byte(`{"version":1,"required":{"mcp":{"`+fake+`":{}}}}`), 0o644); err != nil {
-		t.Fatal(err)
+	policies := map[string]string{
+		"server name": `{"version":1,"required":{"mcp":{"` + fake + `":{}}}}`,
+		"mode":        `{"version":1,"mode":"` + fake + `"}`,
+		"package":     `{"version":1,"required":{"plugins":{"p":{"package":"` + fake + `"}}}}`,
+		"standards":   `{"version":1,"required":{"rules":{"team_standards_file":"` + fake + `"}}}`,
 	}
-	if _, err := LoadPolicy(dir); !errors.Is(err, domain.ErrInvalidConfig) {
-		t.Errorf("policy: err = %v, want ErrInvalidConfig", err)
+	for name, doc := range policies {
+		if err := os.WriteFile(PolicyConfigPath(dir), []byte(doc), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadPolicy(dir); !errors.Is(err, domain.ErrInvalidConfig) {
+			t.Errorf("policy %s: err = %v, want ErrInvalidConfig", name, err)
+		}
 	}
 
 	multiline := `{"version":1,"agents":{"reviewer":{"description":"d","prompt":"one\ntwo\n"}}}`
