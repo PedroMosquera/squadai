@@ -108,7 +108,7 @@ func (i *Installer) mergeClaude(path, projectDir string) (claudeMerge, error) {
 			continue
 		}
 
-		merged, conflicts, claimed, _ := fileutil.MergeJSON(current, want, names)
+		merged, conflicts, claimed, _ := fileutil.MergeJSON(current, want, names, nil)
 		for _, c := range conflicts {
 			c.Key = key + "." + c.Key
 			m.conflicts = append(m.conflicts, c)

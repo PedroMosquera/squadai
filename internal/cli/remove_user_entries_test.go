@@ -14,6 +14,7 @@ const (
   "$schema": "https://opencode.ai/config.json",
   "autoupdate": false,
   "mcp": {
+    "docs": {"command": ["npx", "docs-server@1.0.0"], "type": "local"},
     "notes": {"command": ["npx", "notes-server@1.0.0"], "type": "local"}
   },
   "plugin": ["@example-org/tools@1.2.3"],
@@ -22,6 +23,7 @@ const (
 `
 	userMCPJSON = `{
   "mcpServers": {
+    "docs": {"args": ["docs-server@1.0.0"], "command": "npx"},
     "notes": {"args": ["notes-server@1.0.0"], "command": "npx"}
   }
 }
@@ -67,8 +69,9 @@ func setUpUserEntries(t *testing.T) (project string) {
 			"settings": map[string]any{"autoupdate": false, "share": "disabled"},
 		}
 		cfg["mcp"] = map[string]any{
-			"notes":  map[string]any{"type": "local", "command": []string{"npx", "notes-server@1.0.0"}, "enabled": true},
-			"search": map[string]any{"type": "local", "command": []string{"npx", "search-server@1.0.0"}, "enabled": true},
+			"docs":   testServer("docs-server@1.0.0"),
+			"notes":  testServer("notes-server@1.0.0"),
+			"search": testServer("search-server@1.0.0"),
 		}
 		market := map[string]any{"source": "github", "repo": "example-org/claude-plugins"}
 		claudePlugin := func(id string) map[string]any {
@@ -99,6 +102,10 @@ func setUpUserEntries(t *testing.T) (project string) {
 	return project
 }
 
+func testServer(pkg string) map[string]any {
+	return map[string]any{"type": "local", "command": []string{"npx", pkg}, "enabled": true}
+}
+
 func editProject(t *testing.T, project string, edit func(cfg map[string]any)) {
 	t.Helper()
 	path := filepath.Join(project, ".squadai", "project.json")
@@ -117,48 +124,53 @@ func editProject(t *testing.T, project string, edit func(cfg map[string]any)) {
 	writeUserFile(t, path, string(data))
 }
 
-func applyProject(t *testing.T) {
+func applyProject(t *testing.T, flags ...string) {
 	t.Helper()
 	var out bytes.Buffer
-	if err := RunApply([]string{"--no-review", "--json"}, &out); err != nil {
+	if err := RunApply(append([]string{"--no-review", "--json"}, flags...), &out); err != nil {
 		t.Fatalf("RunApply: %v\n%s", err, out.String())
 	}
 }
 
-// wantUserValues checks that every top-level key of the user's original file
-// is back to the user's value.
-func wantUserValues(t *testing.T, project, file, original string) {
+func removeProject(t *testing.T) {
 	t.Helper()
-	var want, got map[string]any
-	if err := json.Unmarshal([]byte(original), &want); err != nil {
-		t.Fatal(err)
-	}
-	body, err := os.ReadFile(filepath.Join(project, file))
-	if err != nil {
-		t.Errorf("%s must survive: %v", file, err)
-		return
-	}
-	if err := json.Unmarshal(body, &got); err != nil {
-		t.Fatalf("parse %s: %v", file, err)
-	}
-	for key := range want {
-		if !reflect.DeepEqual(got[key], want[key]) {
-			t.Errorf("%s: %s = %v, want the user's %v", file, key, got[key], want[key])
-		}
-	}
-}
-
-func TestApplyThenRemove_KeepsEntriesTheUserAlreadyHad(t *testing.T) {
-	project := setUpUserEntries(t)
-
 	var out bytes.Buffer
 	if err := RunRemove([]string{"--force"}, &out); err != nil {
 		t.Fatalf("RunRemove: %v\n%s", err, out.String())
 	}
+}
 
-	wantUserValues(t, project, "opencode.json", userOpenCodeJSON)
-	wantUserValues(t, project, ".mcp.json", userMCPJSON)
-	wantUserValues(t, project, ".claude/settings.json", userClaudeSettingsJSON)
+func readProjectJSON(t *testing.T, project, file string) map[string]any {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join(project, file))
+	if err != nil {
+		t.Fatalf("%s must survive: %v", file, err)
+	}
+	return parseJSON(t, string(body))
+}
+
+func parseJSON(t *testing.T, body string) (doc map[string]any) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(body), &doc); err != nil {
+		t.Fatalf("parse JSON: %v\n%s", err, body)
+	}
+	return doc
+}
+
+func TestApplyThenRemove_LeavesTheUsersFilesAsTheyWere(t *testing.T) {
+	project := setUpUserEntries(t)
+
+	removeProject(t)
+
+	for file, original := range map[string]string{
+		"opencode.json":         userOpenCodeJSON,
+		".mcp.json":             userMCPJSON,
+		".claude/settings.json": userClaudeSettingsJSON,
+	} {
+		if got, want := readProjectJSON(t, project, file), parseJSON(t, original); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s after remove = %v\nwant the user's %v", file, got, want)
+		}
+	}
 }
 
 func TestApplyAfterDroppingDeclarations_KeepsEntriesTheUserAlreadyHad(t *testing.T) {
@@ -170,22 +182,58 @@ func TestApplyAfterDroppingDeclarations_KeepsEntriesTheUserAlreadyHad(t *testing
 	})
 	applyProject(t)
 
-	wantUserValues(t, project, ".claude/settings.json", userClaudeSettingsJSON)
-	for file, own := range map[string][]string{
-		"opencode.json": {"notes-server@1.0.0", "@example-org/tools@1.2.3"},
-		".mcp.json":     {"notes-server@1.0.0"},
-	} {
-		body, err := os.ReadFile(filepath.Join(project, file))
-		if err != nil {
-			t.Fatal(err)
+	claude, userClaude := readProjectJSON(t, project, ".claude/settings.json"), parseJSON(t, userClaudeSettingsJSON)
+	for key, want := range userClaude {
+		if !reflect.DeepEqual(claude[key], want) {
+			t.Errorf(".claude/settings.json %s = %v, want the user's %v", key, claude[key], want)
 		}
-		for _, entry := range own {
-			if !bytes.Contains(body, []byte(entry)) {
-				t.Errorf("%s lost the user's %s:\n%s", file, entry, body)
-			}
-		}
-		if bytes.Contains(body, []byte("@example-org/extra@2.0.0")) {
-			t.Errorf("%s keeps a package only SquadAI declared:\n%s", file, body)
-		}
+	}
+	opencode, userOpenCode := readProjectJSON(t, project, "opencode.json"), parseJSON(t, userOpenCodeJSON)
+	if !reflect.DeepEqual(opencode["plugin"], userOpenCode["plugin"]) {
+		t.Errorf("opencode.json plugin = %v, want only the user's %v", opencode["plugin"], userOpenCode["plugin"])
+	}
+	if opencode["mcp"].(map[string]any)["notes"] == nil {
+		t.Errorf("opencode.json lost the user's notes server: %v", opencode["mcp"])
+	}
+	if servers := readProjectJSON(t, project, ".mcp.json")["mcpServers"].(map[string]any); servers["notes"] == nil {
+		t.Errorf(".mcp.json lost the user's notes server: %v", servers)
+	}
+}
+
+func TestApplyOverChangedDeclaration_NeedsConsentAndTakesOnlyThatEntry(t *testing.T) {
+	project := setUpUserEntries(t)
+	editProject(t, project, func(cfg map[string]any) {
+		cfg["mcp"].(map[string]any)["notes"] = testServer("notes-server@2.0.0")
+		settings := cfg["adapters"].(map[string]any)["opencode"].(map[string]any)["settings"].(map[string]any)
+		settings["theme"] = "team"
+	})
+	before := readProjectJSON(t, project, "opencode.json")
+
+	var out bytes.Buffer
+	if err := RunApply([]string{"--no-review", "--json"}, &out); err == nil {
+		t.Fatal("apply must not replace the user's entries without consent")
+	}
+	if got := readProjectJSON(t, project, "opencode.json"); !reflect.DeepEqual(got, before) {
+		t.Errorf("a refused apply changed opencode.json: %v", got)
+	}
+
+	applyProject(t, "--overwrite-unmanaged")
+	opencode := readProjectJSON(t, project, "opencode.json")
+	notes := opencode["mcp"].(map[string]any)["notes"].(map[string]any)["command"]
+	if opencode["theme"] != "team" || !reflect.DeepEqual(notes, []any{"npx", "notes-server@2.0.0"}) {
+		t.Fatalf("theme = %v and notes = %v, want the declared values after consent", opencode["theme"], notes)
+	}
+	removeProject(t)
+
+	want := parseJSON(t, userOpenCodeJSON)
+	delete(want, "theme")
+	delete(want["mcp"].(map[string]any), "notes")
+	if got := readProjectJSON(t, project, "opencode.json"); !reflect.DeepEqual(got, want) {
+		t.Errorf("opencode.json after remove = %v\nwant every user entry consent did not replace: %v", got, want)
+	}
+	want = parseJSON(t, userMCPJSON)
+	delete(want["mcpServers"].(map[string]any), "notes")
+	if got := readProjectJSON(t, project, ".mcp.json"); !reflect.DeepEqual(got, want) {
+		t.Errorf(".mcp.json after remove = %v\nwant %v", got, want)
 	}
 }
