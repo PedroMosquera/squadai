@@ -83,18 +83,24 @@ func (d *Doctor) checkModelsKnown() CheckResult {
 	var configured []string
 	for _, profile := range proj.Models.Profiles {
 		for _, concreteModel := range profile.Adapters {
-			if concreteModel != "" {
-				configured = append(configured, concreteModel)
-			}
+			configured = append(configured, concreteModel)
 		}
 	}
+	for _, agent := range proj.Agents {
+		configured = append(configured, agent.Model)
+	}
+	for _, command := range proj.Commands {
+		configured = append(configured, command.Model)
+	}
+	configured = slices.DeleteFunc(configured, func(id string) bool { return id == "" })
 	if len(configured) == 0 {
 		return pass(catConfig, "models-known", "no concrete model overrides configured", "")
 	}
 	sort.Strings(configured)
+	configured = slices.Compact(configured)
 
 	var unknown, retiring []string
-	for _, id := range slices.Compact(configured) {
+	for _, id := range configured {
 		_, m, ok := cat.Resolve(id)
 		if !ok {
 			unknown = append(unknown, id)
@@ -105,8 +111,11 @@ func (d *Doctor) checkModelsKnown() CheckResult {
 		}
 	}
 	if len(retiring) > 0 {
-		return warn(catConfig, "models-known",
-			"configured model(s) retired or retiring within 60 days: "+strings.Join(retiring, ", "),
+		message := "configured model(s) retired or retiring within 60 days: " + strings.Join(retiring, ", ")
+		if len(unknown) > 0 {
+			message += "; unknown to the catalog: " + strings.Join(unknown, ", ")
+		}
+		return warn(catConfig, "models-known", message,
 			"the provider rejects requests to a retired model",
 			"Pick a current model with 'squadai models list' and update project.json")
 	}

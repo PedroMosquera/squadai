@@ -471,6 +471,7 @@
       "context_window": 200000,
       "max_output": 32000,
       "encoding": "o200k_base",
+      "aliases": ["claude-opus-4-0"],
       "legacy": true,
       "retires": "2026-06-15"
     },
@@ -482,6 +483,7 @@
       "context_window": 200000,
       "max_output": 64000,
       "encoding": "o200k_base",
+      "aliases": ["claude-sonnet-4-0"],
       "legacy": true,
       "retires": "2026-06-15"
     },
@@ -571,6 +573,7 @@
       "context_window": 16385,
       "max_output": 4096,
       "encoding": "cl100k_base",
+      "aliases": ["gpt-3.5-turbo-0125"],
       "legacy": true,
       "retires": "2026-10-23"
     }

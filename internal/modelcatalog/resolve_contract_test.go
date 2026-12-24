@@ -1,6 +1,10 @@
 package modelcatalog
 
-import "testing"
+import (
+	"encoding/json"
+	"os"
+	"testing"
+)
 
 func embeddedCatalog(t *testing.T) *Catalog {
 	t.Helper()
@@ -99,8 +103,8 @@ func TestEmbedded_CurrentModels_AC_1(t *testing.T) {
 			t.Errorf("%s: long context %+v, want over %d at %v/%v", tc.id, long, tc.longOver, tc.longIn, tc.longOut)
 		}
 	}
-	if _, ok := cat.Model("qwen4-max"); !ok {
-		t.Error("qwen4-max: no catalog row")
+	if p, _ := cat.Pricing("qwen4-max"); !near(p.InputPerMTok, 1.5) || !near(p.OutputPerMTok, 4.5) {
+		t.Errorf("qwen4-max = %v/%v, want 1.5/4.5", p.InputPerMTok, p.OutputPerMTok)
 	}
 }
 
@@ -153,7 +157,7 @@ func TestEmbedded_RetirementDates_AC_3(t *testing.T) {
 	}
 }
 
-func TestParse_AdditiveFieldsKeepSchemaVersion_C_6(t *testing.T) {
+func TestParse_RejectsBadNewFields_C_6(t *testing.T) {
 	if v := loadEmbedded().SchemaVersion; v != 1 {
 		t.Errorf("schema_version = %d; released binaries read this file through `models update` and accept only 1", v)
 	}
@@ -164,6 +168,66 @@ func TestParse_AdditiveFieldsKeepSchemaVersion_C_6(t *testing.T) {
 	} {
 		if _, err := Parse([]byte(doc)); err == nil {
 			t.Errorf("%s: Parse accepted %s", name, doc)
+		}
+	}
+}
+
+func TestResolve_LongestRowWins_C_1(t *testing.T) {
+	cat := embeddedCatalog(t)
+	for range 200 {
+		if id, _, _ := cat.Resolve("claude-sonnet-4-20250514[1m]"); id != "claude-sonnet-4-20250514" {
+			t.Fatalf("Resolve = %q, want the dated row", id)
+		}
+	}
+}
+
+func TestResolve_ProviderAliases_C_1(t *testing.T) {
+	cat := embeddedCatalog(t)
+	for name, want := range map[string]string{
+		"claude-opus-4-0":    "claude-opus-4",
+		"claude-sonnet-4-0":  "claude-sonnet-4",
+		"gpt-3.5-turbo-0125": "gpt-3.5-turbo",
+	} {
+		if id, _, _ := cat.Resolve(name); id != want {
+			t.Errorf("Resolve(%s) = %q, want %q", name, id, want)
+		}
+	}
+}
+
+// releasedModel is Model as v0.10.0 shipped it. Do not update it: those
+// binaries read the published catalog through `squadai models update`.
+type releasedModel struct {
+	Provider             string   `json:"provider"`
+	Display              string   `json:"display,omitempty"`
+	InputPerMTok         float64  `json:"input_per_mtok"`
+	OutputPerMTok        float64  `json:"output_per_mtok"`
+	CacheReadMultiplier  float64  `json:"cache_read_multiplier,omitempty"`
+	CacheWriteMultiplier float64  `json:"cache_write_multiplier,omitempty"`
+	ContextWindow        int      `json:"context_window,omitempty"`
+	MaxOutput            int      `json:"max_output,omitempty"`
+	Encoding             string   `json:"encoding,omitempty"`
+	Aliases              []string `json:"aliases,omitempty"`
+	Legacy               bool     `json:"legacy,omitempty"`
+}
+
+func TestEmbedded_ReleasedBinariesCanReadIt_C_6(t *testing.T) {
+	data, err := os.ReadFile("../assets/models/models.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		SchemaVersion int                      `json:"schema_version"`
+		Models        map[string]releasedModel `json:"models"`
+	}
+	if err := json.Unmarshal(data, &f); err != nil {
+		t.Fatalf("a released binary cannot parse the catalog: %v", err)
+	}
+	if f.SchemaVersion != 1 {
+		t.Errorf("schema_version = %d, want 1", f.SchemaVersion)
+	}
+	for id, m := range f.Models {
+		if m.Provider == "" || m.InputPerMTok <= 0 || m.OutputPerMTok <= 0 {
+			t.Errorf("%s: a released binary reads provider %q at %v/%v", id, m.Provider, m.InputPerMTok, m.OutputPerMTok)
 		}
 	}
 }
