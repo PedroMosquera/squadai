@@ -174,7 +174,11 @@ func ClaudeTranscriptTokens(path string) int {
 	return agg.MaxSessionTokens
 }
 
-type claudeFile struct{ path, session string }
+type claudeFile struct {
+	path, session string
+	// old means not written since the cutoff, so nothing in it is in the window.
+	old bool
+}
 
 // claudeSessionFiles returns the transcript at <base>.jsonl and those of the
 // sub-agents it started, which Claude Code logs under <base>/subagents. It
@@ -194,9 +198,10 @@ func claudeSessionFiles(base string, cutoff time.Time, whole bool) []claudeFile 
 		if err != nil {
 			continue
 		}
-		all = append(all, claudeFile{p, base})
-		if !info.ModTime().Before(cutoff) {
-			recent = append(recent, claudeFile{p, base})
+		f := claudeFile{path: p, session: base, old: info.ModTime().Before(cutoff)}
+		all = append(all, f)
+		if !f.old {
+			recent = append(recent, f)
 		}
 	}
 	if whole && len(recent) > 0 {
@@ -233,7 +238,7 @@ func readClaudeFiles(files []claudeFile, cutoff time.Time) *claudeResponses {
 				CacheRead:    u.CacheReadInputTokens,
 				CacheWrite:   u.CacheCreationInputTokens,
 				CacheWrite1h: min(u.CacheCreation.Ephemeral1hInputTokens, u.CacheCreationInputTokens),
-			}, !beforeCutoff(ev.Timestamp, cutoff))
+			}, !f.old && !beforeCutoff(ev.Timestamp, cutoff))
 		}
 	}
 	return responses

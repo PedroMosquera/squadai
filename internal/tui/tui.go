@@ -1511,19 +1511,19 @@ func (m Model) viewInitModelTier() string {
 			domain.ModelTierBalanced,
 			"Balanced",
 			"Best cost/quality ratio (recommended)",
-			"Claude Sonnet or GPT Sol, stronger models for planning and debugging",
+			"Tells agents to use mid-tier models, stronger ones for architecture and hard debugging",
 		},
 		{
 			domain.ModelTierPerformance,
 			"Performance",
 			"Always flagship models — maximum quality, higher cost",
-			"Claude Fable or GPT Astra for everything",
+			"Tells agents to use the most capable model available",
 		},
 		{
 			domain.ModelTierStarter,
 			"Starter",
 			"Capable models at lowest cost — great for learning",
-			"Claude Haiku or GPT Luna for everything",
+			"Tells agents to use the cheapest model that can do the task",
 		},
 		{
 			domain.ModelTierManual,
