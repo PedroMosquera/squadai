@@ -25,7 +25,7 @@ func (d *Doctor) checkClaudePlugins() []CheckResult {
 		}
 		plugins, _ := doc["enabledPlugins"].(map[string]any)
 		for id, on := range plugins {
-			enabled[id] = on == true
+			enabled[id] = on != false
 		}
 	}
 	maps.DeleteFunc(enabled, func(_ string, on bool) bool { return !on })
@@ -45,6 +45,8 @@ func (d *Doctor) checkClaudePlugins() []CheckResult {
 	}
 	for _, p := range installed {
 		delete(enabled, p.ID)
+		plugin, _, _ := strings.Cut(p.ID, "@")
+		delete(enabled, plugin)
 	}
 	if len(enabled) == 0 {
 		return []CheckResult{pass(catAgents, name, "every plugin the project enables is installed", "")}

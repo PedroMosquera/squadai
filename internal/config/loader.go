@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"unicode"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
@@ -97,6 +99,10 @@ func LoadProject(projectDir string) (*domain.ProjectConfig, error) {
 		}
 	}
 
+	if err := refuseControlCharacters(path, data, string(cfg.Methodology), string(cfg.Preset), cfg.Context.DefaultProfile, cfg.Rules.TeamStandardsFile); err != nil {
+		return nil, err
+	}
+
 	return &cfg, nil
 }
 
@@ -133,6 +139,10 @@ func LoadPolicy(projectDir string) (*domain.PolicyConfig, error) {
 		}
 	}
 
+	if err := refuseControlCharacters(path, data); err != nil {
+		return nil, err
+	}
+
 	return &cfg, nil
 }
 
@@ -149,4 +159,36 @@ func WriteJSON(path string, v interface{}) error {
 
 	_, err = fileutil.WriteAtomic(path, append(data, '\n'), 0644)
 	return err
+}
+
+// refuseControlCharacters returns an error when a JSON object key in data, or a
+// value in names, contains a control character. Commands print these as they are
+// and the file can come from a cloned repository, so a line break in one could
+// pass for SquadAI's own output. Other values may span lines, as prompts do.
+func refuseControlCharacters(path string, data []byte, names ...string) error {
+	var doc any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return err
+	}
+	var collect func(v any)
+	collect = func(v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for name, child := range v {
+				names = append(names, name)
+				collect(child)
+			}
+		case []any:
+			for _, child := range v {
+				collect(child)
+			}
+		}
+	}
+	collect(doc)
+	for _, name := range names {
+		if strings.ContainsFunc(name, unicode.IsControl) {
+			return fmt.Errorf("%w: %s: name %q contains a control character", domain.ErrInvalidConfig, path, name)
+		}
+	}
+	return nil
 }
