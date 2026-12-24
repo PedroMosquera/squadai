@@ -192,7 +192,7 @@ Each agent receives MCP configuration through a different mechanism:
 
 **MCPConfigFile (Claude Code, VS Code, Grok Build (Cursor), Devin Desktop (Windsurf), Pi):** All servers are written into a dedicated MCP config file under the `"mcpServers"` key. Claude Code and VS Code share the root `.mcp.json` (the portable format VS Code 1.140 recommends, and the only workspace file the VS Code Agent Host reads), so enabling both writes one file with identical entries. Pi reads `.pi/mcp.json` only after you grant project trust.
 
-**Moved locations:** Earlier releases wrote VS Code servers to `.vscode/mcp.json` (`"servers"` key) and Pi servers to `pi.json` (`"mcp"` key, which Pi never read). On the next `squadai apply`, squadai writes the new file first, then removes the servers it owns from the old location. Servers you added yourself stay where they are, and the old file is deleted only when nothing is left in it. Until that apply runs, `squadai verify` fails the `mcp-legacy-migrated` check.
+**Moved locations:** Earlier releases wrote VS Code servers to `.vscode/mcp.json` (`"servers"` key), Pi servers to `pi.json` (`"mcp"` key, which Pi never read) and Devin Desktop (Windsurf) servers to `.windsurf/mcp_config.json`, now `.devin/mcp_config.json`. On the next `squadai apply`, squadai writes the new file first, then removes the servers it owns from the old location. Servers you added yourself stay where they are, and the old file is deleted only when nothing is left in it and SquadAI created it. Until that apply runs, `squadai verify` fails the `mcp-legacy-migrated` check.
 
 ### Selecting MCP Servers
 
