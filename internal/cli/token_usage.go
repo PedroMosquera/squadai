@@ -111,8 +111,9 @@ func RunTokenUsage(args []string, stdout io.Writer) error {
 	if watch {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
+		stats := reuseFor(openCodeWatchInterval, openCodeStats(projectDir))
 		aggregate := func() (*session.Aggregation, error) {
-			a, err := session.Aggregate(homeDir, session.AggregateOptions{Since: since, ProjectDir: projectDir, OpenCodeStats: openCodeStats(projectDir)})
+			a, err := session.Aggregate(homeDir, session.AggregateOptions{Since: since, ProjectDir: projectDir, OpenCodeStats: stats})
 			if err != nil {
 				return nil, err
 			}
@@ -125,6 +126,7 @@ func RunTokenUsage(args []string, stdout io.Writer) error {
 	agg, err := session.Aggregate(homeDir, session.AggregateOptions{
 		Since:         since,
 		ProjectDir:    projectDir,
+		WholeSessions: true,
 		OpenCodeStats: openCodeStats(projectDir),
 	})
 	if err != nil {
@@ -142,8 +144,9 @@ func RunTokenUsage(args []string, stdout io.Writer) error {
 		usage = merged.Usage
 		if usage.DailyTokenBudget > 0 || usage.SessionTokenBudget > 0 {
 			daily, _ = session.Aggregate(homeDir, session.AggregateOptions{
-				Since:      24 * time.Hour,
-				ProjectDir: projectDir,
+				Since:         24 * time.Hour,
+				ProjectDir:    projectDir,
+				WholeSessions: usage.SessionTokenBudget > 0,
 			})
 		}
 	}
@@ -166,7 +169,26 @@ func RunTokenUsage(args []string, stdout io.Writer) error {
 	return nil
 }
 
-const openCodeStatsTimeout = 10 * time.Second
+var openCodeStatsTimeout = 10 * time.Second
+
+// openCodeWatchInterval spaces out OpenCode's statistics command under --watch,
+// because one run takes seconds.
+const openCodeWatchInterval = time.Minute
+
+// reuseFor returns stats with its last answer, errors included, reused until
+// every has passed. It assumes the same argument on every call.
+func reuseFor(every time.Duration, stats func(days int) ([]byte, error)) func(days int) ([]byte, error) {
+	var out []byte
+	var err error
+	var next time.Time
+	return func(days int) ([]byte, error) {
+		if now := time.Now(); !now.Before(next) {
+			out, err = stats(days)
+			next = now.Add(every)
+		}
+		return out, err
+	}
+}
 
 // openCodeStats runs OpenCode's own statistics command for projectDir. Without
 // --standalone it would leave a background server running. Budgets leave
@@ -183,6 +205,8 @@ func openCodeStats(projectDir string) func(days int) ([]byte, error) {
 		defer cancel()
 		cmd := exec.CommandContext(ctx, "opencode", args...)
 		cmd.Dir = projectDir
+		// Killing a launcher script leaves its child holding stdout.
+		cmd.WaitDelay = 500 * time.Millisecond
 		return cmd.Output()
 	}
 }

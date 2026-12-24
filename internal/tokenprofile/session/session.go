@@ -33,8 +33,8 @@ type Usage struct {
 }
 
 // Aggregation is the result of Aggregate, broken down per model plus a
-// grand total. MaxSessionTokens is the largest single-session token count
-// (input+output) seen in the window, used for session-budget checks.
+// grand total. MaxSessionTokens is the size (input+output) of the largest
+// session active in the window, used for session-budget checks.
 type Aggregation struct {
 	ByModel          map[string]Usage `json:"by_model"`
 	Total            Usage            `json:"total"`
@@ -50,6 +50,9 @@ type Aggregation struct {
 type AggregateOptions struct {
 	Since      time.Duration
 	ProjectDir string
+	// WholeSessions sizes MaxSessionTokens from the start of each session active
+	// within Since, which also reads its files that Since alone would skip.
+	WholeSessions bool
 	// OpenCodeStats returns the output of `opencode stats --json --models` for
 	// the last days calendar days, or for all time when days is 0. nil leaves
 	// OpenCode's database out.
@@ -92,7 +95,7 @@ func Aggregate(homeDir string, opts AggregateOptions) (*Aggregation, error) {
 		walkSessions(filepath.Join(homeDir, rel), cutoff, agg)
 	}
 	scanPiSessions(homeDir, cutoff, opts.ProjectDir, agg)
-	scanClaudeSessions(homeDir, cutoff, opts.ProjectDir, agg)
+	scanClaudeSessions(homeDir, cutoff, opts.ProjectDir, opts.WholeSessions, agg)
 	if opts.OpenCodeStats != nil {
 		addOpenCodeStats(homeDir, opts, agg)
 	}
@@ -129,22 +132,26 @@ func (a *Aggregation) add(model string, r pricing.Request, cost float64, known, 
 	a.ByModel[model] = u
 }
 
-// sessionTally is the models one session used and its input plus output tokens.
+// sessionTally is the models one session used in the window and its input plus
+// output tokens since it started.
 type sessionTally struct {
 	models map[string]bool
 	tokens int
 }
 
-func (s *sessionTally) add(model string, r pricing.Request) {
+func (s *sessionTally) add(model string, r pricing.Request, inWindow bool) {
+	s.tokens += r.Input + r.Output
+	if !inWindow {
+		return
+	}
 	if s.models == nil {
 		s.models = map[string]bool{}
 	}
 	s.models[modelOrUnknown(model)] = true
-	s.tokens += r.Input + r.Output
 }
 
 // addSession counts s once in the total and once for each model it used. A
-// session without usage does not count.
+// session without usage in the window does not count.
 func (a *Aggregation) addSession(s *sessionTally) {
 	if len(s.models) == 0 {
 		return
@@ -218,7 +225,7 @@ func walkSessions(dir string, cutoff time.Time, agg *Aggregation) {
 		}
 		r := pricing.Request{Input: input, Output: output}
 		var tally sessionTally
-		tally.add(model, r)
+		tally.add(model, r, true)
 		agg.addTotals(model, r)
 		agg.addSession(&tally)
 		return nil

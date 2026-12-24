@@ -33,6 +33,8 @@ type piUsage struct {
 	Output     int `json:"output"`
 	CacheRead  int `json:"cacheRead"`
 	CacheWrite int `json:"cacheWrite"`
+	// CacheWrite1h is the part of CacheWrite kept for one hour.
+	CacheWrite1h int `json:"cacheWrite1h"`
 }
 
 // PiSessionDir returns the directory Pi stores a project's sessions in by
@@ -130,11 +132,15 @@ func scanPiSession(path string, cutoff time.Time, seen map[piEntryKey]bool, agg 
 		if e.Type == "message" {
 			u, model = e.Message.Usage, e.Message.Model
 		}
-		if u == nil || *u == (piUsage{}) || beforeCutoff(e.Timestamp, cutoff) {
+		if u == nil || *u == (piUsage{}) {
 			continue
 		}
-		r := pricing.Request{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite}
-		tally.add(model, r)
+		r := pricing.Request{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, CacheWrite1h: min(u.CacheWrite1h, u.CacheWrite)}
+		inWindow := !beforeCutoff(e.Timestamp, cutoff)
+		tally.add(model, r, inWindow)
+		if !inWindow {
+			continue
+		}
 		if key := (piEntryKey{e.ID, e.Timestamp}); e.ID != "" {
 			if seen[key] {
 				continue

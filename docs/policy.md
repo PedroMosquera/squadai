@@ -83,6 +83,8 @@ Entries are globs matched against the whole value: `*` matches any run of charac
 | `hook_commands` | Every hook command string. |
 | `plugin_sources` | The marketplace of each enabled plugin (the part after `@` in `plugin_id`, or in an `enabledPlugins` key). When a declaration sets `marketplace`, its location is checked too: `github.com/<repo>` for a `github` source, otherwise its `url` or `path`. This stops an allowed marketplace name from being pointed at another repository. A `package` plugin is checked by where its package comes from: `npm:<name>` for npm (match a scope with `npm:@example-org/*`) and `<host>/<repo>` for git, the same form as a `github` marketplace, so `github.com/example-org/*` covers both. Bundled plugins without a `plugin_id` are not checked. |
 
+Prefer a pattern such as `claude-sonnet-5-*` to an exact ID in `models`. SquadAI releases move the default models to newer versions, and `verify` then exits 3 for a default the list does not contain. `apply` cannot fix that, so add the new ID to the list.
+
 A server must pass every `mcp_servers` list that is set. Set `commands` or `urls` as well as `names`: a hand-added server can reuse an allowed name.
 
 The lists apply to everything, including what SquadAI itself configures. If the project registers SquadAI's own MCP server, allow `squadai` and `squadai mcp-server`. If SquadAI installs hooks for you, allow `squadai *`.

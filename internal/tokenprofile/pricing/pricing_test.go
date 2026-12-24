@@ -32,9 +32,9 @@ func TestLookup_KnownModels(t *testing.T) {
 		{"claude-sonnet-4-6", ModelPricing{InputPerMillion: 3, OutputPerMillion: 15}},
 		{"claude-haiku-4-5", ModelPricing{InputPerMillion: 1, OutputPerMillion: 5}},
 		{"claude-haiku-3.5", ModelPricing{InputPerMillion: 0.80, OutputPerMillion: 4}},
-		{"gpt-4o", ModelPricing{InputPerMillion: 2.50, OutputPerMillion: 10}},
-		{"gpt-4.1", ModelPricing{InputPerMillion: 2, OutputPerMillion: 8}},
-		{"gpt-4.1-mini", ModelPricing{InputPerMillion: 0.40, OutputPerMillion: 1.60}},
+		{"gpt-4o", ModelPricing{InputPerMillion: 2.50, OutputPerMillion: 10, CacheReadMultiplier: 0.5}},
+		{"gpt-4.1", ModelPricing{InputPerMillion: 2, OutputPerMillion: 8, CacheReadMultiplier: 0.25}},
+		{"gpt-4.1-mini", ModelPricing{InputPerMillion: 0.40, OutputPerMillion: 1.60, CacheReadMultiplier: 0.25}},
 		{"gpt-4-turbo", ModelPricing{InputPerMillion: 10, OutputPerMillion: 30}},
 		{"gpt-3.5-turbo", ModelPricing{InputPerMillion: 0.50, OutputPerMillion: 1.50}},
 	}

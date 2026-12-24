@@ -103,7 +103,7 @@ type Request struct {
 }
 
 // hourCacheWriteMultiplier is Anthropic's rate for one-hour cache writes. No
-// other harness log separates them, so it is not a catalog field.
+// other provider reports them separately, so it is not a catalog field.
 const hourCacheWriteMultiplier = 2.0
 
 func (r Request) cost(p modelcatalog.Price) float64 {

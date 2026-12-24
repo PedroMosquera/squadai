@@ -123,3 +123,35 @@ func TestRunTokenUsage_WarnsWhenOpenCodeUnreadable_AC_5(t *testing.T) {
 		t.Errorf("report hides the missing OpenCode usage:\n%s", out.String())
 	}
 }
+
+func TestOpenCodeStats_ChildHoldingStdoutDoesNotOutliveTimeout_AC_5(t *testing.T) {
+	fakeOpenCode(t, "/bin/sleep 6 &\nwait")
+	timeout := openCodeStatsTimeout
+	openCodeStatsTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { openCodeStatsTimeout = timeout })
+	start := time.Now()
+	if _, err := openCodeStats(".")(7); err == nil {
+		t.Error("want an error from a command that never answered")
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Errorf("took %v with a %v timeout", elapsed, openCodeStatsTimeout)
+	}
+}
+
+func TestReuseFor_AC_5(t *testing.T) {
+	for _, tt := range []struct {
+		every time.Duration
+		want  int
+	}{{time.Hour, 1}, {0, 3}} {
+		calls := 0
+		stats := reuseFor(tt.every, func(int) ([]byte, error) { calls++; return []byte{byte(calls)}, nil })
+		for range 3 {
+			if out, err := stats(7); err != nil || len(out) != 1 {
+				t.Fatalf("got %v (%v)", out, err)
+			}
+		}
+		if calls != tt.want {
+			t.Errorf("reuseFor(%v) ran the command %d times in 3 reads, want %d", tt.every, calls, tt.want)
+		}
+	}
+}
