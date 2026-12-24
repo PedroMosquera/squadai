@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -51,8 +53,8 @@ func RunTokenUsage(args []string, stdout io.Writer) error {
 			fmt.Fprintln(stdout, "Usage: squadai token-usage [--since <dur>] [--json] [--against-budget] [--watch [--interval <dur>]]")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "Aggregate real token usage from agent session transcripts.")
-			fmt.Fprintln(stdout, "Scans Claude Code, OpenCode and Pi session transcripts for token")
-			fmt.Fprintln(stdout, "counts, including prompt-cache reads and writes.")
+			fmt.Fprintln(stdout, "Reads Claude Code and Pi transcripts, sub-agents included, and asks")
+			fmt.Fprintln(stdout, "OpenCode 2 for its statistics. Budgets do not count OpenCode.")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "Flags:")
 			fmt.Fprintln(stdout, "  --since <dur>   Time window: 7d, 30d, or all (default: 7d)")
@@ -110,7 +112,7 @@ func RunTokenUsage(args []string, stdout io.Writer) error {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		aggregate := func() (*session.Aggregation, error) {
-			a, err := session.Aggregate(homeDir, session.AggregateOptions{Since: since, ProjectDir: projectDir})
+			a, err := session.Aggregate(homeDir, session.AggregateOptions{Since: since, ProjectDir: projectDir, OpenCodeStats: openCodeStats(projectDir)})
 			if err != nil {
 				return nil, err
 			}
@@ -121,8 +123,9 @@ func RunTokenUsage(args []string, stdout io.Writer) error {
 	}
 
 	agg, err := session.Aggregate(homeDir, session.AggregateOptions{
-		Since:      since,
-		ProjectDir: projectDir,
+		Since:         since,
+		ProjectDir:    projectDir,
+		OpenCodeStats: openCodeStats(projectDir),
 	})
 	if err != nil {
 		return fmt.Errorf("aggregate token usage: %w", err)
@@ -163,6 +166,26 @@ func RunTokenUsage(args []string, stdout io.Writer) error {
 	return nil
 }
 
+const openCodeStatsTimeout = 10 * time.Second
+
+// openCodeStats runs OpenCode's own statistics command for projectDir. Budgets
+// leave it out: it counts whole calendar days, not the last 24 hours.
+func openCodeStats(projectDir string) func(days int) ([]byte, error) {
+	return func(days int) ([]byte, error) {
+		args := []string{"stats", "--json", "--models", "--project", "."}
+		if days > 0 {
+			args = append(args, "--days", strconv.Itoa(days))
+		} else {
+			args = append(args, "--all")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), openCodeStatsTimeout)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "opencode", args...)
+		cmd.Dir = projectDir
+		return cmd.Output()
+	}
+}
+
 // tokenUsageJSON keeps the Aggregation fields at the top level so the budget
 // field is purely additive for existing --json consumers.
 type tokenUsageJSON struct {
@@ -171,6 +194,11 @@ type tokenUsageJSON struct {
 }
 
 func printTokenUsageHuman(w io.Writer, agg *session.Aggregation) {
+	defer func() {
+		for _, warning := range agg.Warnings {
+			fmt.Fprintf(w, "\nwarning: %s\n", warning)
+		}
+	}()
 	if agg.Total.SessionCount == 0 {
 		fmt.Fprintf(w, "No sessions found in the last %s.\n", agg.Period)
 		fmt.Fprintln(w, "Make sure Claude Code, OpenCode or Pi sessions exist in their session directories.")

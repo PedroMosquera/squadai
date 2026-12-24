@@ -12,8 +12,7 @@ import (
 )
 
 // Usage holds aggregated token usage and cost for a single model or
-// for the grand total across all models. Cache counters are populated
-// from Claude Code transcripts; other sources report zero.
+// for the grand total across all models.
 type Usage struct {
 	Model               string  `json:"model"`
 	InputTokens         int     `json:"input_tokens"`
@@ -38,12 +37,22 @@ type Aggregation struct {
 	Total            Usage            `json:"total"`
 	MaxSessionTokens int              `json:"max_session_tokens,omitempty"`
 	Period           string           `json:"period"`
+	// Warnings names usage that exists on this machine but is missing here.
+	Warnings []string `json:"warnings,omitempty"`
+
+	// unattributedSessions counts sessions a harness reports without saying
+	// which models they used.
+	unattributedSessions int
 }
 
 // AggregateOptions controls filtering of session files.
 type AggregateOptions struct {
 	Since      time.Duration
 	ProjectDir string
+	// OpenCodeStats returns the output of `opencode stats --json --models` for
+	// the last days calendar days, or for all time when days is 0. nil leaves
+	// OpenCode's database out.
+	OpenCodeStats func(days int) ([]byte, error)
 }
 
 // sessionDirs are the locations scanned for session files, relative to
@@ -51,7 +60,6 @@ type AggregateOptions struct {
 var sessionDirs = []string{
 	".local/share/opencode/sessions",
 	".config/opencode/sessions",
-	".pi/agent/sessions",
 }
 
 // Aggregate scans known session directories under homeDir, parses each
@@ -82,14 +90,58 @@ func Aggregate(homeDir string, opts AggregateOptions) (*Aggregation, error) {
 	for _, rel := range sessionDirs {
 		walkSessions(filepath.Join(homeDir, rel), cutoff, agg)
 	}
+	scanPiSessions(homeDir, cutoff, opts.ProjectDir, agg)
 	scanClaudeSessions(homeDir, cutoff, opts.ProjectDir, agg)
+	if opts.OpenCodeStats != nil {
+		addOpenCodeStats(homeDir, opts, agg)
+	}
+	finishTotals(agg)
+	return agg, nil
+}
 
-	agg.Total.CostKnown = true
+// addRequest records one API request.
+func (a *Aggregation) addRequest(model string, r pricing.Request) {
+	cost, known := pricing.RequestCost(model, r)
+	a.add(model, r, cost, known)
+}
+
+// addTotals records usage that a harness reports summed over many requests.
+func (a *Aggregation) addTotals(model string, r pricing.Request) {
+	cost, known := pricing.TotalsCost(model, r)
+	a.add(model, r, cost, known)
+}
+
+func (a *Aggregation) add(model string, r pricing.Request, cost float64, known bool) {
+	model = modelOrUnknown(model)
+	u := a.ByModel[model]
+	u.Model = model
+	u.InputTokens += r.Input
+	u.OutputTokens += r.Output
+	u.CacheReadTokens += r.CacheRead
+	u.CacheCreationTokens += r.CacheWrite
+	u.EstimatedCost += cost
+	u.CostKnown = known
+	a.ByModel[model] = u
+}
+
+func (a *Aggregation) countSession(model string) {
+	u := a.ByModel[model]
+	u.SessionCount++
+	a.ByModel[model] = u
+}
+
+func modelOrUnknown(model string) string {
+	if model == "" {
+		return "unknown"
+	}
+	return model
+}
+
+// finishTotals fills each model's TotalTokens and the grand total.
+func finishTotals(agg *Aggregation) {
+	agg.Total = Usage{Model: "total", CostKnown: true, SessionCount: agg.unattributedSessions}
 	for model, u := range agg.ByModel {
-		u.Model = model
 		u.TotalTokens = u.InputTokens + u.OutputTokens
-		u.EstimatedCost, u.CostKnown = pricing.EstimateCostWithCache(model,
-			u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheCreationTokens)
 		agg.ByModel[model] = u
 		agg.Total.InputTokens += u.InputTokens
 		agg.Total.OutputTokens += u.OutputTokens
@@ -100,8 +152,6 @@ func Aggregate(homeDir string, opts AggregateOptions) (*Aggregation, error) {
 		agg.Total.CostKnown = agg.Total.CostKnown && u.CostKnown
 		agg.Total.SessionCount += u.SessionCount
 	}
-	agg.Total.Model = "total"
-	return agg, nil
 }
 
 // walkSessions walks dir recursively, accumulating any parseable
@@ -131,15 +181,9 @@ func walkSessions(dir string, cutoff time.Time, agg *Aggregation) {
 		if !ok || (input == 0 && output == 0) {
 			return nil
 		}
-		if model == "" {
-			model = "unknown"
-		}
-		u := agg.ByModel[model]
-		u.Model = model
-		u.InputTokens += input
-		u.OutputTokens += output
-		u.SessionCount++
-		agg.ByModel[model] = u
+		model = modelOrUnknown(model)
+		agg.addTotals(model, pricing.Request{Input: input, Output: output})
+		agg.countSession(model)
 		if input+output > agg.MaxSessionTokens {
 			agg.MaxSessionTokens = input + output
 		}

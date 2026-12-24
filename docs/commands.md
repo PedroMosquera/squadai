@@ -598,7 +598,7 @@ The table below is for Claude Code. Codex and Pi differences follow it.
 
 `Stop` never blocks: in Claude Code a blocking `Stop` hook keeps Claude working, the opposite of what a budget wants. It only warns.
 
-The daily budget counts the last 24 hours of usage for this project, the same total `token-usage --against-budget` reports. The session budget counts the current session's transcript.
+The daily budget counts the last 24 hours of usage for this project, the same total `token-usage --against-budget` reports. The session budget counts the current session. Both include the sub-agents a session started, and count each response once even when the transcript repeats it. OpenCode usage is in the `token-usage` report but not in budgets, because OpenCode only reports whole calendar days.
 
 #### When the hook itself fails under `block`
 
