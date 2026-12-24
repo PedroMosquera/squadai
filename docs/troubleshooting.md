@@ -192,9 +192,9 @@ SquadAI detects each agent by looking for its binary on `PATH` or its config dir
 |---------|---------------|
 | `opencode` | `opencode` binary on PATH, or `opencode.json` / `.opencode/` present |
 | `claude-code` | `claude` binary on PATH, or `~/.claude/` present |
-| `cursor` | `cursor` binary on PATH, or `.cursor/` present |
+| `cursor` | `cursor` or `cursor-agent` binary on PATH, or `~/.cursor/` present |
 | `vscode-copilot` | `code` binary on PATH, or `.vscode/` present |
-| `windsurf` | `windsurf` binary on PATH, or `.windsurf/` present |
+| `windsurf` | `windsurf`, `devin-desktop` or `devin` binary on PATH, or `~/.codeium/windsurf/` or `~/.config/devin/` present (`%APPDATA%\devin\` on Windows) |
 | `pi` | `pi` binary on PATH, or `~/.pi/agent/` present |
 | `codex` | `codex` binary on PATH, or `~/.codex/` present |
 

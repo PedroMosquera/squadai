@@ -49,23 +49,26 @@ func (a *Adapter) Lane() domain.AdapterLane {
 	return domain.LanePersonal
 }
 
-// Detect checks whether the windsurf binary is on PATH and whether
-// the config directory (~/.codeium/windsurf) exists.
+// Detect checks whether a Devin Desktop or Devin CLI binary is on PATH and
+// whether either config directory exists.
 func (a *Adapter) Detect(_ context.Context, homeDir string) (installed bool, configFound bool, err error) {
-	_, lookErr := a.lookPath("windsurf")
-	if lookErr == nil {
-		installed = true
+	for _, bin := range []string{"windsurf", "devin-desktop", "devin"} {
+		if _, lookErr := a.lookPath(bin); lookErr == nil {
+			installed = true
+			break
+		}
 	}
 
-	configDir := ConfigDir(homeDir)
-	info, statErr := a.statPath(configDir)
-	if statErr != nil {
-		if os.IsNotExist(statErr) {
-			return installed, false, nil
+	for _, dir := range []string{ConfigDir(homeDir), devinConfigDir(homeDir, runtime.GOOS)} {
+		info, statErr := a.statPath(dir)
+		if statErr != nil {
+			if os.IsNotExist(statErr) {
+				continue
+			}
+			return false, false, statErr
 		}
-		return false, false, statErr
+		configFound = configFound || info.IsDir()
 	}
-	configFound = info.IsDir()
 
 	return installed, configFound, nil
 }
@@ -220,4 +223,15 @@ func configDir(homeDir, goos string) string {
 		return paths.UserConfigDir(homeDir, goos, "Windsurf")
 	}
 	return filepath.Join(homeDir, ".codeium", "windsurf")
+}
+
+// devinConfigDir is the Devin CLI's user config directory.
+func devinConfigDir(homeDir, goos string) string {
+	if goos != "windows" {
+		return filepath.Join(homeDir, ".config", "devin")
+	}
+	if appData := os.Getenv("APPDATA"); appData != "" {
+		return filepath.Join(appData, "devin")
+	}
+	return filepath.Join(homeDir, "AppData", "Roaming", "devin")
 }
