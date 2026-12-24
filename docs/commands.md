@@ -280,7 +280,7 @@ Read-only security scan of the agent config in the current project, checked agai
 squadai scan [--json] [--user] [--fail-on <info|low|medium|high|none>]
 ```
 
-It reads the project MCP config of every supported harness, whether or not the harness is installed on this machine (`.mcp.json`, `.cursor/mcp.json`, `.windsurf/mcp_config.json`, `.pi/mcp.json`, the `mcp` block of `opencode.json`, and `[mcp_servers.*]` tables in `.codex/config.toml`), plus:
+It reads the project MCP config of every supported harness, whether or not the harness is installed on this machine (`.mcp.json`, `.cursor/mcp.json`, `.devin/mcp_config.json`, `.windsurf/mcp_config.json`, `.pi/mcp.json`, the `mcp` block of `opencode.json`, and `[mcp_servers.*]` tables in `.codex/config.toml`), plus:
 
 - hooks, `env`, `permissions` and `enabledPlugins` in `.claude/settings.json` and `.claude/settings.local.json`,
 - hooks in `.codex/hooks.json` (same schema as Claude Code hooks),

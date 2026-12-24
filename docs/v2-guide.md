@@ -184,7 +184,7 @@ Each agent receives MCP configuration through a different mechanism:
 | MCPConfigFile | Claude Code | `.mcp.json` | `"mcpServers"` |
 | MCPConfigFile | VS Code Copilot | `.mcp.json` | `"mcpServers"` |
 | MCPConfigFile | Cursor | `.cursor/mcp.json` | `"mcpServers"` |
-| MCPConfigFile | Windsurf | `.windsurf/mcp_config.json` | `"mcpServers"` |
+| MCPConfigFile | Windsurf | `.devin/mcp_config.json` | `"mcpServers"` |
 | MCPConfigFile | Pi | `.pi/mcp.json` | `"mcpServers"` |
 | TOMLConfigFile | Codex | `~/.codex/config.toml` | `[mcp_servers.<name>]` |
 
@@ -427,7 +427,7 @@ Supported components: memory, rules, settings, mcp, skills.
 | System prompt | `AGENTS.md` (project root) |
 | Team (solo) | `AGENTS.md` (marker block) |
 | Settings | `.windsurf/mcp_config.json` |
-| MCP | `.windsurf/mcp_config.json` `"mcpServers"` key |
+| MCP | `.devin/mcp_config.json` `"mcpServers"` key |
 | Skills | `.agents/skills/<name>/SKILL.md` (shared, see [Installation Layout](#installation-layout)) |
 | Workflows | `.windsurf/workflows/` |
 

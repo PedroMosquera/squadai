@@ -306,7 +306,7 @@ func TestAdapter_MCPRootKey(t *testing.T) {
 
 func TestAdapter_MCPURLKey(t *testing.T) {
 	a := New()
-	want := "serverUrl"
+	want := "url"
 	if got := a.MCPURLKey(); got != want {
 		t.Errorf("MCPURLKey() = %q, want %q", got, want)
 	}
@@ -319,8 +319,8 @@ func TestAdapter_MCPConfigPath(t *testing.T) {
 		projectDir string
 		want       string
 	}{
-		{"with project dir", "/tmp/proj", filepath.Join("/tmp/proj", ".windsurf", "mcp_config.json")},
-		{"empty project dir", "", filepath.Join(".windsurf", "mcp_config.json")},
+		{"with project dir", "/tmp/proj", filepath.Join("/tmp/proj", ".devin", "mcp_config.json")},
+		{"empty project dir", "", filepath.Join(".devin", "mcp_config.json")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

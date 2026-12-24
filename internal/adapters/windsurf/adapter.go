@@ -176,12 +176,19 @@ func (a *Adapter) WorkflowsDir(projectDir string) string {
 // MCPRootKey returns "mcpServers" — Windsurf uses the standard mcpServers key.
 func (a *Adapter) MCPRootKey() string { return "mcpServers" }
 
-// MCPURLKey returns "serverUrl" — Windsurf uses a non-standard URL key.
-func (a *Adapter) MCPURLKey() string { return "serverUrl" }
+// MCPURLKey returns "url", the key of the project file. The user-level file
+// under ~/.codeium takes "serverUrl" instead.
+func (a *Adapter) MCPURLKey() string { return "url" }
 
-// MCPConfigPath returns <projectDir>/.windsurf/mcp_config.json.
+// MCPConfigPath returns <projectDir>/.devin/mcp_config.json
+// (https://docs.devin.ai/cli/extensibility/mcp/configuration).
 func (a *Adapter) MCPConfigPath(projectDir string) string {
-	return filepath.Join(projectDir, ".windsurf", "mcp_config.json")
+	return filepath.Join(projectDir, ".devin", "mcp_config.json")
+}
+
+// LegacyMCPConfig returns where squadai wrote project servers before .devin/.
+func (a *Adapter) LegacyMCPConfig(projectDir string) (path, rootKey string) {
+	return filepath.Join(projectDir, ".windsurf", "mcp_config.json"), "mcpServers"
 }
 
 // MCPCommandStyle returns "split" — Windsurf uses command + args.
