@@ -3,7 +3,12 @@ package modelcatalog
 import (
 	"os"
 	"sync"
+	"time"
 )
+
+// StaleAfter is how old catalog data may be before commands warn about it.
+// Anthropic and OpenAI have each shipped models about every six weeks.
+const StaleAfter = 45 * 24 * time.Hour
 
 var (
 	defaultMu  sync.Mutex

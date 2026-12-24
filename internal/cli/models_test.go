@@ -15,8 +15,8 @@ func TestModelsForTier_Balanced_OpenCode(t *testing.T) {
 	if !ok {
 		t.Fatal("balanced/opencode should have 'model' in Settings")
 	}
-	if model != "anthropic/claude-sonnet-5-5" {
-		t.Errorf("Settings[model] = %q, want %q", model, "anthropic/claude-sonnet-5-5")
+	if model != "anthropic/claude-sonnet-5-6" {
+		t.Errorf("Settings[model] = %q, want %q", model, "anthropic/claude-sonnet-5-6")
 	}
 }
 
@@ -27,8 +27,8 @@ func TestModelsForTier_Performance_OpenCode(t *testing.T) {
 	if !ok {
 		t.Fatal("performance/opencode should have 'model' in Settings")
 	}
-	if model != "anthropic/claude-fable-5-1" {
-		t.Errorf("Settings[model] = %q, want %q", model, "anthropic/claude-fable-5-1")
+	if model != "anthropic/claude-fable-5-2" {
+		t.Errorf("Settings[model] = %q, want %q", model, "anthropic/claude-fable-5-2")
 	}
 }
 
@@ -71,8 +71,8 @@ func TestModelsForTier_Performance_Claude(t *testing.T) {
 		t.Fatal("performance/claude-code should have 'model' in Settings")
 	}
 	// Must be bare (no "anthropic/" prefix) for Claude Code.
-	if model != "claude-fable-5-1" {
-		t.Errorf("Settings[model] = %q, want %q", model, "claude-fable-5-1")
+	if model != "claude-fable-5-2" {
+		t.Errorf("Settings[model] = %q, want %q", model, "claude-fable-5-2")
 	}
 }
 

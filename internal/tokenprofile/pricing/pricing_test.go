@@ -66,6 +66,8 @@ func TestLookup_CurrentGenerationModels(t *testing.T) {
 		{"claude-haiku-5-5", ModelPricing{InputPerMillion: 0.10, OutputPerMillion: 0.50}},
 		{"gpt-6-astra", ModelPricing{InputPerMillion: 10, OutputPerMillion: 50}},
 		{"gpt-6.1-sol", ModelPricing{InputPerMillion: 2, OutputPerMillion: 10, CacheReadMultiplier: 0.05}},
+		{"gpt-6.3-astra", ModelPricing{InputPerMillion: 8, OutputPerMillion: 40, CacheReadMultiplier: 0.05}},
+		{"claude-opus-5-6", ModelPricing{InputPerMillion: 4, OutputPerMillion: 20, CacheReadMultiplier: 0.05}},
 		{"gpt-6-luna", ModelPricing{InputPerMillion: 0.10, OutputPerMillion: 0.50}},
 		{"o4-mini", ModelPricing{InputPerMillion: 1.10, OutputPerMillion: 4.40, CacheReadMultiplier: 0.25}},
 		// Opus 4.7 must not fall through to the $15/$75 legacy claude-opus-4 row.
@@ -167,12 +169,12 @@ func TestStaleWarning(t *testing.T) {
 	if _, stale := StaleWarning(gen.Add(24 * time.Hour)); stale {
 		t.Error("StaleWarning fired 1 day after generation")
 	}
-	if _, stale := StaleWarning(gen.Add(89 * 24 * time.Hour)); stale {
-		t.Error("StaleWarning fired 89 days after generation")
+	if _, stale := StaleWarning(gen.Add(44 * 24 * time.Hour)); stale {
+		t.Error("StaleWarning fired 44 days after generation")
 	}
-	msg, stale := StaleWarning(gen.Add(91 * 24 * time.Hour))
+	msg, stale := StaleWarning(gen.Add(46 * 24 * time.Hour))
 	if !stale {
-		t.Fatal("StaleWarning did not fire 91 days after generation")
+		t.Fatal("StaleWarning did not fire 46 days after generation")
 	}
 	if msg == "" {
 		t.Error("StaleWarning returned an empty message")
@@ -188,30 +190,30 @@ func TestEmbeddedTableLoads(t *testing.T) {
 	}
 }
 
-func TestEstimateCostWithCache_DefaultMultipliers(t *testing.T) {
+func TestTotalsCost_DefaultMultipliers(t *testing.T) {
 	// claude-sonnet-4: $3 input / $15 output per million tokens.
 	// Cache read at 10% of input rate, cache write at 125%.
 	// 1M in -> $3; 500k out -> $7.5; 2M cache-read -> 2*3*0.1 = $0.6;
 	// 1M cache-write -> 3*1.25 = $3.75. Total $14.85.
-	got, ok := EstimateCostWithCache("claude-sonnet-4", 1_000_000, 500_000, 2_000_000, 1_000_000)
+	got, ok := TotalsCost("claude-sonnet-4", Request{Input: 1_000_000, Output: 500_000, CacheRead: 2_000_000, CacheWrite: 1_000_000})
 	want := 14.85
 	if !ok {
-		t.Fatal("EstimateCostWithCache(known model) ok = false, want true")
+		t.Fatal("TotalsCost(known model) ok = false, want true")
 	}
 	if math.Abs(got-want) > 1e-9 {
-		t.Errorf("EstimateCostWithCache = %v, want %v", got, want)
+		t.Errorf("TotalsCost = %v, want %v", got, want)
 	}
 }
 
-func TestEstimateCostWithCache_ZeroCacheMatchesEstimateCost(t *testing.T) {
+func TestTotalsCost_ZeroCacheMatchesEstimateCost(t *testing.T) {
 	plain, _ := EstimateCost("claude-sonnet-4-6", 12_345, 6_789)
-	cached, _ := EstimateCostWithCache("claude-sonnet-4-6", 12_345, 6_789, 0, 0)
+	cached, _ := TotalsCost("claude-sonnet-4-6", Request{Input: 12_345, Output: 6_789, CacheRead: 0, CacheWrite: 0})
 	if math.Abs(plain-cached) > 1e-12 {
-		t.Errorf("EstimateCostWithCache(0,0) = %v, want %v", cached, plain)
+		t.Errorf("TotalsCost without cache = %v, want %v", cached, plain)
 	}
 }
 
-func TestEstimateCostWithCache_CatalogSuppliedMultipliers(t *testing.T) {
+func TestTotalsCost_CatalogSuppliedMultipliers(t *testing.T) {
 	f := &modelcatalog.File{
 		SchemaVersion: 1,
 		Models: map[string]modelcatalog.Model{
@@ -233,18 +235,18 @@ func TestEstimateCostWithCache_CatalogSuppliedMultipliers(t *testing.T) {
 	}
 	// 1M in -> $10; 1M out -> $20; 1M cache-read -> 10*0.5 = $5;
 	// 1M cache-write -> 10*2 = $20. Total $55.
-	got, _ := EstimateCostWithCache("custom-model", 1_000_000, 1_000_000, 1_000_000, 1_000_000)
+	got, _ := TotalsCost("custom-model", Request{Input: 1_000_000, Output: 1_000_000, CacheRead: 1_000_000, CacheWrite: 1_000_000})
 	if math.Abs(got-55) > 1e-9 {
-		t.Errorf("EstimateCostWithCache = %v, want 55", got)
+		t.Errorf("TotalsCost = %v, want 55", got)
 	}
 }
 
-func TestEstimateCostWithCache_UnknownModelIsFree(t *testing.T) {
-	got, ok := EstimateCostWithCache("mystery-model", 1000, 1000, 1000, 1000)
+func TestTotalsCost_UnknownModelIsFree(t *testing.T) {
+	got, ok := TotalsCost("mystery-model", Request{Input: 1000, Output: 1000, CacheRead: 1000, CacheWrite: 1000})
 	if ok {
-		t.Error("EstimateCostWithCache(unknown) ok = true, want false")
+		t.Error("TotalsCost(unknown) ok = true, want false")
 	}
 	if got != 0 {
-		t.Errorf("EstimateCostWithCache(unknown) = %v, want 0", got)
+		t.Errorf("TotalsCost(unknown) = %v, want 0", got)
 	}
 }

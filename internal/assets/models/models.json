@@ -1,7 +1,37 @@
 {
   "schema_version": 1,
-  "updated": "2026-10-09",
+  "updated": "2026-12-24",
   "models": {
+    "claude-fable-5-2": {
+      "provider": "anthropic",
+      "display": "Claude Fable 5.2",
+      "input_per_mtok": 8,
+      "output_per_mtok": 40,
+      "cache_read_multiplier": 0.025,
+      "context_window": 1000000,
+      "max_output": 128000,
+      "encoding": "o200k_base"
+    },
+    "claude-opus-5-6": {
+      "provider": "anthropic",
+      "display": "Claude Opus 5.6",
+      "input_per_mtok": 4,
+      "output_per_mtok": 20,
+      "cache_read_multiplier": 0.05,
+      "context_window": 1000000,
+      "max_output": 128000,
+      "encoding": "o200k_base"
+    },
+    "claude-sonnet-5-6": {
+      "provider": "anthropic",
+      "display": "Claude Sonnet 5.6",
+      "input_per_mtok": 2,
+      "output_per_mtok": 10,
+      "cache_read_multiplier": 0.05,
+      "context_window": 1000000,
+      "max_output": 128000,
+      "encoding": "o200k_base"
+    },
     "claude-fable-5-1": {
       "provider": "anthropic",
       "display": "Claude Fable 5.1",
@@ -34,12 +64,13 @@
     },
     "claude-haiku-5-5": {
       "provider": "anthropic",
-      "display": "Claude Haiku 5.5 (rate for prompts up to 100K tokens)",
+      "display": "Claude Haiku 5.5",
       "input_per_mtok": 0.1,
       "output_per_mtok": 0.5,
       "context_window": 1000000,
       "max_output": 128000,
-      "encoding": "o200k_base"
+      "encoding": "o200k_base",
+      "long_context": {"over_tokens": 100000, "input_per_mtok": 0.5, "output_per_mtok": 2.5}
     },
     "claude-opus-5": {
       "provider": "anthropic",
@@ -103,7 +134,8 @@
       "context_window": 200000,
       "max_output": 64000,
       "encoding": "o200k_base",
-      "aliases": ["claude-opus-4-5-20251101"]
+      "aliases": ["claude-opus-4-5-20251101"],
+      "retires": "2027-01-22"
     },
     "claude-sonnet-4-6": {
       "provider": "anthropic",
@@ -111,7 +143,7 @@
       "input_per_mtok": 3,
       "output_per_mtok": 15,
       "context_window": 1000000,
-      "max_output": 64000,
+      "max_output": 128000,
       "encoding": "o200k_base"
     },
     "claude-haiku-4-5": {
@@ -124,38 +156,82 @@
       "encoding": "o200k_base",
       "aliases": ["claude-haiku-4-5-20251001"]
     },
-    "gpt-6-astra": {
+    "gpt-6.3-astra": {
       "provider": "openai",
-      "display": "GPT-6 Astra (rate for prompts up to 272K tokens)",
-      "input_per_mtok": 10,
-      "output_per_mtok": 50,
+      "display": "GPT-6.3 Astra",
+      "input_per_mtok": 8,
+      "output_per_mtok": 40,
+      "cache_read_multiplier": 0.05,
       "context_window": 1050000,
-      "max_output": 128000
+      "max_output": 128000,
+      "long_context": {"over_tokens": 272000, "input_per_mtok": 16, "output_per_mtok": 60}
     },
-    "gpt-6.1-sol": {
+    "gpt-6.2-astra": {
       "provider": "openai",
-      "display": "GPT-6.1 Sol (rate for prompts up to 272K tokens)",
+      "display": "GPT-6.2 Astra",
+      "input_per_mtok": 8,
+      "output_per_mtok": 40,
+      "cache_read_multiplier": 0.05,
+      "context_window": 1050000,
+      "max_output": 128000,
+      "long_context": {"over_tokens": 272000, "input_per_mtok": 16, "output_per_mtok": 60}
+    },
+    "gpt-6.2-sol": {
+      "provider": "openai",
+      "display": "GPT-6.2 Sol",
       "input_per_mtok": 2,
       "output_per_mtok": 10,
       "cache_read_multiplier": 0.05,
       "context_window": 1050000,
-      "max_output": 128000
+      "max_output": 128000,
+      "long_context": {"over_tokens": 272000, "input_per_mtok": 4, "output_per_mtok": 15}
+    },
+    "gpt-6.1-terra": {
+      "provider": "openai",
+      "display": "GPT-6.1 Terra",
+      "input_per_mtok": 1,
+      "output_per_mtok": 5,
+      "cache_read_multiplier": 0.05,
+      "context_window": 1050000,
+      "max_output": 128000,
+      "long_context": {"over_tokens": 272000, "input_per_mtok": 2, "output_per_mtok": 7.5}
+    },
+    "gpt-6-astra": {
+      "provider": "openai",
+      "display": "GPT-6 Astra",
+      "input_per_mtok": 10,
+      "output_per_mtok": 50,
+      "context_window": 1050000,
+      "max_output": 128000,
+      "long_context": {"over_tokens": 272000, "input_per_mtok": 20, "output_per_mtok": 75}
+    },
+    "gpt-6.1-sol": {
+      "provider": "openai",
+      "display": "GPT-6.1 Sol",
+      "input_per_mtok": 2,
+      "output_per_mtok": 10,
+      "cache_read_multiplier": 0.05,
+      "context_window": 1050000,
+      "max_output": 128000,
+      "long_context": {"over_tokens": 272000, "input_per_mtok": 4, "output_per_mtok": 15}
     },
     "gpt-6-sol": {
       "provider": "openai",
-      "display": "GPT-6 Sol (rate for prompts up to 272K tokens)",
+      "display": "GPT-6 Sol",
       "input_per_mtok": 2,
       "output_per_mtok": 10,
       "context_window": 1050000,
-      "max_output": 128000
+      "max_output": 128000,
+      "long_context": {"over_tokens": 272000, "input_per_mtok": 4, "output_per_mtok": 15}
     },
     "gpt-6-luna": {
       "provider": "openai",
-      "display": "GPT-6 Luna (rate for prompts up to 272K tokens)",
+      "display": "GPT-6 Luna",
       "input_per_mtok": 0.1,
       "output_per_mtok": 0.5,
       "context_window": 1050000,
-      "max_output": 128000
+      "max_output": 128000,
+      "long_context": {"over_tokens": 272000, "input_per_mtok": 0.2, "output_per_mtok": 0.75}
     },
     "gpt-5.2": {
       "provider": "openai",
@@ -173,7 +249,8 @@
       "output_per_mtok": 10,
       "context_window": 400000,
       "max_output": 128000,
-      "encoding": "o200k_base"
+      "encoding": "o200k_base",
+      "retires": "2026-12-11"
     },
     "gpt-5-mini": {
       "provider": "openai",
@@ -182,16 +259,8 @@
       "output_per_mtok": 2,
       "context_window": 400000,
       "max_output": 128000,
-      "encoding": "o200k_base"
-    },
-    "o4": {
-      "provider": "openai",
-      "display": "OpenAI o4",
-      "input_per_mtok": 2,
-      "output_per_mtok": 8,
-      "context_window": 200000,
-      "max_output": 100000,
-      "encoding": "o200k_base"
+      "encoding": "o200k_base",
+      "retires": "2026-12-11"
     },
     "o4-mini": {
       "provider": "openai",
@@ -201,27 +270,70 @@
       "cache_read_multiplier": 0.25,
       "context_window": 200000,
       "max_output": 100000,
-      "encoding": "o200k_base"
+      "encoding": "o200k_base",
+      "retires": "2026-10-23"
     },
-    "gemini-3.8-flash": {
+    "gemini-4-carbon": {
       "provider": "google",
-      "display": "Gemini 3.8 Flash (2026 rate; doubles on 2027-01-01)",
-      "input_per_mtok": 0.75,
-      "output_per_mtok": 3.75,
+      "display": "Gemini 4 Carbon",
+      "input_per_mtok": 4,
+      "output_per_mtok": 20,
+      "cache_read_multiplier": 0.05,
       "context_window": 1048576,
       "max_output": 65536,
       "encoding": "o200k_base"
     },
-    "gemini-3-pro": {
+    "gemini-4-neon": {
+      "provider": "google",
+      "display": "Gemini 4 Neon",
+      "input_per_mtok": 3,
+      "output_per_mtok": 15,
+      "cache_read_multiplier": 0.05,
+      "context_window": 1048576,
+      "max_output": 65536,
+      "encoding": "o200k_base"
+    },
+    "gemini-helium": {
+      "provider": "google",
+      "display": "Gemini Helium",
+      "input_per_mtok": 1.5,
+      "output_per_mtok": 7.5,
+      "cache_read_multiplier": 0.05,
+      "context_window": 1048576,
+      "max_output": 65536,
+      "encoding": "o200k_base"
+    },
+    "gemini-4-hydrogen": {
+      "provider": "google",
+      "display": "Gemini 4 Hydrogen",
+      "input_per_mtok": 1.5,
+      "output_per_mtok": 7.5,
+      "cache_read_multiplier": 0.05,
+      "context_window": 1048576,
+      "max_output": 65536,
+      "encoding": "o200k_base"
+    },
+    "gemini-3.8-flash": {
+      "provider": "google",
+      "display": "Gemini 3.8 Flash (rate from 2027-01-01; half that before)",
+      "input_per_mtok": 1.5,
+      "output_per_mtok": 7.5,
+      "context_window": 1048576,
+      "max_output": 65536,
+      "encoding": "o200k_base"
+    },
+    "gemini-3-pro-preview": {
       "provider": "google",
       "display": "Gemini 3 Pro",
       "input_per_mtok": 2,
       "output_per_mtok": 12,
       "context_window": 1000000,
       "max_output": 65536,
-      "encoding": "o200k_base"
+      "encoding": "o200k_base",
+      "aliases": ["gemini-3-pro"],
+      "retires": "2026-03-09"
     },
-    "gemini-3-flash": {
+    "gemini-3-flash-preview": {
       "provider": "google",
       "display": "Gemini 3 Flash",
       "input_per_mtok": 0.5,
@@ -229,7 +341,127 @@
       "context_window": 1048576,
       "max_output": 65536,
       "encoding": "o200k_base",
-      "aliases": ["gemini-3-flash-preview"]
+      "aliases": ["gemini-3-flash"]
+    },
+    "gemini-3.6-flash": {
+      "provider": "google",
+      "display": "Gemini 3.6 Flash (rate from 2027-01-01; half that before)",
+      "input_per_mtok": 1.5,
+      "output_per_mtok": 7.5,
+      "context_window": 1048576,
+      "max_output": 65536,
+      "encoding": "o200k_base"
+    },
+    "gemini-3.5-flash-lite": {
+      "provider": "google",
+      "display": "Gemini 3.5 Flash-Lite",
+      "input_per_mtok": 0.3,
+      "output_per_mtok": 2.5,
+      "context_window": 1048576,
+      "max_output": 65536,
+      "encoding": "o200k_base"
+    },
+    "gemini-3.1-pro-preview": {
+      "provider": "google",
+      "display": "Gemini 3.1 Pro Preview",
+      "input_per_mtok": 2,
+      "output_per_mtok": 12,
+      "context_window": 1048576,
+      "max_output": 65536,
+      "encoding": "o200k_base",
+      "long_context": {"over_tokens": 200000, "input_per_mtok": 4, "output_per_mtok": 18}
+    },
+    "grok-4.7": {
+      "provider": "xai",
+      "display": "Grok 4.7",
+      "input_per_mtok": 2,
+      "output_per_mtok": 6,
+      "cache_read_multiplier": 0.25,
+      "context_window": 500000,
+      "long_context": {"over_tokens": 199999, "input_per_mtok": 4, "output_per_mtok": 12}
+    },
+    "kimi-k3.1-pro": {
+      "provider": "moonshotai",
+      "display": "Kimi K3.1 Pro",
+      "input_per_mtok": 2,
+      "output_per_mtok": 10,
+      "cache_read_multiplier": 0.1,
+      "cache_write_multiplier": 1,
+      "context_window": 1048576,
+      "max_output": 1048576
+    },
+    "glm-5.4": {
+      "provider": "zai",
+      "display": "GLM-5.4",
+      "input_per_mtok": 1.4,
+      "output_per_mtok": 4.4,
+      "cache_read_multiplier": 0.18571,
+      "context_window": 1000000,
+      "max_output": 131072
+    },
+    "deepseek-v4-pro": {
+      "provider": "deepseek",
+      "display": "DeepSeek V4 Pro (off-peak rate; doubles at peak hours)",
+      "input_per_mtok": 0.66,
+      "output_per_mtok": 1.98,
+      "cache_read_multiplier": 0.03333,
+      "context_window": 1048576,
+      "max_output": 393216
+    },
+    "deepseek-flash": {
+      "provider": "deepseek",
+      "display": "DeepSeek V4.1 Flash (off-peak rate; doubles at peak hours)",
+      "input_per_mtok": 0.15,
+      "output_per_mtok": 0.6,
+      "cache_read_multiplier": 0.02,
+      "context_window": 1048576,
+      "max_output": 393216
+    },
+    "qwen4-max": {
+      "provider": "alibaba",
+      "display": "Qwen4 Max (international rate)",
+      "input_per_mtok": 1.5,
+      "output_per_mtok": 4.5,
+      "context_window": 1000000,
+      "max_output": 262144
+    },
+    "mistral-large-4": {
+      "provider": "mistral",
+      "display": "Mistral Large 4",
+      "input_per_mtok": 0.7,
+      "output_per_mtok": 2.1,
+      "cache_read_multiplier": 0.1,
+      "context_window": 1048576,
+      "max_output": 262144
+    },
+    "mistral-5-flash": {
+      "provider": "mistral",
+      "display": "Mistral 5 Flash (public preview)",
+      "input_per_mtok": 0.21,
+      "output_per_mtok": 0.6,
+      "cache_read_multiplier": 0.11905,
+      "context_window": 1048576,
+      "max_output": 256000
+    },
+    "MiniMax-M4": {
+      "provider": "minimax",
+      "display": "MiniMax M4",
+      "input_per_mtok": 0.8,
+      "output_per_mtok": 3.1,
+      "cache_read_multiplier": 0.0625,
+      "context_window": 1000000,
+      "max_output": 262144
+    },
+    "claude-opus-4-1": {
+      "provider": "anthropic",
+      "display": "Claude Opus 4.1 (legacy)",
+      "input_per_mtok": 15,
+      "output_per_mtok": 75,
+      "context_window": 200000,
+      "max_output": 32000,
+      "encoding": "o200k_base",
+      "legacy": true,
+      "retires": "2026-08-05"
     },
     "claude-opus-4": {
       "provider": "anthropic",
@@ -239,7 +471,8 @@
       "context_window": 200000,
       "max_output": 32000,
       "encoding": "o200k_base",
-      "legacy": true
+      "legacy": true,
+      "retires": "2026-06-15"
     },
     "claude-sonnet-4": {
       "provider": "anthropic",
@@ -249,7 +482,8 @@
       "context_window": 200000,
       "max_output": 64000,
       "encoding": "o200k_base",
-      "legacy": true
+      "legacy": true,
+      "retires": "2026-06-15"
     },
     "claude-sonnet-4-20250514": {
       "provider": "anthropic",
@@ -259,7 +493,8 @@
       "context_window": 200000,
       "max_output": 64000,
       "encoding": "o200k_base",
-      "legacy": true
+      "legacy": true,
+      "retires": "2026-06-15"
     },
     "claude-sonnet-4-5": {
       "provider": "anthropic",
@@ -269,7 +504,8 @@
       "context_window": 200000,
       "max_output": 64000,
       "encoding": "o200k_base",
-      "legacy": true
+      "legacy": true,
+      "retires": "2026-11-30"
     },
     "claude-haiku-3-5": {
       "provider": "anthropic",
@@ -280,7 +516,8 @@
       "max_output": 8192,
       "encoding": "o200k_base",
       "aliases": ["claude-haiku-3.5", "claude-3-5-haiku"],
-      "legacy": true
+      "legacy": true,
+      "retires": "2026-02-19"
     },
     "gpt-4o": {
       "provider": "openai",
@@ -290,7 +527,8 @@
       "context_window": 128000,
       "max_output": 16384,
       "encoding": "o200k_base",
-      "legacy": true
+      "legacy": true,
+      "retires": "2027-01-14"
     },
     "gpt-4.1": {
       "provider": "openai",
@@ -300,7 +538,8 @@
       "context_window": 1000000,
       "max_output": 32768,
       "encoding": "o200k_base",
-      "legacy": true
+      "legacy": true,
+      "retires": "2027-01-14"
     },
     "gpt-4.1-mini": {
       "provider": "openai",
@@ -310,7 +549,8 @@
       "context_window": 1000000,
       "max_output": 32768,
       "encoding": "o200k_base",
-      "legacy": true
+      "legacy": true,
+      "retires": "2027-01-14"
     },
     "gpt-4-turbo": {
       "provider": "openai",
@@ -320,7 +560,8 @@
       "context_window": 128000,
       "max_output": 4096,
       "encoding": "cl100k_base",
-      "legacy": true
+      "legacy": true,
+      "retires": "2026-10-23"
     },
     "gpt-3.5-turbo": {
       "provider": "openai",
@@ -330,7 +571,8 @@
       "context_window": 16385,
       "max_output": 4096,
       "encoding": "cl100k_base",
-      "legacy": true
+      "legacy": true,
+      "retires": "2026-10-23"
     }
   },
   "encoding_prefixes": [
@@ -349,85 +591,85 @@
   "adapters": {
     "claude-code": {
       "tiers": {
-        "premium": "claude-fable-5-1",
-        "standard": "claude-sonnet-5-5",
+        "premium": "claude-fable-5-2",
+        "standard": "claude-sonnet-5-6",
         "cheap": "claude-haiku-5-5"
       },
       "hints": {
-        "premium": "Use Claude Fable 5.1 for all tasks.",
-        "standard": "Use Claude Sonnet 5.5 for everyday work; escalate to Claude Fable 5.1 only for hard planning or debugging.",
+        "premium": "Use Claude Fable 5.2 for all tasks.",
+        "standard": "Use Claude Sonnet 5.6 for everyday work; escalate to Claude Fable 5.2 only for hard planning or debugging.",
         "cheap": "Use Claude Haiku 5.5 for all tasks to minimize cost."
       }
     },
     "opencode": {
       "tiers": {
-        "premium": "anthropic/claude-fable-5-1",
-        "standard": "anthropic/claude-sonnet-5-5",
+        "premium": "anthropic/claude-fable-5-2",
+        "standard": "anthropic/claude-sonnet-5-6",
         "cheap": "anthropic/claude-haiku-5-5"
       },
       "hints": {
-        "premium": "Use Claude Fable 5.1 for all tasks.",
-        "standard": "Use Claude Sonnet 5.5 for everyday work; escalate only for architecture decisions.",
+        "premium": "Use Claude Fable 5.2 for all tasks.",
+        "standard": "Use Claude Sonnet 5.6 for everyday work; escalate only for architecture decisions.",
         "cheap": "Use Claude Haiku 5.5 for all tasks to minimize cost."
       }
     },
     "pi": {
       "tiers": {
-        "premium": "anthropic/claude-fable-5-1",
-        "standard": "anthropic/claude-sonnet-5-5",
+        "premium": "anthropic/claude-fable-5-2",
+        "standard": "anthropic/claude-sonnet-5-6",
         "cheap": "anthropic/claude-haiku-5-5"
       },
       "hints": {
-        "premium": "Use Claude Fable 5.1 for all tasks.",
-        "standard": "Use Claude Sonnet 5.5 for everyday work; escalate only for architecture decisions.",
+        "premium": "Use Claude Fable 5.2 for all tasks.",
+        "standard": "Use Claude Sonnet 5.6 for everyday work; escalate only for architecture decisions.",
         "cheap": "Use Claude Haiku 5.5 for all tasks to minimize cost."
       }
     },
     "cursor": {
       "tiers": {
-        "premium": "claude-fable-5-1",
-        "standard": "claude-sonnet-5-5",
+        "premium": "claude-fable-5-2",
+        "standard": "claude-sonnet-5-6",
         "cheap": "claude-haiku-5-5"
       },
       "hints": {
-        "premium": "Use Claude Fable 5.1 for all tasks.",
-        "standard": "Use Claude Sonnet 5.5 for complex tasks, Claude Haiku 5.5 for edits and quick fixes.",
+        "premium": "Use Claude Fable 5.2 for all tasks.",
+        "standard": "Use Claude Sonnet 5.6 for complex tasks, Claude Haiku 5.5 for edits and quick fixes.",
         "cheap": "Use Claude Haiku 5.5 for all tasks. Avoid premium models to stay within budget."
       }
     },
     "windsurf": {
       "tiers": {
-        "premium": "claude-fable-5-1",
+        "premium": "claude-fable-5-2",
         "standard": "claude-sonnet-5-5",
         "cheap": "claude-haiku-5-5"
       },
       "hints": {
-        "premium": "Use the most capable model available (Claude Fable 5.1).",
+        "premium": "Use the most capable model available (Claude Fable 5.2).",
         "standard": "Use the default Cascade model. Switch to premium only for complex refactors.",
         "cheap": "Use the free/default model tier. Premium models are not needed for most tasks."
       }
     },
     "codex": {
       "tiers": {
-        "premium": "gpt-6-astra",
-        "standard": "gpt-6.1-sol",
+        "premium": "gpt-6.3-astra",
+        "standard": "gpt-6.2-sol",
         "cheap": "gpt-6-luna"
       },
       "hints": {
-        "premium": "Use GPT-6 Astra for all tasks.",
-        "standard": "Use GPT-6.1 Sol for everyday work; lower reasoning effort for quick edits.",
+        "premium": "Use GPT-6.3 Astra for all tasks.",
+        "standard": "Use GPT-6.2 Sol for everyday work; lower reasoning effort for quick edits.",
         "cheap": "Use GPT-6 Luna for all tasks to minimize cost."
       }
     },
     "vscode-copilot": {
       "tiers": {
-        "premium": "gpt-6-astra",
-        "standard": "claude-sonnet-5-5",
+        "premium": "gpt-6.3-astra",
+        "standard": "claude-sonnet-5-6",
         "cheap": "gpt-6-luna"
       },
       "hints": {
-        "premium": "Use Claude Fable 5.1 or GPT-6 Astra for all tasks.",
-        "standard": "Use Claude Sonnet 5.5 or GPT-6.1 Sol. Use flagship models only for architecture decisions.",
+        "premium": "Use Claude Fable 5.2 or GPT-6.3 Astra for all tasks.",
+        "standard": "Use Claude Sonnet 5.6 or GPT-6.2 Sol. Use flagship models only for architecture decisions.",
         "cheap": "Use GPT-6 Luna or Claude Haiku 5.5 for all tasks to minimize cost."
       }
     }
