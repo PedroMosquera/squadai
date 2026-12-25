@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -303,9 +304,13 @@ func RunRemove(args []string, stdout io.Writer) error {
 	backupDir := backup.ResolveBackupDir(mergedCfg.Paths.BackupDir, homeDir)
 	store := backup.NewStore(backupDir)
 
+	settings, err := settingsFiles(filepath.Join(projectDir, ".squadai"))
+	if err != nil {
+		return fmt.Errorf("list .squadai directory: %w", err)
+	}
 	var backupID string
-	if len(paths) > 0 {
-		manifest, err := store.SnapshotFiles(paths, "remove")
+	if toBackup := append(append([]string{}, paths...), settings...); len(toBackup) > 0 {
+		manifest, err := store.SnapshotFiles(toBackup, "remove")
 		if err != nil {
 			return fmt.Errorf("create backup: %w", err)
 		}
@@ -580,4 +585,22 @@ func removeEmptyManagedDirs(projectDir string, deletedPaths []string) []string {
 		}
 	}
 	return removed
+}
+
+// settingsFiles lists the regular files under dir, or none when dir is missing.
+func settingsFiles(dir string) ([]string, error) {
+	var files []string
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			if path == dir && os.IsNotExist(err) {
+				return nil
+			}
+			return err
+		}
+		if entry.Type().IsRegular() {
+			files = append(files, path)
+		}
+		return nil
+	})
+	return files, err
 }
