@@ -1,8 +1,12 @@
 package tui
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 // catalogInstallLine builds the exact command line the skill browser would
@@ -52,5 +56,21 @@ func TestValidateSkillInstallCmd_RejectsTampering(t *testing.T) {
 		if _, err := validateSkillInstallCmd(c); err == nil {
 			t.Errorf("validateSkillInstallCmd(%q) expected error, got nil", c)
 		}
+	}
+}
+
+func TestSkillInstall_RunsOnlyCommandsTheGuardAccepts(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "ran")
+	m := modelOn(t, screenSkillInstallConfirm)
+	m.pendingSkillCmd = "touch " + marker
+	_, cmd := press(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	if cmd == nil {
+		t.Fatal("y must start the install")
+	}
+	if res := cmd().(commandResult); res.err == nil {
+		t.Error("want the guard's error for a command outside the catalog")
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the rejected command ran")
 	}
 }
