@@ -51,7 +51,7 @@ func (d *Doctor) runAgents(ctx context.Context) []CheckResult {
 				msg = fmt.Sprintf("%s found at %s but config dir missing", agentID, binPath)
 			}
 			results = append(results, warn(catAgents, agentID, msg, binPath,
-				fmt.Sprintf("Run 'squadai apply' to create the config for %s", agentID)))
+				"Nothing to do: SquadAI writes this project's files without it"))
 			continue
 		}
 

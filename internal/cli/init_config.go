@@ -164,8 +164,9 @@ func buildSmartProjectConfig(meta domain.ProjectMeta, adapters []domain.Adapter,
 //   - Version, Meta: always taken from fresh (latest version, re-detected metadata)
 //   - Adapters, Components, Skills, MCP, Plugins: map-merge — new keys from fresh are
 //     added, but existing keys are never overwritten (user customizations preserved)
-//   - Methodology, Team, Commands: if methodologyExplicit is true, overwrite from fresh;
-//     otherwise preserve existing values
+//   - Methodology: if methodologyExplicit is true, overwrite from fresh; otherwise preserve
+//   - Team, Commands: if methodologyExplicit is true and the methodology changes or the
+//     project has none, take them from fresh; otherwise preserve existing values
 //   - ModelTier: if modelTierExplicit is true, overwrite from fresh; otherwise preserve
 //   - Preset and roadmap blocks: preserve existing values unless fresh explicitly sets them
 //   - Copilot, Rules: always preserved from existing (user-managed)
@@ -234,14 +235,16 @@ func mergeProjectConfigs(existing, fresh *domain.ProjectConfig, methodologyExpli
 		}
 	}
 
-	// Methodology-aware: if explicit flag given, overwrite; otherwise preserve.
 	if methodologyExplicit {
+		changed := fresh.Methodology != existing.Methodology
 		result.Methodology = fresh.Methodology
-		result.Team = fresh.Team
-		result.Commands = fresh.Commands
+		if changed || len(existing.Team) == 0 {
+			result.Team = fresh.Team
+		}
+		if changed || len(existing.Commands) == 0 {
+			result.Commands = fresh.Commands
+		}
 	}
-	// If not explicit, result.Methodology/Team/Commands are already the existing
-	// values from the struct copy above.
 
 	// ModelTier-aware: if explicit flag given, overwrite; otherwise preserve.
 	if modelTierExplicit {

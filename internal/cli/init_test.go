@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1537,6 +1538,74 @@ func TestMergeProjectConfigs_MethodologyOverride(t *testing.T) {
 	}
 	if len(result.Team) != 8 {
 		t.Errorf("Team len = %d, want 8 (SDD team, from fresh)", len(result.Team))
+	}
+}
+
+func TestRunInit_MergeKeepsTheTeamWhileTheWayOfWorkingStays(t *testing.T) {
+	for flag, wantRole := range map[string]string{
+		"--preset=solo-power":  "customized", // also test-driven
+		"--methodology=tdd":    "customized",
+		"--preset=full-squad":  "",
+		"--methodology=sdd":    "",
+		"--model-tier=starter": "customized",
+	} {
+		t.Run(flag, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("HOME", t.TempDir())
+			t.Chdir(dir)
+			if err := RunInit([]string{"--methodology=tdd", "--model-tier=performance"}, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := config.LoadProject(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.Team["my-role"] = domain.TeamRole{Description: "customized", Mode: "subagent"}
+			cfg.Commands["my-command"] = domain.CommandDef{Description: "customized"}
+			if err := config.SaveProject(dir, cfg); err != nil {
+				t.Fatal(err)
+			}
+			if err := RunInit([]string{"--merge", flag}, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			if cfg, err = config.LoadProject(dir); err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.Team["my-role"].Description; got != wantRole {
+				t.Errorf("the user's role is %q, want %q", got, wantRole)
+			}
+			if got := cfg.Commands["my-command"].Description; got != wantRole {
+				t.Errorf("the user's command is %q, want %q", got, wantRole)
+			}
+		})
+	}
+}
+
+func TestRunInit_MergeAddsTheTeamThatAProjectLacks(t *testing.T) {
+	for name, tc := range map[string]struct{ project, wantRole, wantCommand string }{
+		"neither":     {`{"version":1,"methodology":"tdd"}`, "implementer", "run-tests"},
+		"no commands": {`{"version":1,"methodology":"tdd","team":{"mine":{"description":"x","mode":"subagent"}}}`, "mine", "run-tests"},
+		"no team":     {`{"version":1,"methodology":"tdd","commands":{"mine":{"description":"x"}}}`, "implementer", "mine"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("HOME", t.TempDir())
+			t.Chdir(dir)
+			writeUserFile(t, filepath.Join(dir, ".squadai", "project.json"), tc.project)
+			if err := RunInit([]string{"--merge", "--methodology=tdd"}, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := config.LoadProject(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := cfg.Team[tc.wantRole]; !ok || (tc.wantRole == "mine") != (len(cfg.Team) == 1) {
+				t.Errorf("team = %v, want %s", cfg.Team, tc.wantRole)
+			}
+			if _, ok := cfg.Commands[tc.wantCommand]; !ok || (tc.wantCommand == "mine") != (len(cfg.Commands) == 1) {
+				t.Errorf("commands = %v, want %s", cfg.Commands, tc.wantCommand)
+			}
+		})
 	}
 }
 

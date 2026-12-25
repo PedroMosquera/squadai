@@ -35,6 +35,22 @@ const (
 	PresetCustom         SetupPreset = "custom"
 )
 
+// Defaults returns the way of working and the model tier that the preset stands
+// for. ok is false for custom and unknown presets.
+func (p SetupPreset) Defaults() (methodology Methodology, tier ModelTier, ok bool) {
+	switch p {
+	case PresetSoloMinimal, PresetLean:
+		return MethodologyConventional, ModelTierStarter, true
+	case PresetSoloPower, PresetTeamStandard:
+		return MethodologyTDD, ModelTierBalanced, true
+	case PresetFullSquad:
+		return MethodologySDD, ModelTierBalanced, true
+	case PresetEnterpriseLock:
+		return MethodologySDD, ModelTierPerformance, true
+	}
+	return "", "", false
+}
+
 // ModelTier identifies the AI model cost/quality preset for agent configuration.
 type ModelTier string
 

@@ -23,6 +23,8 @@ import (
 // override (OverwriteAll) covers every server SquadAI configures.
 func serverKey(rootKey, name string) string { return rootKey + "." + name }
 
+// serverMerge is the outcome of a merge. For each conflict doc holds the
+// user's value.
 type serverMerge struct {
 	doc       map[string]any
 	conflicts []fileutil.MergeConflict
@@ -90,14 +92,14 @@ func ownedServers(projectDir, path, rootKey string, desired map[string]any) (own
 // it owned but no longer configures removed, and every other server and
 // top-level key left as found. It reads but never writes.
 func (i *Installer) mergeServers(agent domain.AgentID, path, projectDir string, overrides []string) (serverMerge, error) {
+	desired, err := i.desiredServers(agent)
+	if err != nil {
+		return serverMerge{}, err
+	}
 	rootKey := i.rootKeyForAgent(agent)
 	existing, err := fileutil.ReadJSONFile(path)
 	if err != nil {
 		return serverMerge{}, fmt.Errorf("read %s: %w", path, err)
-	}
-	desired, err := i.desiredServers(agent)
-	if err != nil {
-		return serverMerge{}, err
 	}
 	owned, prunable, keyOwned, err := ownedServers(projectDir, path, rootKey, desired)
 	if err != nil {
@@ -115,7 +117,7 @@ func (i *Installer) mergeServers(agent domain.AgentID, path, projectDir string, 
 	current, isMap := existing[rootKey].(map[string]any)
 	if raw, present := existing[rootKey]; present && !isMap {
 		if !keyOwned && !overrideAll {
-			return serverMerge{conflicts: []fileutil.MergeConflict{{Key: rootKey, UserValue: raw, IncomingValue: desired}}}, nil
+			return serverMerge{doc: existing, conflicts: []fileutil.MergeConflict{{Key: rootKey, UserValue: raw, IncomingValue: desired}}}, nil
 		}
 		current = nil
 	}
@@ -128,12 +130,9 @@ func (i *Installer) mergeServers(agent domain.AgentID, path, projectDir string, 
 	if err != nil {
 		return serverMerge{}, err
 	}
-	if len(conflicts) > 0 {
-		sort.Slice(conflicts, func(a, b int) bool { return conflicts[a].Key < conflicts[b].Key })
-		for idx := range conflicts {
-			conflicts[idx].Key = serverKey(rootKey, conflicts[idx].Key)
-		}
-		return serverMerge{conflicts: conflicts}, nil
+	sort.Slice(conflicts, func(a, b int) bool { return conflicts[a].Key < conflicts[b].Key })
+	for idx := range conflicts {
+		conflicts[idx].Key = serverKey(rootKey, conflicts[idx].Key)
 	}
 	if merged == nil {
 		merged = make(map[string]any)
@@ -147,7 +146,7 @@ func (i *Installer) mergeServers(agent domain.AgentID, path, projectDir string, 
 		doc[k] = v
 	}
 	doc[rootKey] = merged
-	return serverMerge{doc: doc, owned: claimed}, nil
+	return serverMerge{doc: doc, conflicts: conflicts, owned: claimed}, nil
 }
 
 // serversCurrent reports whether applying would leave the root key unchanged:
@@ -175,11 +174,14 @@ func (i *Installer) applyServers(action domain.PlannedAction) error {
 	if err != nil {
 		return err
 	}
-	if len(m.conflicts) > 0 {
+	if len(m.conflicts) > 0 && !i.policy.KeepUserValues {
 		return &domain.ConflictError{
 			TargetPath: action.TargetPath,
 			Conflicts:  conflictsToDomain(m.conflicts),
 		}
+	}
+	if _, merged := m.doc[rootKey].(map[string]any); !merged {
+		return nil // the user has something else there, and keeps it
 	}
 
 	if err := os.MkdirAll(filepath.Dir(action.TargetPath), 0755); err != nil {
@@ -200,6 +202,16 @@ func (i *Installer) applyServers(action domain.PlannedAction) error {
 		}
 	}
 	return nil
+}
+
+// OnlyUserValuesDiffer implements domain.UserValueAware.
+func (i *Installer) OnlyUserValuesDiffer(action domain.PlannedAction, projectDir string) (bool, error) {
+	conflicts, kept, err := i.detectConflicts(action, projectDir)
+	if err != nil || len(conflicts) == 0 {
+		return false, err
+	}
+	existing, err := fileutil.ReadJSONFile(action.TargetPath)
+	return reflect.DeepEqual(existing, kept), err
 }
 
 // renderServersContent computes what applyServers would write, showing

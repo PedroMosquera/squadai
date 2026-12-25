@@ -45,6 +45,7 @@ type Planner struct {
 	efficiencyInstaller  *efficiency.Installer
 	legacyInstructions   *legacyinstructions.Installer
 	copilotManager       *copilot.Manager
+	copilotConfig        domain.CopilotConfig // of the last Plan
 	opts                 Options
 }
 
@@ -260,6 +261,7 @@ func (p *Planner) Plan(cfg *domain.MergedConfig, adapters []domain.Adapter, home
 	}
 
 	// Copilot instructions (project-level, not adapter-specific).
+	p.copilotConfig = cfg.Copilot
 	if cfg.Copilot.InstructionsTemplate != "" {
 		copilotAction, err := p.copilotManager.Plan(projectDir, cfg.Copilot)
 		if err != nil {
@@ -472,7 +474,7 @@ func (p *Planner) RenderAction(action domain.PlannedAction, homeDir, projectDir 
 
 	// Copilot instructions are handled by the copilot manager.
 	if action.ID == "copilot-instructions" {
-		return p.renderCopilot(action, oldContent, projectDir)
+		return oldContent, []byte(p.copilotManager.Render(projectDir, p.copilotConfig, string(oldContent))), nil
 	}
 
 	// Route by component.
@@ -713,15 +715,6 @@ func (p *Planner) renderPermissions(action domain.PlannedAction, existing []byte
 		return existing, existing, nil
 	}
 	return existing, newContent, nil
-}
-
-// renderCopilot computes what the copilot manager would write.
-func (p *Planner) renderCopilot(action domain.PlannedAction, existing []byte, projectDir string) ([]byte, []byte, error) {
-	_ = action
-	// We don't have the copilot config here directly; use the manager's logic via Apply
-	// but without writing. Since copilot config is embedded in action ID pattern,
-	// use a fallback preview message.
-	return existing, []byte("[content preview not available for copilot-instructions]"), nil
 }
 
 // injectSection delegates to marker.InjectSection for inserting or replacing

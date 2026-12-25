@@ -37,10 +37,8 @@ func (i *Installer) AddedClaudePlugins() []string {
 }
 
 type claudeMerge struct {
-	existing  map[string]any
-	doc       map[string]any
-	owned     map[string][]string
-	conflicts []fileutil.MergeConflict
+	fileMerge
+	owned map[string][]string
 }
 
 // desiredClaude returns, per owned key, the entries the active claude_plugin
@@ -75,7 +73,7 @@ func (i *Installer) desiredClaude() (map[string]map[string]any, error) {
 // entries added or updated where SquadAI owns them, entries it owned but no
 // longer declares removed, and everything else left as found. It reads but
 // never writes.
-func (i *Installer) mergeClaude(path, projectDir string) (claudeMerge, error) {
+func (i *Installer) mergeClaude(path, projectDir string, policy domain.ApplyPolicy) (claudeMerge, error) {
 	existing, err := fileutil.ReadJSONFile(path)
 	if err != nil {
 		return claudeMerge{}, fmt.Errorf("read %s: %w", path, err)
@@ -85,7 +83,7 @@ func (i *Installer) mergeClaude(path, projectDir string) (claudeMerge, error) {
 		return claudeMerge{}, err
 	}
 
-	m := claudeMerge{existing: existing, doc: make(map[string]any, len(existing)+2), owned: map[string][]string{}}
+	m := claudeMerge{fileMerge: fileMerge{existing: existing, doc: make(map[string]any, len(existing)+2)}, owned: map[string][]string{}}
 	for k, v := range existing {
 		m.doc[k] = v
 	}
@@ -101,14 +99,20 @@ func (i *Installer) mergeClaude(path, projectDir string) (claudeMerge, error) {
 		}
 
 		current, isMap := m.doc[key].(map[string]any)
-		if raw, present := m.doc[key]; present && !isMap {
+		if raw, present := m.doc[key]; present && !isMap && !policy.AllowOverride(path, key) {
 			if len(want) > 0 {
 				m.conflicts = append(m.conflicts, fileutil.MergeConflict{Key: key, UserValue: raw, IncomingValue: want})
 			}
 			continue
 		}
 
-		merged, conflicts, claimed, _ := fileutil.MergeJSON(current, want, names, nil)
+		var consented []string
+		for name := range want {
+			if policy.AllowOverride(path, key+"."+name) {
+				consented = append(consented, name)
+			}
+		}
+		merged, conflicts, claimed, _ := fileutil.MergeJSON(current, want, names, consented)
 		for _, c := range conflicts {
 			c.Key = key + "." + c.Key
 			m.conflicts = append(m.conflicts, c)
@@ -144,7 +148,7 @@ func (i *Installer) planClaudeSettings(adapter domain.Adapter, projectDir string
 	if path == "" {
 		return nil, nil
 	}
-	m, err := i.mergeClaude(path, projectDir)
+	m, err := i.mergeClaude(path, projectDir, domain.ApplyPolicy{})
 	if err != nil {
 		return nil, err
 	}
@@ -174,11 +178,11 @@ func (i *Installer) planClaudeSettings(adapter domain.Adapter, projectDir string
 }
 
 func (i *Installer) applyClaudeSettings(action domain.PlannedAction) error {
-	m, err := i.mergeClaude(action.TargetPath, i.projectDir)
+	m, err := i.mergeClaude(action.TargetPath, i.projectDir, i.policy)
 	if err != nil {
 		return err
 	}
-	if len(m.conflicts) > 0 {
+	if len(m.conflicts) > 0 && !i.policy.KeepUserValues {
 		return &domain.ConflictError{TargetPath: action.TargetPath, Conflicts: conflictsToDomain(m.conflicts)}
 	}
 	data, err := fileutil.MarshalForFile(action.TargetPath, m.doc)
@@ -212,14 +216,6 @@ func (i *Installer) applyClaudeSettings(action domain.PlannedAction) error {
 		}
 	}
 	return nil
-}
-
-func (i *Installer) renderClaudeSettings(action domain.PlannedAction) ([]byte, error) {
-	m, err := i.mergeClaude(action.TargetPath, i.projectDir)
-	if err != nil {
-		return nil, err
-	}
-	return fileutil.MarshalForFile(action.TargetPath, m.doc)
 }
 
 // verifyClaudeSettings reports one result per active claude_plugin

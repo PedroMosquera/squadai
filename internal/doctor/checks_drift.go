@@ -84,7 +84,7 @@ func checkDriftJSON(relFile, name string, data []byte, managedKeys []string) Che
 		return fail(catDrift, name,
 			fmt.Sprintf("%s — invalid JSON: %v", relFile, err),
 			relFile,
-			"Restore from a backup or run 'squadai apply' to regenerate")
+			"Repair the JSON in an editor, or go back to a backup with 'squadai restore'")
 	}
 
 	var missing []string
