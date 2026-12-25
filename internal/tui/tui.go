@@ -1044,9 +1044,7 @@ func (m *Model) runApplyWithProgress() tea.Cmd {
 	sink := pipeline.NewChannelSink(ch, false) // channel drained by Run; drops only if the drain lags
 
 	cmd := &applyExecCommand{args: applyArgs, sink: sink, events: ch}
-	return tea.Exec(cmd, func(error) tea.Msg {
-		return cmd.result()
-	})
+	return tea.Exec(cmd, cmd.finish)
 }
 
 // applyExecCommand adapts the apply pipeline to tea.ExecCommand so bubbletea can
@@ -1073,9 +1071,12 @@ type applyExecCommand struct {
 // non-blocking sink keeps its events, and closes the channel before returning
 // so any listener can terminate.
 //
-// Run never returns a non-nil error: a non-nil error makes bubbletea skip the
-// caller's callback, and the result (including the real apply error) must still
-// reach the result screen. The apply error is carried on c.err instead.
+// The pipeline error is carried on c.err and surfaced through the Exec callback
+// (finish) rather than Run's return value, so the result screen always has both
+// the error and the captured output. Bubbletea v1.3.10 calls the callback even
+// when Run returns a non-nil error, so an error bubbletea itself reports (for
+// example, failing to release the terminal, in which case Run never runs) is
+// folded in there too.
 func (c *applyExecCommand) Run() error {
 	runner := c.run
 	if runner == nil {
@@ -1113,6 +1114,16 @@ func (c *applyExecCommand) observe(ev pipeline.Event) {
 	if len(c.progress) > applyProgressWindow {
 		c.progress = c.progress[len(c.progress)-applyProgressWindow:]
 	}
+}
+
+// finish is the tea.Exec callback: it folds in any error bubbletea reports while
+// handing the terminal back (Run may not have run, so c.err can still be nil),
+// then builds the result message for the dashboard.
+func (c *applyExecCommand) finish(execErr error) tea.Msg {
+	if execErr != nil && c.err == nil {
+		c.err = execErr
+	}
+	return c.result()
 }
 
 // result builds the message handed back to the dashboard once Exec returns.

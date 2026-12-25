@@ -121,6 +121,47 @@ func TestApplyExecCommand_CarriesErrorAndOutput(t *testing.T) {
 	}
 }
 
+// TestApplyExecCommand_CarriesExecReleaseError proves the Exec callback keeps
+// the error bubbletea passes it. When bubbletea cannot release the terminal it
+// reports the error to the callback and never calls Run, so without this the
+// result screen would be empty and silent about the failure.
+func TestApplyExecCommand_CarriesExecReleaseError(t *testing.T) {
+	cmd, _ := applyRunStub(func(sink pipeline.EventSink) error { return nil })
+	releaseErr := errors.New("could not release terminal")
+
+	msg := cmd.finish(releaseErr)
+
+	if cmd.err == nil || !errors.Is(cmd.err, releaseErr) {
+		t.Fatalf("expected the exec error to be carried on the command, got %v", cmd.err)
+	}
+	res, ok := msg.(commandResult)
+	if !ok {
+		t.Fatalf("finish should yield a commandResult, got %T", msg)
+	}
+	if res.err == nil || !errors.Is(res.err, releaseErr) {
+		t.Fatalf("result should carry the exec error, got %v", res.err)
+	}
+}
+
+// TestApplyExecCommand_KeepsApplyErrorOverExecError proves a real apply error
+// already on the command is not overwritten by an error the callback receives.
+func TestApplyExecCommand_KeepsApplyErrorOverExecError(t *testing.T) {
+	applyErr := errors.New("apply failed")
+	cmd, _ := applyRunStub(func(sink pipeline.EventSink) error { return applyErr })
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("Run must not surface the pipeline error, got %v", err)
+	}
+
+	msg := cmd.finish(errors.New("release failed"))
+	res, ok := msg.(commandResult)
+	if !ok {
+		t.Fatalf("finish should yield a commandResult, got %T", msg)
+	}
+	if !errors.Is(res.err, applyErr) {
+		t.Fatalf("expected the apply error to win over the exec error, got %v", res.err)
+	}
+}
+
 // TestApplyExecCommand_CollectsProgressWindow proves the Exec callback has a
 // progress window to replay on the result screen (Exec suspends live
 // rendering, so without this the summary would be empty).
