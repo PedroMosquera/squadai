@@ -186,6 +186,16 @@ var legacyProjectSkillsDirs = map[domain.AgentID]string{
 	domain.AgentWindsurf:      ".windsurf/skills",
 }
 
+// LegacyProjectDir returns the project directory squadai wrote skills for
+// agent to before .agents/skills, or "" when there was none.
+func LegacyProjectDir(agent domain.AgentID, projectDir string) string {
+	dir, ok := legacyProjectSkillsDirs[agent]
+	if !ok {
+		return ""
+	}
+	return filepath.Join(projectDir, filepath.FromSlash(dir))
+}
+
 // planLegacyRemoval returns delete actions for old copies in the grouped
 // layout (<dir>/<group>/<name>/SKILL.md) in skillsDir and in the adapter's
 // legacy directory. A copy is removed when it is byte-identical to what Plan

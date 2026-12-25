@@ -392,6 +392,7 @@ func RunInit(args []string, stdout io.Writer) error {
 # ------------------------------------------------
 # .squadai/project.json    — project-level agent config
 # .squadai/policy.json     — team policy enforcement
+# .squadai/managed.json    (what SquadAI wrote, so that it can clean up later)
 # AGENTS.md                      — agent system prompt
 # CLAUDE.md                      — Claude Code system prompt
 # .cursorrules                   — Cursor rules

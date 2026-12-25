@@ -34,6 +34,8 @@ const refinementPlaceholder = "<!-- empty until /squadai-init populates -->"
 // populated /squadai-init block, which must not be thrown away, from an empty one.
 const (
 	RefinementSectionID   = refinementSectionID
+	TeamSectionID         = teamSectionID
+	MemorySectionID       = memorySectionID
 	RefinementPlaceholder = refinementPlaceholder
 )
 

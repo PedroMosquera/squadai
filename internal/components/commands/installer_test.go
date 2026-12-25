@@ -193,29 +193,6 @@ func TestApply_Idempotent(t *testing.T) {
 	}
 }
 
-func TestApply_Delete(t *testing.T) {
-	project := t.TempDir()
-	targetPath := filepath.Join(project, ".opencode", "commands", "old.md")
-	if err := os.MkdirAll(filepath.Dir(targetPath), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(targetPath, []byte("old"), 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	inst := New(nil)
-	err := inst.Apply(domain.PlannedAction{
-		Action:     domain.ActionDelete,
-		TargetPath: targetPath,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(targetPath); !os.IsNotExist(err) {
-		t.Error("file should be deleted")
-	}
-}
-
 // ─── Verify ─────────────────────────────────────────────────────────────────
 
 func TestVerify_AllPass_AfterApply(t *testing.T) {

@@ -13,8 +13,10 @@ import (
 
 const (
 	startAgentDescription = "claude default agent settings"
-	startAgentKey         = "agent"
-	orchestratorAgent     = "orchestrator"
+	// StartAgentKey is the setting of Claude Code that names its start role.
+	StartAgentKey = "agent"
+	// OrchestratorAgent is the only start role that SquadAI sets.
+	OrchestratorAgent = "orchestrator"
 )
 
 // startWithOrchestrator is the wanted start agent of Claude Code, or nil when
@@ -46,11 +48,11 @@ func (i *Installer) planStartAgent(projectDir string) ([]domain.PlannedAction, e
 		TargetPath:  path,
 		Description: startAgentDescription,
 	}
-	current, set := doc[startAgentKey]
+	current, set := doc[StartAgentKey]
 	switch {
 	case *want && doc == nil:
 		action.Action = domain.ActionCreate
-	case *want && !set, !*want && current == orchestratorAgent:
+	case *want && !set, !*want && current == OrchestratorAgent:
 		action.Action = domain.ActionUpdate
 	}
 	return []domain.PlannedAction{action}, nil
@@ -68,9 +70,9 @@ func (i *Installer) startAgentContent(path string) (data []byte, on bool, err er
 	want := i.startWithOrchestrator()
 	on = want != nil && *want
 	if on {
-		doc[startAgentKey] = orchestratorAgent
+		doc[StartAgentKey] = OrchestratorAgent
 	} else {
-		delete(doc, startAgentKey)
+		delete(doc, StartAgentKey)
 	}
 	data, err = fileutil.MarshalForFile(path, doc)
 	return data, on, err
@@ -93,7 +95,7 @@ func (i *Installer) applyStartAgent(action domain.PlannedAction) error {
 		return fmt.Errorf("locate claude settings: %w", err)
 	}
 	if on {
-		if err := managed.WriteManagedEntries(i.projectDir, rel, startAgentKey, []string{orchestratorAgent}); err != nil {
+		if err := managed.WriteManagedEntries(i.projectDir, rel, StartAgentKey, []string{OrchestratorAgent}); err != nil {
 			return fmt.Errorf("write managed keys sidecar: %w", err)
 		}
 		return nil
@@ -102,7 +104,7 @@ func (i *Installer) applyStartAgent(action domain.PlannedAction) error {
 	if err != nil {
 		return fmt.Errorf("read managed keys sidecar: %w", err)
 	}
-	keys = slices.DeleteFunc(keys, func(k string) bool { return k == startAgentKey })
+	keys = slices.DeleteFunc(keys, func(k string) bool { return k == StartAgentKey })
 	if err := managed.WriteManagedKeys(i.projectDir, rel, keys); err != nil {
 		return fmt.Errorf("write managed keys sidecar: %w", err)
 	}

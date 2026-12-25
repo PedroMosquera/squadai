@@ -26,6 +26,9 @@ type StaleContent struct {
 	Created bool
 	// Kept reports whether a section the caller asked to keep is still there.
 	Kept bool
+	// Unreadable reports whether SquadAI has entries on record in a JSON file
+	// that is not a plain JSON object, so they cannot be taken out.
+	Unreadable bool
 }
 
 // Deletable reports whether the whole file may be removed. Creation alone is
@@ -49,6 +52,16 @@ func InspectStale(projectRoot, path string) (stale StaleContent, exists bool, er
 // place. A file that still holds a kept section is never OnlySquadAI, so it
 // is stripped in place rather than deleted.
 func InspectStaleKeeping(projectRoot, path string, keep ...string) (stale StaleContent, exists bool, err error) {
+	return inspectStale(projectRoot, path, nil, keep)
+}
+
+// InspectStaleParts is InspectStale for only the named marker sections or
+// top-level JSON keys.
+func InspectStaleParts(projectRoot, path string, parts ...string) (stale StaleContent, exists bool, err error) {
+	return inspectStale(projectRoot, path, parts, nil)
+}
+
+func inspectStale(projectRoot, path string, only, keep []string) (stale StaleContent, exists bool, err error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -72,10 +85,22 @@ func InspectStaleKeeping(projectRoot, path string, keep ...string) (stale StaleC
 
 	if strings.EqualFold(filepath.Ext(path), ".json") {
 		entry := doc.ManagedFiles[rel]
+		if len(only) > 0 {
+			entry.ManagedKeys = slices.DeleteFunc(slices.Clone(entry.ManagedKeys), func(k string) bool { return !slices.Contains(only, k) })
+		}
 		stale.Stripped, stale.Found, stale.OnlySquadAI = stripOwnedJSON(data, entry)
+		var obj map[string]any
+		err := json.Unmarshal(data, &obj)
+		stale.Unreadable = len(entry.ManagedKeys) > 0 && err != nil
+		if stale.Created && len(only) == 0 && err == nil && len(obj) == 0 {
+			stale.Found, stale.OnlySquadAI = true, true
+		}
 		return stale, true, nil
 	}
 
+	if len(only) > 0 {
+		keep = slices.DeleteFunc(marker.SectionIDs(string(data)), func(id string) bool { return slices.Contains(only, id) })
+	}
 	stripped, _ := marker.StripAllExcept(string(data), keep...)
 	stale.Stripped = []byte(stripped)
 	stale.Found = stripped != string(data)
@@ -250,8 +275,34 @@ func removePath(node map[string]any, path []string) bool {
 	return removed
 }
 
-// ForgetFile drops every sidecar record for the file at path (created-file
-// entry and managed keys).
+// ForgetKeys drops the sidecar records of the given top-level keys of the
+// JSON file at path.
+func ForgetKeys(projectRoot, path string, keys ...string) error {
+	mu.Lock()
+	defer mu.Unlock()
+
+	doc, file, rel, err := loadFor(projectRoot, path)
+	if err != nil {
+		return err
+	}
+	entry, ok := doc.ManagedFiles[rel]
+	if !ok {
+		return nil
+	}
+	entry.ManagedKeys = slices.DeleteFunc(entry.ManagedKeys, func(k string) bool { return slices.Contains(keys, k) })
+	for _, k := range keys {
+		delete(entry.ManagedEntries, k)
+		delete(entry.ManagedPaths, k)
+	}
+	if len(entry.ManagedKeys) == 0 {
+		delete(doc.ManagedFiles, rel)
+	} else {
+		doc.ManagedFiles[rel] = entry
+	}
+	return writeDoc(file, doc)
+}
+
+// ForgetFile drops every sidecar record for the file at path.
 func ForgetFile(projectRoot, path string) error {
 	mu.Lock()
 	defer mu.Unlock()
@@ -264,6 +315,10 @@ func ForgetFile(projectRoot, path string) error {
 	changed := false
 	if _, ok := doc.ManagedFiles[rel]; ok {
 		delete(doc.ManagedFiles, rel)
+		changed = true
+	}
+	if _, ok := doc.Contents[rel]; ok {
+		delete(doc.Contents, rel)
 		changed = true
 	}
 	kept := doc.CreatedFiles[:0]

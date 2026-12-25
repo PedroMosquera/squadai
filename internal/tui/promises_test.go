@@ -327,6 +327,8 @@ func TestRemove_SaysWhatStays(t *testing.T) {
 	a.edit(func(cfg *domain.ProjectConfig) { cfg.Adapters["claude-code"] = domain.AdapterConfig{Enabled: false} })
 	a.openMenu()
 	a.applyAll()
+	a.write(".agents/skills/testing/SKILL.md", "my own way to test\n")
+	a.write("AGENTS.md", "# My rules\n\n"+a.read("AGENTS.md"))
 	a.openMenu()
 	a.press("7")
 	before := a.body()
@@ -347,8 +349,8 @@ func TestRemove_SaysWhatStays(t *testing.T) {
 			}
 		}
 	}
-	if stay == 0 {
-		t.Fatal("this setup must leave files behind, or the test proves nothing")
+	if stay != 2 {
+		t.Errorf("%d files stay, want the two that hold the user's text", stay)
 	}
 	if strings.Contains(after, "SquadAI is removed") {
 		t.Errorf("files stay, so it must not claim to be gone:\n%s", after)

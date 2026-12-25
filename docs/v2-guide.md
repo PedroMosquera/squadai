@@ -392,9 +392,9 @@ Supported components: memory, rules, settings, mcp, agents, skills, commands, pl
 
 Supported components: memory, rules, settings, skills, mcp, plugins, agents, commands. Does not support workflows.
 
-The agents component writes `squadai-manager.md` whenever it is enabled for Claude Code. Define an agent named `squadai-manager` in `agents` to replace it. Disabling the component leaves `.claude/agents/` as it is.
+The agents component writes `squadai-manager.md` whenever it is enabled for Claude Code. Define an agent named `squadai-manager` in `agents` to replace it.
 
-Disabling the commands component (`"commands": {"enabled": false}`) makes the next apply delete the command files it wrote, as long as they are unchanged. Edited files and your own commands in `.claude/commands/` stay.
+Disabling a component, for example `"commands": {"enabled": false}`, makes the next apply delete the files it wrote, as long as they are unchanged. Files you edited and your own files in `.claude/agents/`, `.claude/commands/` and `.claude/skills/` stay.
 
 ### Grok Build (Cursor)
 
@@ -686,7 +686,7 @@ The `"meta"` block is auto-detected by `init` (language, project name) and used 
 
 - **Add or remove team roles.** Edit `"team"` in `project.json`. Any role name is valid.
 - **Change skill references.** Point `skill_ref` to a different embedded or custom skill path.
-- **Disable components.** Set `"enabled": false` for any component to skip it during apply.
+- **Disable components.** Set `"enabled": false` for any component to skip it during apply. The next apply also removes what the component wrote earlier, except permission rules and the values of the `settings` component.
 - **Agent-specific settings.** Each adapter entry in `"adapters"` accepts a `"settings"` map.
 
 ### Policy Locking
