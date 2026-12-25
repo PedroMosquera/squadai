@@ -534,6 +534,10 @@ func TestCheck_ApplyIsOfferedOnlyWhereItHelps(t *testing.T) {
 	if a.m.screen == screenCheck {
 		t.Error("apply solves this problem, so a must start it")
 	}
+	// An apply that outlives the test may write into its folder during cleanup.
+	a.wait("the review", on(screenReview))
+	a.press("esc")
+	a.wait("the end of the apply", on(screenApplyCanceled))
 }
 
 func TestHome_OtherBackupsAreNotTheLastApply(t *testing.T) {
