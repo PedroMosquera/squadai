@@ -1,5 +1,7 @@
 package domain
 
+import "regexp"
+
 // UserConfig represents ~/.squadai/config.json.
 type UserConfig struct {
 	Version    int                        `json:"version"`
@@ -194,6 +196,12 @@ type PluginDef struct {
 	Package string `json:"package,omitempty"`
 }
 
+var claudePluginID = regexp.MustCompile(`^\w[\w.-]*(@\w[\w.-]*)?$`)
+
+// ValidClaudePluginID reports whether id is <plugin> or <plugin>@<marketplace>
+// in characters that are safe to print inside a shell command.
+func ValidClaudePluginID(id string) bool { return claudePluginID.MatchString(id) }
+
 // PluginMarketplace is a Claude Code marketplace source, written verbatim as
 // the "source" of an extraKnownMarketplaces entry. Source is one of github
 // (Repo), git or url (URL), file or directory (Path).
@@ -262,7 +270,7 @@ type AgentDef struct {
 	// Claude Code only; ignored for other adapters.
 	Memory []string `json:"memory,omitempty"`
 
-	// Effort sets the reasoning budget: "low", "normal", or "high".
+	// Effort sets the reasoning budget: "low", "medium", "high", "xhigh" or "max".
 	// Claude Code only; ignored for other adapters.
 	Effort string `json:"effort,omitempty"`
 }

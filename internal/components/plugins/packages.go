@@ -122,7 +122,6 @@ func (i *Installer) mergePackages(agent domain.AgentID, path, key, projectDir st
 			continue
 		case !wanted || placed[id]:
 		case isString && s == w:
-			m.owned = append(m.owned, w)
 			placed[id] = true
 		default:
 			m.conflicts = append(m.conflicts, fileutil.MergeConflict{Key: key + "." + id, UserValue: e, IncomingValue: w})
@@ -189,7 +188,7 @@ func (i *Installer) applyPackages(action domain.PlannedAction) error {
 	if len(m.conflicts) > 0 {
 		return &domain.ConflictError{TargetPath: action.TargetPath, Conflicts: conflictsToDomain(m.conflicts)}
 	}
-	data, err := marshalSettings(m.doc)
+	data, err := fileutil.MarshalForFile(action.TargetPath, m.doc)
 	if err != nil {
 		return err
 	}
@@ -239,7 +238,7 @@ func (i *Installer) renderPackages(action domain.PlannedAction) ([]byte, error) 
 	if err != nil {
 		return nil, err
 	}
-	return marshalSettings(m.doc)
+	return fileutil.MarshalForFile(action.TargetPath, m.doc)
 }
 
 // verifyPackages reports one result per active package declaration: its

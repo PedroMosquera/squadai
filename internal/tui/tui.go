@@ -1352,9 +1352,9 @@ func agentDisplayName(id domain.AgentID) string {
 	case domain.AgentVSCodeCopilot:
 		return "VS Code Copilot"
 	case domain.AgentCursor:
-		return "Cursor"
+		return "Grok Build (Cursor)"
 	case domain.AgentWindsurf:
-		return "Windsurf"
+		return "Devin Desktop (Windsurf)"
 	case domain.AgentPi:
 		return "Pi"
 	case domain.AgentCodex:
@@ -1511,19 +1511,19 @@ func (m Model) viewInitModelTier() string {
 			domain.ModelTierBalanced,
 			"Balanced",
 			"Best cost/quality ratio (recommended)",
-			"Sonnet 4 for complex tasks, fast models for simple ones",
+			"Tells agents to use mid-tier models, stronger ones for architecture and hard debugging",
 		},
 		{
 			domain.ModelTierPerformance,
 			"Performance",
 			"Always flagship models — maximum quality, higher cost",
-			"Sonnet 4.5 / GPT-4.1 for everything",
+			"Tells agents to use the most capable model available",
 		},
 		{
 			domain.ModelTierStarter,
 			"Starter",
 			"Capable models at lowest cost — great for learning",
-			"Haiku 3.5 / GPT-4.1-mini for everything",
+			"Tells agents to use the cheapest model that can do the task",
 		},
 		{
 			domain.ModelTierManual,

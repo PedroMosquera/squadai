@@ -20,10 +20,6 @@ import (
 //go:embed pricing.json
 var pricingJSON []byte
 
-// staleAfter is how old the catalog price data may be before StaleWarning
-// reports a warning.
-const staleAfter = 90 * 24 * time.Hour
-
 // ModelPricing holds per-model USD pricing per million tokens. The cache
 // multipliers express prompt-cache pricing as a fraction of the input rate;
 // zero values fall back to the catalog defaults (0.1 read, 1.25 write).
@@ -69,7 +65,7 @@ func load() *priceTable {
 }
 
 // Lookup returns the pricing for model from the unified model catalog
-// (exact-then-longest-prefix matching, provider prefixes normalized).
+// (an exact ID or a snapshot of one, provider prefixes normalized).
 // ok is false for unknown models, so callers can render "unknown"
 // instead of a misleading $0.00.
 func Lookup(model string) (ModelPricing, bool) {
@@ -96,27 +92,48 @@ func EstimateCost(model string, inputTokens, outputTokens int) (cost float64, ok
 	return float64(inputTokens)*p.InputPerMillion/1e6 + float64(outputTokens)*p.OutputPerMillion/1e6, true
 }
 
-// EstimateCostWithCache extends EstimateCost with prompt-cache accounting:
-// cache reads and writes are billed as multiples of the input rate. Missing
-// per-model multipliers fall back to 0.1 (read) and 1.25 (write). ok is
-// false when no pricing is known for the model, in which case cost is 0.
-func EstimateCostWithCache(model string, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens int) (cost float64, ok bool) {
-	p, ok := Lookup(model)
+// Request is the token usage of one API request. CacheWrite holds every cache
+// write; CacheWrite1h is the part of it with a one-hour lifetime.
+type Request struct {
+	Input        int
+	Output       int
+	CacheRead    int
+	CacheWrite   int
+	CacheWrite1h int
+}
+
+// hourCacheWriteMultiplier is Anthropic's rate for one-hour cache writes. No
+// other provider reports them separately, so it is not a catalog field.
+const hourCacheWriteMultiplier = 2.0
+
+func (r Request) cost(p modelcatalog.Price) float64 {
+	input := float64(r.Input) +
+		float64(r.CacheRead)*p.CacheReadMultiplier +
+		float64(r.CacheWrite-r.CacheWrite1h)*p.CacheWriteMultiplier +
+		float64(r.CacheWrite1h)*hourCacheWriteMultiplier
+	return (input*p.InputPerMTok + float64(r.Output)*p.OutputPerMTok) / 1e6
+}
+
+// RequestCost returns the USD cost of one request, at the long-context rate
+// when its prompt is over the model's threshold. ok is false when the model
+// has no pricing, in which case cost is 0.
+func RequestCost(model string, r Request) (cost float64, ok bool) {
+	p, ok := modelcatalog.Default().RequestPrice(model, r.Input+r.CacheRead+r.CacheWrite)
 	if !ok {
 		return 0, false
 	}
-	readMult := p.CacheReadMultiplier
-	if readMult == 0 {
-		readMult = modelcatalog.DefaultCacheReadMultiplier
+	return r.cost(p), true
+}
+
+// TotalsCost prices usage summed over several requests. It always uses the
+// base rate, because the sum says nothing about any one prompt's size, so it
+// is a lower bound for models with a long-context rate.
+func TotalsCost(model string, r Request) (cost float64, ok bool) {
+	p, ok := modelcatalog.Default().Pricing(model)
+	if !ok {
+		return 0, false
 	}
-	writeMult := p.CacheWriteMultiplier
-	if writeMult == 0 {
-		writeMult = modelcatalog.DefaultCacheWriteMultiplier
-	}
-	return float64(inputTokens)*p.InputPerMillion/1e6 +
-		float64(outputTokens)*p.OutputPerMillion/1e6 +
-		float64(cacheReadTokens)*p.InputPerMillion*readMult/1e6 +
-		float64(cacheWriteTokens)*p.InputPerMillion*writeMult/1e6, true
+	return r.cost(p), true
 }
 
 // FallbackDivisors returns the chars-per-token divisors for a model
@@ -137,16 +154,16 @@ func GeneratedAt() time.Time {
 }
 
 // StaleWarning returns a human-readable warning and true when the catalog
-// price data is older than 90 days as of now (or its date is unreadable).
+// price data is older than modelcatalog.StaleAfter as of now (or its date is unreadable).
 // Callers should surface it whenever they print estimated costs.
 func StaleWarning(now time.Time) (string, bool) {
 	gen := GeneratedAt()
 	if gen.IsZero() {
 		return "model catalog has no updated date; estimated costs may be stale", true
 	}
-	if now.Sub(gen) <= staleAfter {
+	if now.Sub(gen) <= modelcatalog.StaleAfter {
 		return "", false
 	}
-	return fmt.Sprintf("model catalog price data is dated %s (more than 90 days ago); run `squadai models update` to refresh it",
-		gen.Format("2006-01-02")), true
+	return fmt.Sprintf("model catalog price data is dated %s (more than %d days ago); run `squadai models update` to refresh it",
+		gen.Format("2006-01-02"), int(modelcatalog.StaleAfter.Hours()/24)), true
 }

@@ -27,8 +27,8 @@ func TestParse_EmbeddedCatalogIsValid(t *testing.T) {
 		t.Fatal("embedded catalog has no updated date")
 	}
 	// Tier IDs are written into users' agent configs, so each must be an
-	// exact catalog ID. Known() is not enough: its prefix match would accept
-	// a typo like "claude-sonnet-5-55" by resolving it to claude-sonnet-5-5.
+	// exact catalog ID. Known() is not enough: it also accepts
+	// a dated snapshot, which some harnesses reject.
 	for name, a := range f.Adapters {
 		for tier, id := range a.Tiers {
 			if _, ok := f.Models[Normalize(id)]; !ok {
@@ -148,8 +148,6 @@ func TestResolve_ExactBeatsPrefix_TrapRegression(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 
-	// The trap: claude-sonnet-4-6 must resolve to its own row, never to the
-	// legacy claude-sonnet-4 prefix.
 	id, m, ok := cat.Resolve("claude-sonnet-4-6")
 	if !ok || id != "claude-sonnet-4-6" {
 		t.Fatalf("Resolve(claude-sonnet-4-6) = %q ok=%v, want exact claude-sonnet-4-6 row", id, ok)
@@ -161,11 +159,9 @@ func TestResolve_ExactBeatsPrefix_TrapRegression(t *testing.T) {
 		t.Errorf("claude-sonnet-4-6 context window = %d, want 1000000", m.ContextWindow)
 	}
 
-	// Longest-prefix: a dated 4-6 snapshot matches the 4-6 row, not 4.
 	if id, _, _ := cat.Resolve("claude-sonnet-4-6-20260101"); id != "claude-sonnet-4-6" {
 		t.Errorf("Resolve(claude-sonnet-4-6-20260101) = %q, want claude-sonnet-4-6", id)
 	}
-	// The legacy dated ID has its own exact row.
 	if id, _, _ := cat.Resolve("claude-sonnet-4-20250514"); id != "claude-sonnet-4-20250514" {
 		t.Errorf("Resolve(claude-sonnet-4-20250514) = %q, want its exact legacy row", id)
 	}
@@ -256,11 +252,11 @@ func TestTierModel_FallbacksAndHints(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if got := cat.TierModel("claude-code", "standard"); got != "claude-sonnet-5-5" {
+	if got := cat.TierModel("claude-code", "standard"); got != "claude-sonnet-5-6" {
 		t.Errorf("TierModel(claude-code, standard) = %q", got)
 	}
 	// Unknown tier falls back to standard.
-	if got := cat.TierModel("claude-code", "mystery"); got != "claude-sonnet-5-5" {
+	if got := cat.TierModel("claude-code", "mystery"); got != "claude-sonnet-5-6" {
 		t.Errorf("TierModel(claude-code, mystery) = %q, want standard fallback", got)
 	}
 	// Unknown adapter falls back to opencode.

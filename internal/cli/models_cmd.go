@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -28,6 +29,7 @@ type modelsListRow struct {
 	ContextWindow int     `json:"context_window,omitempty"`
 	Encoding      string  `json:"encoding,omitempty"`
 	Legacy        bool    `json:"legacy,omitempty"`
+	Retires       string  `json:"retires,omitempty"`
 	Source        string  `json:"source"`
 	Tier          string  `json:"tier,omitempty"`
 }
@@ -102,6 +104,7 @@ func RunModelsList(args []string, stdout io.Writer) error {
 			ContextWindow: m.ContextWindow,
 			Encoding:      m.Encoding,
 			Legacy:        m.Legacy,
+			Retires:       m.Retires,
 			Source:        cat.Source(id),
 			Tier:          tierByModel[id],
 		})
@@ -132,6 +135,12 @@ func RunModelsList(args []string, stdout io.Writer) error {
 		notes := ""
 		if r.Legacy {
 			notes = "legacy"
+		}
+		if r.Retires != "" {
+			if notes != "" {
+				notes += ", "
+			}
+			notes += "retires " + r.Retires
 		}
 		if r.Tier != "" {
 			if notes != "" {
@@ -217,7 +226,8 @@ func diffCatalog(local *modelcatalog.Catalog, remote *modelcatalog.File) catalog
 			continue
 		}
 		if lm.InputPerMTok != rm.InputPerMTok || lm.OutputPerMTok != rm.OutputPerMTok ||
-			lm.ContextWindow != rm.ContextWindow || lm.Encoding != rm.Encoding || lm.Legacy != rm.Legacy {
+			lm.ContextWindow != rm.ContextWindow || lm.Encoding != rm.Encoding || lm.Legacy != rm.Legacy ||
+			lm.Retires != rm.Retires || !reflect.DeepEqual(lm.LongContext, rm.LongContext) {
 			d.Changed = append(d.Changed, fmt.Sprintf("%s (%.2f/%.2f → %.2f/%.2f $/MTok)",
 				id, lm.InputPerMTok, lm.OutputPerMTok, rm.InputPerMTok, rm.OutputPerMTok))
 		}

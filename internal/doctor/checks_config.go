@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -31,12 +33,12 @@ func (d *Doctor) runProjectConfig(ctx context.Context) []CheckResult {
 	}
 }
 
-// modelsCatalogStaleAfter is how old the effective catalog data may be
-// before doctor warns about staleness.
-const modelsCatalogStaleAfter = 120 * 24 * time.Hour
+// retiresSoon is how far ahead of a retirement date doctor starts to warn.
+// Anthropic gives at least 60 days' notice.
+const retiresSoon = 60 * 24 * time.Hour
 
 // checkModelsCatalogFreshness warns when the effective model catalog data is
-// older than 120 days. It never mutates anything — the fix is always an
+// older than modelcatalog.StaleAfter. It never mutates anything — the fix is always an
 // explicit, user-confirmed 'squadai models update'.
 func (d *Doctor) checkModelsCatalogFreshness() CheckResult {
 	cat, err := modelcatalog.Load(d.homeDir, d.projectDir)
@@ -54,7 +56,7 @@ func (d *Doctor) checkModelsCatalogFreshness() CheckResult {
 			"Run 'squadai models update' to refresh the catalog")
 	}
 	age := d.now().Sub(updated)
-	if age > modelsCatalogStaleAfter {
+	if age > modelcatalog.StaleAfter {
 		return warn(catConfig, "models-catalog-freshness",
 			fmt.Sprintf("model catalog data is %d days old (updated %s)",
 				int(age.Hours()/24), cat.UpdatedString()),
@@ -66,9 +68,13 @@ func (d *Doctor) checkModelsCatalogFreshness() CheckResult {
 		cat.UpdatedString())
 }
 
+// claudeModelAlias matches the names Claude Code resolves to a model itself:
+// https://code.claude.com/docs/en/model-config
+var claudeModelAlias = regexp.MustCompile(`^(?:best|default|fable|haiku|inherit|opus|opusplan|sonnet)(?:\[1m\])?$`)
+
 // checkModelsKnown warns when the project config references concrete models
-// the catalog does not know: those would price at $0 and tokenize with the
-// chars/4 fallback.
+// that are retired or about to be, or that the catalog does not know: those
+// have no price and tokenize with the chars/4 fallback.
 func (d *Doctor) checkModelsKnown() CheckResult {
 	proj, err := config.LoadProject(d.projectDir)
 	if err != nil {
@@ -82,27 +88,49 @@ func (d *Doctor) checkModelsKnown() CheckResult {
 	var configured []string
 	for _, profile := range proj.Models.Profiles {
 		for _, concreteModel := range profile.Adapters {
-			if concreteModel != "" {
-				configured = append(configured, concreteModel)
-			}
+			configured = append(configured, concreteModel)
 		}
 	}
+	var pinned []string
+	for _, agent := range proj.Agents {
+		pinned = append(pinned, agent.Model)
+	}
+	for _, command := range proj.Commands {
+		pinned = append(pinned, command.Model)
+	}
+	configured = append(configured, slices.DeleteFunc(pinned, claudeModelAlias.MatchString)...)
+	configured = slices.DeleteFunc(configured, func(id string) bool { return id == "" })
 	if len(configured) == 0 {
 		return pass(catConfig, "models-known", "no concrete model overrides configured", "")
 	}
 	sort.Strings(configured)
+	configured = slices.Compact(configured)
 
-	var unknown []string
-	for _, m := range configured {
-		if !cat.Known(m) {
-			unknown = append(unknown, m)
+	var unknown, retiring []string
+	for _, id := range configured {
+		_, m, ok := cat.Resolve(id)
+		if !ok {
+			unknown = append(unknown, id)
+			continue
 		}
+		if at, err := time.Parse("2006-01-02", m.Retires); err == nil && at.Sub(d.now()) < retiresSoon {
+			retiring = append(retiring, fmt.Sprintf("%s (%s)", id, m.Retires))
+		}
+	}
+	if len(retiring) > 0 {
+		message := "configured model(s) retired or retiring within 60 days: " + strings.Join(retiring, ", ")
+		if len(unknown) > 0 {
+			message += "; unknown to the catalog: " + strings.Join(unknown, ", ")
+		}
+		return warn(catConfig, "models-known", message,
+			"the provider rejects requests to a retired model",
+			"Pick a current model with 'squadai models list' and update project.json")
 	}
 	if len(unknown) > 0 {
 		return warn(catConfig, "models-known",
 			fmt.Sprintf("%d configured model(s) unknown to the catalog: %s",
 				len(unknown), strings.Join(unknown, ", ")),
-			"unknown models price at $0 and tokenize with the chars/4 fallback",
+			"unknown models have no price and tokenize with the chars/4 fallback",
 			"Run 'squadai models update' or fix the model IDs in project.json")
 	}
 	return pass(catConfig, "models-known",

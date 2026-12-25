@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/PedroMosquera/squadai/internal/tokenprofile/pricing"
 )
 
 // piEntry is the subset of a Pi session entry that carries usage, per
@@ -15,18 +17,24 @@ import (
 // that did nested model work); usage, compaction and branch_summary entries
 // hold it at the top level.
 type piEntry struct {
-	Type    string   `json:"type"`
-	Model   string   `json:"model"`
-	Usage   *piUsage `json:"usage"`
-	Message struct {
+	Type      string   `json:"type"`
+	ID        string   `json:"id"`
+	Timestamp string   `json:"timestamp"`
+	Model     string   `json:"model"`
+	Usage     *piUsage `json:"usage"`
+	Message   struct {
 		Model string   `json:"model"`
 		Usage *piUsage `json:"usage"`
 	} `json:"message"`
 }
 
 type piUsage struct {
-	Input  int `json:"input"`
-	Output int `json:"output"`
+	Input      int `json:"input"`
+	Output     int `json:"output"`
+	CacheRead  int `json:"cacheRead"`
+	CacheWrite int `json:"cacheWrite"`
+	// CacheWrite1h is the part of CacheWrite kept for one hour.
+	CacheWrite1h int `json:"cacheWrite1h"`
 }
 
 // PiSessionDir returns the directory Pi stores a project's sessions in by
@@ -52,32 +60,60 @@ func PiSessionDir(homeDir, projectDir string) string {
 // file counts as zero.
 func PiSessionTokens(path string) int {
 	agg := &Aggregation{ByModel: map[string]Usage{}}
-	scanPiSession(path, agg)
+	scanPiSession(path, time.Time{}, map[piEntryKey]bool{}, agg)
 	return agg.MaxSessionTokens
 }
 
-// PiUsage aggregates every Pi session file in sessionDir modified within
-// since. One .jsonl file counts as one session.
+// PiUsage aggregates the usage Pi logged within since in sessionDir. One
+// .jsonl file counts as one session.
 func PiUsage(sessionDir string, since time.Duration) *Aggregation {
 	agg := &Aggregation{ByModel: map[string]Usage{}, Period: since.String()}
-	cutoff := time.Now().Add(-since)
-	files, err := os.ReadDir(sessionDir)
-	if err == nil {
-		for _, f := range files {
-			if f.IsDir() || !strings.HasSuffix(f.Name(), ".jsonl") {
-				continue
-			}
-			if info, err := f.Info(); err != nil || info.ModTime().Before(cutoff) {
-				continue
-			}
-			scanPiSession(filepath.Join(sessionDir, f.Name()), agg)
-		}
-	}
+	scanPiSessionDir(sessionDir, time.Now().Add(-since), map[piEntryKey]bool{}, agg)
 	finishTotals(agg)
 	return agg
 }
 
-func scanPiSession(path string, agg *Aggregation) {
+// scanPiSessions adds projectDir's Pi sessions, or every project's when
+// projectDir is empty.
+func scanPiSessions(homeDir string, cutoff time.Time, projectDir string, agg *Aggregation) {
+	dir := PiSessionDir(homeDir, projectDir)
+	seen := map[piEntryKey]bool{}
+	if projectDir != "" {
+		scanPiSessionDir(dir, cutoff, seen, agg)
+		return
+	}
+	root := filepath.Dir(dir)
+	projects, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, p := range projects {
+		scanPiSessionDir(filepath.Join(root, p.Name()), cutoff, seen, agg)
+	}
+}
+
+// piEntryKey identifies an entry across files. Pi copies entries unchanged
+// into the new file when a session is forked, and its short IDs are unique
+// only within a file.
+type piEntryKey struct{ id, timestamp string }
+
+func scanPiSessionDir(dir string, cutoff time.Time, seen map[piEntryKey]bool, agg *Aggregation) {
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, f := range files {
+		if f.IsDir() || !strings.HasSuffix(f.Name(), ".jsonl") {
+			continue
+		}
+		if info, err := f.Info(); err != nil || info.ModTime().Before(cutoff) {
+			continue
+		}
+		scanPiSession(filepath.Join(dir, f.Name()), cutoff, seen, agg)
+	}
+}
+
+func scanPiSession(path string, cutoff time.Time, seen map[piEntryKey]bool, agg *Aggregation) {
 	f, err := os.Open(path)
 	if err != nil {
 		return
@@ -86,8 +122,7 @@ func scanPiSession(path string, agg *Aggregation) {
 
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 64*1024), claudeScanBufferSize)
-	modelsSeen := map[string]bool{}
-	sessionTokens := 0
+	var tally sessionTally
 	for scanner.Scan() {
 		var e piEntry
 		if err := json.Unmarshal(scanner.Bytes(), &e); err != nil {
@@ -97,38 +132,22 @@ func scanPiSession(path string, agg *Aggregation) {
 		if e.Type == "message" {
 			u, model = e.Message.Usage, e.Message.Model
 		}
-		if u == nil || (u.Input == 0 && u.Output == 0) {
+		if u == nil || *u == (piUsage{}) {
 			continue
 		}
-		if model == "" {
-			model = "unknown"
+		r := pricing.Request{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, CacheWrite1h: min(u.CacheWrite1h, u.CacheWrite)}
+		inWindow := !beforeCutoff(e.Timestamp, cutoff)
+		tally.add(model, r, inWindow)
+		if !inWindow {
+			continue
 		}
-		acc := agg.ByModel[model]
-		acc.Model = model
-		acc.InputTokens += u.Input
-		acc.OutputTokens += u.Output
-		if !modelsSeen[model] {
-			modelsSeen[model] = true
-			acc.SessionCount++
+		if key := (piEntryKey{e.ID, e.Timestamp}); e.ID != "" {
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
 		}
-		agg.ByModel[model] = acc
-		sessionTokens += u.Input + u.Output
+		agg.addRequest(model, r)
 	}
-	if sessionTokens > agg.MaxSessionTokens {
-		agg.MaxSessionTokens = sessionTokens
-	}
-}
-
-// finishTotals fills each model's TotalTokens and the grand total, the fields
-// budget checks read. Cost is left to Aggregate.
-func finishTotals(agg *Aggregation) {
-	agg.Total = Usage{Model: "total"}
-	for model, u := range agg.ByModel {
-		u.TotalTokens = u.InputTokens + u.OutputTokens
-		agg.ByModel[model] = u
-		agg.Total.InputTokens += u.InputTokens
-		agg.Total.OutputTokens += u.OutputTokens
-		agg.Total.TotalTokens += u.TotalTokens
-		agg.Total.SessionCount += u.SessionCount
-	}
+	agg.addSession(&tally)
 }

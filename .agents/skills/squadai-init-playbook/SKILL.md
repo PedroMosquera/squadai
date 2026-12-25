@@ -171,7 +171,7 @@ whole-file). Honor the orchestrator's model-tier hint.
 - <what's specific to this role in this codebase>
 ```
 
-### Solo-strategy adapters (VS Code Copilot, Windsurf)
+### Solo-strategy adapters (VS Code Copilot, Devin Desktop (Windsurf))
 
 Produce ONE consolidated refinement: Repo Context + a condensed Delegation
 Contract (the solo agent plays both roles; emphasize "decompose mentally,

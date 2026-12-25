@@ -1062,7 +1062,7 @@ func renderAgent(name string, def domain.AgentDef) string {
 			b.WriteString(fmt.Sprintf("  - %s\n", m))
 		}
 	}
-	// Effort: reasoning budget ("low", "normal", "high") (Claude Code only).
+	// Effort: reasoning budget (Claude Code only).
 	if def.Effort != "" {
 		b.WriteString(fmt.Sprintf("effort: %s\n", def.Effort))
 	}

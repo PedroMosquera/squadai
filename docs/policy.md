@@ -79,9 +79,11 @@ Entries are globs matched against the whole value: `*` matches any run of charac
 | `mcp_servers.names` | The server name. |
 | `mcp_servers.commands` | The full command line of a stdio server: command and args joined by single spaces. Remote servers are not checked by this list. |
 | `mcp_servers.urls` | The URL of a remote server. Stdio servers are not checked by this list. |
-| `models` | Concrete model IDs: `model` on custom agents and commands, and the model each team role resolves to for every enabled agent that writes agent files (OpenCode and Pi use provider-qualified IDs such as `anthropic/claude-sonnet-5-5`). |
+| `models` | Concrete model IDs: `model` on custom agents and commands, and the model each team role resolves to for every enabled agent that writes agent files (OpenCode and Pi use provider-qualified IDs such as `anthropic/claude-sonnet-5-6`). |
 | `hook_commands` | Every hook command string. |
 | `plugin_sources` | The marketplace of each enabled plugin (the part after `@` in `plugin_id`, or in an `enabledPlugins` key). When a declaration sets `marketplace`, its location is checked too: `github.com/<repo>` for a `github` source, otherwise its `url` or `path`. This stops an allowed marketplace name from being pointed at another repository. A `package` plugin is checked by where its package comes from: `npm:<name>` for npm (match a scope with `npm:@example-org/*`) and `<host>/<repo>` for git, the same form as a `github` marketplace, so `github.com/example-org/*` covers both. Bundled plugins without a `plugin_id` are not checked. |
+
+Prefer a pattern such as `claude-sonnet-5-*` to an exact ID in `models`. SquadAI releases move the default models to newer versions, and `verify` then exits 3 for a default the list does not contain. `apply` cannot fix that, so add the new ID to the list.
 
 A server must pass every `mcp_servers` list that is set. Set `commands` or `urls` as well as `names`: a hand-added server can reuse an allowed name.
 
@@ -123,8 +125,8 @@ The following fields can be locked by policy:
 | `adapters.opencode.enabled` | Whether OpenCode adapter is active |
 | `adapters.claude-code.enabled` | Whether Claude Code adapter is active |
 | `adapters.vscode-copilot.enabled` | Whether VS Code Copilot adapter is active |
-| `adapters.cursor.enabled` | Whether Cursor adapter is active |
-| `adapters.windsurf.enabled` | Whether Windsurf adapter is active |
+| `adapters.cursor.enabled` | Whether Grok Build (Cursor) adapter is active |
+| `adapters.windsurf.enabled` | Whether Devin Desktop (Windsurf) adapter is active |
 | `adapters.pi.enabled` | Whether Pi adapter is active |
 | `adapters.codex.enabled` | Whether Codex adapter is active |
 | `components.memory.enabled` | Whether memory component is installed |
@@ -205,9 +207,9 @@ Edit the file to match your team's requirements, then commit it to the repositor
 
 ## Personal Lane Compatibility
 
-Policy only governs team-lane adapters and shared components. Personal-lane adapters (Claude Code, VS Code Copilot, Cursor, Windsurf, Pi, Codex) are controlled by the user config and are not affected by policy locks unless explicitly locked.
+Policy only governs team-lane adapters and shared components. Personal-lane adapters (Claude Code, VS Code Copilot, Grok Build (Cursor), Devin Desktop (Windsurf), Pi, Codex) are controlled by the user config and are not affected by policy locks unless explicitly locked.
 
-A user can enable Claude Code, Cursor, or any other personal-lane adapter in their `~/.squadai/config.json` without affecting team compliance, as long as the team-required adapters and components remain enabled.
+A user can enable Claude Code, Grok Build (Cursor), or any other personal-lane adapter in their `~/.squadai/config.json` without affecting team compliance, as long as the team-required adapters and components remain enabled.
 
 ## Troubleshooting
 
@@ -221,4 +223,4 @@ Every field listed in `locked` must have a corresponding value in `required`. Ad
 
 **Personal adapter not appearing**
 
-Personal-lane adapters (Claude Code, VS Code Copilot, Cursor, Windsurf, Pi, Codex) are only included when the binary or config directory is detected. They are not controlled by policy unless explicitly locked.
+Personal-lane adapters (Claude Code, VS Code Copilot, Grok Build (Cursor), Devin Desktop (Windsurf), Pi, Codex) are only included when the binary or config directory is detected. They are not controlled by policy unless explicitly locked.

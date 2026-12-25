@@ -136,6 +136,10 @@ A managed file exists but its content does not match what SquadAI would write to
 squadai apply
 ```
 
+**`squadai verify --ci` fails after a SquadAI upgrade**
+
+A new release can write a managed file differently, so files applied by the old one no longer match. Run `squadai apply` with the new version and commit the result. Until everyone on the team and the CI job use the same version, the older one reports the new files as stale. The GitHub Action installs the latest release unless you set its `version` input.
+
 **`squadai verify` reports missing marker blocks**
 
 The marker block was removed from a file that SquadAI shares with user content (e.g., `CLAUDE.md`, `AGENTS.md`). SquadAI only touches content inside `<!-- squadai:... -->` blocks — content outside is never modified. Re-run apply to re-inject the marker block.
@@ -192,9 +196,9 @@ SquadAI detects each agent by looking for its binary on `PATH` or its config dir
 |---------|---------------|
 | `opencode` | `opencode` binary on PATH, or `opencode.json` / `.opencode/` present |
 | `claude-code` | `claude` binary on PATH, or `~/.claude/` present |
-| `cursor` | `cursor` binary on PATH, or `.cursor/` present |
+| `cursor` | `cursor` or `cursor-agent` binary on PATH, or `~/.cursor/` present |
 | `vscode-copilot` | `code` binary on PATH, or `.vscode/` present |
-| `windsurf` | `windsurf` binary on PATH, or `.windsurf/` present |
+| `windsurf` | `windsurf`, `devin-desktop` or `devin` binary on PATH, or `~/.codeium/windsurf/` or `~/.config/devin/` present (`%APPDATA%\devin\` on Windows) |
 | `pi` | `pi` binary on PATH, or `~/.pi/agent/` present |
 | `codex` | `codex` binary on PATH, or `~/.codex/` present |
 
@@ -367,6 +371,21 @@ squadai remove --force --dry-run
 squadai backup list
 squadai restore <backup-id>
 ```
+
+**My OpenCode permission rules stopped working after apply**
+
+OpenCode applies the last rule that matches, so the order of the rules in `opencode.json` decides. Older SquadAI releases sorted them alphabetically. SquadAI now keeps your order, but it cannot tell how an already sorted file looked before. Move your rules back by hand, or copy them from an old backup (`squadai backup list`).
+
+SquadAI also adds its own rules to `bash` and `read`. Each goes right after your last rule there that covers the same commands or paths, so it applies after a broad `"*": "allow"`, while a narrower rule of yours further down still wins. SquadAI leaves a rule out if that section already has it, if a `deny` of yours already covers it, or if it would weaken a `deny` in the file. Where rules are added, a single word such as `"bash": "ask"` becomes `"bash": {"*": "ask"}`, which means the same.
+
+OpenCode 2 calls `bash` `shell` and reads both names. OpenCode 1 reads only `bash`. If your file has a `shell` section, SquadAI adds its rules to both, so they work in either version. If you add `shell` after the first `apply`, delete the `_squadai_permissions` line (and the comma before it, if it was the last one) and run `apply` again. SquadAI does not add rules to a file that still has that line.
+
+Your order can still switch SquadAI's rules off, or the other way round:
+
+- A `"*": "allow"` further down than SquadAI's rules overrides them. This happens when `"*"` sits directly under `permission`, after `bash` or `read`, or when one of these rules was already in your file above it. Write it first.
+- Put an exception such as `"./.env.example": "allow"` inside `read`. Under a top-level `"*"` that comes before `read`, SquadAI's `deny` for `./.env*` applies later and wins.
+- With both `bash` and `shell` in the file, put your exceptions in the one that comes last. OpenCode 2 reads SquadAI's rules there after everything in the first one.
+- OpenCode reads your global `opencode.json` before the project's. If a `deny` for commands like `rm` or `sudo` is only in the global file, SquadAI's `ask` in the project file comes later and wins. Repeat the `deny` in the project file.
 
 **A permission rule of mine is gone after remove**
 

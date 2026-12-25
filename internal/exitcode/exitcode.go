@@ -3,7 +3,11 @@
 // only success code. Callers may test errors with errors.As(err, &AppError{}).
 package exitcode
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+	"unicode"
+)
 
 const (
 	OK           = 0 // success
@@ -90,9 +94,12 @@ func ErrApplyFailed(hint string) *AppError {
 	return New(Config, "E-302", "apply completed with failures", hint)
 }
 
-// ErrPlanFailed reports that plan generation failed.
+// ErrPlanFailed reports that plan generation failed. It prints cause on one line
+// without control characters, because cause can quote a path or name from a
+// cloned repository.
 func ErrPlanFailed(cause error) *AppError {
-	return Wrap(Config, "E-303", "plan generation failed",
+	line := strings.Join(strings.FieldsFunc(cause.Error(), unicode.IsControl), " ")
+	return Wrap(Config, "E-303", "plan generation failed: "+line,
 		"Check your project.json and policy.json for errors, then run 'squadai validate-policy'.", cause)
 }
 

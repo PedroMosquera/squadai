@@ -1,10 +1,10 @@
 package mcp
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
@@ -13,13 +13,9 @@ import (
 
 const legacyPrefix = "mcp:legacy:"
 
-// Legacy locations were only ever tracked per top-level key, so inside an
-// owned legacy root key squadai cannot tell its own servers from ones the user
-// added later. Every apply used
-// to overwrite the whole key with the desired set, so a name in the desired set
-// is treated as squadai's; any other name is left for the user. A server
-// removed from the squadai config before this migration therefore stays behind
-// in the legacy file.
+// Ownership in a legacy file follows ownedServers. Where the record names only
+// the root key, a server dropped from the squadai config before the migration
+// stays behind.
 
 // legacyRelPath returns the legacy path relative to the project, which is how
 // the managed sidecar keys it.
@@ -101,9 +97,17 @@ func (i *Installer) legacyRemainder(agent domain.AgentID) (map[string]any, error
 	if !ok {
 		return doc, nil
 	}
+	desired, err := i.desiredServers(agent)
+	if err != nil {
+		return nil, err
+	}
+	owned, _, _, err := ownedServers(cfg.projectDir, cfg.legacyPath, cfg.legacyRootKey, desired)
+	if err != nil {
+		return nil, err
+	}
 	kept := make(map[string]any, len(servers))
 	for name, v := range servers {
-		if _, ours := i.servers[name]; !ours {
+		if !owned[name] {
 			kept[name] = v
 		}
 	}
@@ -115,19 +119,35 @@ func (i *Installer) legacyRemainder(agent domain.AgentID) (map[string]any, error
 	return doc, nil
 }
 
+// removesLegacyFile reports whether the migration deletes the legacy file: it
+// is left empty and squadai created it.
+func (i *Installer) removesLegacyFile(agent domain.AgentID, doc map[string]any) (bool, error) {
+	if doc == nil || len(doc) > 0 {
+		return false, nil
+	}
+	created, err := managed.ListCreatedFiles(i.agentConfigs[agent].projectDir)
+	if err != nil {
+		return false, fmt.Errorf("list created files: %w", err)
+	}
+	return slices.Contains(created, i.legacyRelPath(agent)), nil
+}
+
 // applyLegacyMigration removes squadai's servers from the legacy location and
 // gives up ownership of its root key. It refuses to run until the new MCP file
 // holds the desired servers, so a blocked or failed write never leaves the
 // agent with neither copy.
 func (i *Installer) applyLegacyMigration(action domain.PlannedAction) error {
 	cfg := i.agentConfigs[action.Agent]
-	current, err := i.serversCurrent(action.Agent, cfg.configPath, cfg.projectDir)
-	if err != nil {
-		return fmt.Errorf("read MCP config: %w", err)
-	}
-	if !current {
-		return fmt.Errorf("%s does not hold the squadai MCP servers yet; left %s unchanged",
-			cfg.configPath, action.TargetPath)
+	// With no servers configured there is nothing the new file has to hold.
+	if len(i.servers) > 0 {
+		current, err := i.serversCurrent(action.Agent, cfg.configPath, cfg.projectDir)
+		if err != nil {
+			return fmt.Errorf("read MCP config: %w", err)
+		}
+		if !current {
+			return fmt.Errorf("%s does not hold the squadai MCP servers yet; left %s unchanged",
+				cfg.configPath, action.TargetPath)
+		}
 	}
 
 	doc, err := i.legacyRemainder(action.Agent)
@@ -135,8 +155,12 @@ func (i *Installer) applyLegacyMigration(action domain.PlannedAction) error {
 		return err
 	}
 	rel := i.legacyRelPath(action.Agent)
+	remove, err := i.removesLegacyFile(action.Agent, doc)
+	if err != nil {
+		return err
+	}
 
-	if doc != nil && len(doc) == 0 {
+	if remove {
 		if err := os.Remove(action.TargetPath); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("remove legacy MCP config: %w", err)
 		}
@@ -146,7 +170,7 @@ func (i *Installer) applyLegacyMigration(action domain.PlannedAction) error {
 		return managed.RemoveManagedFile(cfg.projectDir, rel)
 	}
 	if doc != nil {
-		data, err := marshalJSONDoc(doc)
+		data, err := fileutil.MarshalForFile(action.TargetPath, doc)
 		if err != nil {
 			return err
 		}
@@ -169,14 +193,4 @@ func (i *Installer) applyLegacyMigration(action domain.PlannedAction) error {
 		return managed.RemoveManagedFile(cfg.projectDir, rel)
 	}
 	return managed.WriteManagedKeys(cfg.projectDir, rel, remaining)
-}
-
-// marshalJSONDoc uses the same layout as fileutil.MergeAndWriteJSON so a
-// rewrite does not churn formatting.
-func marshalJSONDoc(doc map[string]any) ([]byte, error) {
-	data, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("marshal JSON: %w", err)
-	}
-	return append(data, '\n'), nil
 }

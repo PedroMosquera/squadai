@@ -8,7 +8,7 @@ tools:
   bash: true
   write: true
   edit: true
-model: anthropic/claude-sonnet-5-5
+model: anthropic/claude-sonnet-5-6
 ---
 
 # Implementer

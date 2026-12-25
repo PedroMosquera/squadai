@@ -280,7 +280,7 @@ Read-only security scan of the agent config in the current project, checked agai
 squadai scan [--json] [--user] [--fail-on <info|low|medium|high|none>]
 ```
 
-It reads the project MCP config of every supported harness, whether or not the harness is installed on this machine (`.mcp.json`, `.cursor/mcp.json`, `.windsurf/mcp_config.json`, `.pi/mcp.json`, the `mcp` block of `opencode.json`, and `[mcp_servers.*]` tables in `.codex/config.toml`), plus:
+It reads the project MCP config of every supported harness, whether or not the harness is installed on this machine (`.mcp.json`, `.cursor/mcp.json`, `.devin/mcp_config.json`, `.windsurf/mcp_config.json`, `.pi/mcp.json`, the `mcp` block of `opencode.json`, and `[mcp_servers.*]` tables in `.codex/config.toml`), plus:
 
 - hooks, `env`, `permissions` and `enabledPlugins` in `.claude/settings.json` and `.claude/settings.local.json`,
 - hooks in `.codex/hooks.json` (same schema as Claude Code hooks),
@@ -290,7 +290,7 @@ It reads the project MCP config of every supported harness, whether or not the h
 
 Skills and Pi extensions are free text, so only `SCAN-001` and `SCAN-002` run over them, line by line. The hook rules (`SCAN-003`, `SCAN-004`) stay on hook commands, where `tool_input` and package runners mean something.
 
-User-level config under your home directory is scanned only with `--user`. It adds what the adapters know about: `~/.claude/settings.json` (hooks, `env`, plugins), `~/.codex/config.toml` MCP servers and `~/.codex/hooks.json`, the MCP key of each harness's user settings file (Cursor and Windsurf global MCP files, OpenCode `opencode.json`, Pi `settings.json`) and the plugin packages in the last two, each harness's user skills directory, and Pi's global extensions. Those findings carry absolute paths. VS Code user settings are skipped: the file is JSONC and squadai writes no MCP servers there. Claude Code's `~/.claude.json` is not read.
+User-level config under your home directory is scanned only with `--user`. It adds what the adapters know about: `~/.claude/settings.json` (hooks, `env`, plugins), `~/.codex/config.toml` MCP servers and `~/.codex/hooks.json`, the MCP key of each harness's user settings file (the global MCP files of Grok Build (Cursor) and Devin Desktop (Windsurf), OpenCode `opencode.json`, Pi `settings.json`) and the plugin packages in the last two, each harness's user skills directory, and Pi's global extensions. Those findings carry absolute paths. VS Code user settings are skipped: the file is JSONC and squadai writes no MCP servers there. Claude Code's `~/.claude.json` is not read.
 
 | Rule | Severity | Flags |
 |------|----------|-------|
@@ -539,6 +539,8 @@ The `--force` flag is required to prevent accidental removal. Without it, the co
 Behavior:
 - Files that are entirely managed (e.g., `.opencode/agents/orchestrator.md`, `.cursor/mcp.json`) are deleted
 - Files that contain both managed and user content (e.g., `AGENTS.md` with user notes outside markers) have only the managed marker blocks stripped; user content is preserved
+- An MCP server, agent setting, plugin or package you already had stays, even when `project.json` declares it with the same value. An entry that an earlier SquadAI release already recorded as its own in `.squadai/managed.json` is still removed
+- If the declared value of such an entry changes later, `apply` reports a conflict and writes nothing. Edit your entry to match, or for an MCP server or agent setting run `apply --overwrite-unmanaged`, which makes the replaced entry SquadAI's
 - The `.squadai/` config directory is not removed — only the generated output files
 
 **Example:**
@@ -598,7 +600,19 @@ The table below is for Claude Code. Codex and Pi differences follow it.
 
 `Stop` never blocks: in Claude Code a blocking `Stop` hook keeps Claude working, the opposite of what a budget wants. It only warns.
 
-The daily budget counts the last 24 hours of usage for this project, the same total `token-usage --against-budget` reports. The session budget counts the current session's transcript.
+The daily budget counts the last 24 hours of Claude Code usage for this project. The session budget counts the current session from its start. Both include the sub-agents a session started, and count each response once even when the transcript repeats it.
+
+Each agent's hooks count that agent's own usage. `token-usage --against-budget` checks the project as a whole: the daily figure adds up Claude Code and Pi, and the session figure is the largest session active in the last 24 hours. OpenCode usage is in the `token-usage` report but not in budgets, because OpenCode only reports whole calendar days. Session files left by OpenCode versions that wrote JSON still count in `--against-budget`, whichever project they came from.
+
+#### When the hook itself fails under `block`
+
+Under `block`, every tool call and prompt is also refused while the hook cannot run, in Claude Code and in Codex:
+
+- `squadai` is not on the `PATH` the agent runs hooks with, for example because a teammate has not installed it.
+- `.squadai/project.json`, `.squadai/policy.json` or `~/.squadai/config.json` cannot be read. A merge conflict is enough.
+- The hook takes longer than 10 seconds.
+
+The agent cannot repair the file, because its own tool calls are refused. Install `squadai`, or fix the file in an editor; `squadai status` names the file it cannot read. To get working before that, delete the `squadai budget-hook` entries from `.claude/settings.json` or `.codex/hooks.json`. The next `squadai apply` adds them back.
 
 Each entry runs `squadai budget-hook --event <name>`, an internal command that reads the hook input on stdin. It needs `squadai` on the `PATH` Claude Code runs hooks with. It reads only the project config and local transcripts, makes no network calls, and has a 10 second timeout.
 
@@ -606,10 +620,11 @@ Each entry runs `squadai budget-hook --event <name>`, an internal command that r
 
 `apply` merges entries into the project's `.codex/hooks.json`, which uses the Claude Code hooks schema. Each runs `squadai budget-hook --harness codex --event <name>`. Codex project hooks have the same contract as Claude Code for these events: exit 2 refuses a tool call or prompt with stderr as the reason, `systemMessage` shows a warning, and a blocking `Stop` would keep Codex working, so `Stop` only warns here too.
 
-- `block` installs `PreToolUse`, `UserPromptSubmit` and `Stop`. Codex has no `onFailure`, so a hook that cannot start or times out lets the action through.
+- `block` installs `PreToolUse`, `UserPromptSubmit` and `Stop`. The `PreToolUse` and `UserPromptSubmit` entries carry `onFailure: "block"`, so a hook that cannot start or times out also refuses (Codex 0.173.0 or later; older versions ignore the field and let the action through).
+- `apply` says so when it changes these hooks, because Codex then skips them until each teammate trusts them again under `/hooks`.
 - `ask` behaves like `warn` (`UserPromptSubmit`, `Stop`). Codex rejects `permissionDecision: "ask"` from a hook.
 - Codex runs project hooks only after you trust the project and then review and trust each new or changed hook in Codex. squadai does not write that trust for you.
-- Usage comes from `ccusage codex session --json --offline` ([ccusage](https://github.com/ccusage/ccusage)), because the Codex session log format is not documented. ccusage reports no project directory, so the daily budget counts every Codex session with activity in the last 24 hours, in full, across all projects. The session budget counts the current session. Without `ccusage` on the `PATH` (or if it fails or exceeds 8 seconds), the hook allows everything and warns once per session that the budget is not enforced.
+- Usage comes from `ccusage codex session --json --offline` ([ccusage](https://github.com/ccusage/ccusage)), because the Codex session log format is not documented. ccusage reports no project directory, so the daily budget counts every Codex session with activity in the last 24 hours, in full, across all projects. The session budget counts the current session. Without `ccusage` on the `PATH` (or if it fails or exceeds 5 seconds), the hook allows everything and warns once per session that the budget is not enforced.
 
 ### Pi
 
@@ -625,7 +640,7 @@ Each entry runs `squadai budget-hook --event <name>`, an internal command that r
 - Under `ask`, Pi asks for confirmation before each tool call, and refuses when there is no UI to ask with (print and JSON modes).
 - Under `warn`, the extension skips tool calls and warns on prompts and at the end of each run. In print and JSON modes, warnings and reasons go to stderr.
 - Pi loads project extensions only for a trusted project (`/trust`, or `--approve` for one run).
-- Usage comes from Pi's own session files. The daily budget counts this project's sessions modified in the last 24 hours, from the directory holding the current session file, so a custom `--session-dir` works. The session budget counts the current session file.
+- Usage comes from Pi's own session files. The daily budget counts this project's Pi usage in the last 24 hours, from the directory holding the current session file, so a custom `--session-dir` works. The session budget counts the current session file.
 - The file is rewritten when `enforcement` changes and deleted when it is unset. Do not edit it.
 
 Not covered yet: refusing a `/model` switch to a pricier model. Claude Code has a `PreModelSwitch` hook for it, but `usage` has no tier ceiling to compare against. `profile_tiers` maps context profiles to tiers for budget fitting, not to a maximum. Codex and Pi budget files are not removed when you disable those agents in the project.

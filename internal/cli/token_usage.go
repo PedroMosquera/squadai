@@ -3,10 +3,13 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -51,8 +54,8 @@ func RunTokenUsage(args []string, stdout io.Writer) error {
 			fmt.Fprintln(stdout, "Usage: squadai token-usage [--since <dur>] [--json] [--against-budget] [--watch [--interval <dur>]]")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "Aggregate real token usage from agent session transcripts.")
-			fmt.Fprintln(stdout, "Scans Claude Code, OpenCode and Pi session transcripts for token")
-			fmt.Fprintln(stdout, "counts, including prompt-cache reads and writes.")
+			fmt.Fprintln(stdout, "Reads Claude Code and Pi transcripts, sub-agents included, and asks")
+			fmt.Fprintln(stdout, "OpenCode 2 for its statistics. Budgets do not count OpenCode.")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "Flags:")
 			fmt.Fprintln(stdout, "  --since <dur>   Time window: 7d, 30d, or all (default: 7d)")
@@ -109,8 +112,9 @@ func RunTokenUsage(args []string, stdout io.Writer) error {
 	if watch {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
+		stats := reuseFor(openCodeWatchInterval, openCodeStats(projectDir))
 		aggregate := func() (*session.Aggregation, error) {
-			a, err := session.Aggregate(homeDir, session.AggregateOptions{Since: since, ProjectDir: projectDir})
+			a, err := session.Aggregate(homeDir, session.AggregateOptions{Since: since, ProjectDir: projectDir, OpenCodeStats: stats})
 			if err != nil {
 				return nil, err
 			}
@@ -121,8 +125,10 @@ func RunTokenUsage(args []string, stdout io.Writer) error {
 	}
 
 	agg, err := session.Aggregate(homeDir, session.AggregateOptions{
-		Since:      since,
-		ProjectDir: projectDir,
+		Since:         since,
+		ProjectDir:    projectDir,
+		WholeSessions: true,
+		OpenCodeStats: openCodeStats(projectDir),
 	})
 	if err != nil {
 		return fmt.Errorf("aggregate token usage: %w", err)
@@ -139,8 +145,9 @@ func RunTokenUsage(args []string, stdout io.Writer) error {
 		usage = merged.Usage
 		if usage.DailyTokenBudget > 0 || usage.SessionTokenBudget > 0 {
 			daily, _ = session.Aggregate(homeDir, session.AggregateOptions{
-				Since:      24 * time.Hour,
-				ProjectDir: projectDir,
+				Since:         24 * time.Hour,
+				ProjectDir:    projectDir,
+				WholeSessions: usage.SessionTokenBudget > 0,
 			})
 		}
 	}
@@ -163,6 +170,53 @@ func RunTokenUsage(args []string, stdout io.Writer) error {
 	return nil
 }
 
+var openCodeStatsTimeout = 10 * time.Second
+
+// openCodeWatchInterval spaces out OpenCode's statistics command under --watch,
+// because one run takes seconds.
+const openCodeWatchInterval = time.Minute
+
+// reuseFor returns stats with its last answer, errors included, reused until
+// every has passed. It assumes the same argument on every call.
+func reuseFor(every time.Duration, stats func(days int) ([]byte, error)) func(days int) ([]byte, error) {
+	var out []byte
+	var err error
+	var next time.Time
+	return func(days int) ([]byte, error) {
+		if now := time.Now(); !now.Before(next) {
+			out, err = stats(days)
+			next = now.Add(every)
+		}
+		return out, err
+	}
+}
+
+// openCodeStats runs OpenCode's own statistics command for projectDir. Without
+// --standalone it would leave a background server running. Budgets leave
+// OpenCode out: it counts whole calendar days, not the last 24 hours.
+func openCodeStats(projectDir string) func(days int) ([]byte, error) {
+	return func(days int) ([]byte, error) {
+		args := []string{"stats", "--standalone", "--json", "--models", "--project", "."}
+		if days > 0 {
+			args = append(args, "--days", strconv.Itoa(days))
+		} else {
+			args = append(args, "--all")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), openCodeStatsTimeout)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "opencode", args...)
+		cmd.Dir = projectDir
+		// Killing a launcher script leaves its child holding stdout.
+		cmd.WaitDelay = 500 * time.Millisecond
+		out, err := cmd.Output()
+		if errors.Is(err, exec.ErrWaitDelay) {
+			// The command itself succeeded, only its child kept stdout open.
+			err = nil
+		}
+		return out, err
+	}
+}
+
 // tokenUsageJSON keeps the Aggregation fields at the top level so the budget
 // field is purely additive for existing --json consumers.
 type tokenUsageJSON struct {
@@ -171,6 +225,11 @@ type tokenUsageJSON struct {
 }
 
 func printTokenUsageHuman(w io.Writer, agg *session.Aggregation) {
+	defer func() {
+		for _, warning := range agg.Warnings {
+			fmt.Fprintf(w, "\nwarning: %s\n", warning)
+		}
+	}()
 	if agg.Total.SessionCount == 0 {
 		fmt.Fprintf(w, "No sessions found in the last %s.\n", agg.Period)
 		fmt.Fprintln(w, "Make sure Claude Code, OpenCode or Pi sessions exist in their session directories.")
@@ -207,6 +266,10 @@ func printTokenUsageHuman(w io.Writer, agg *session.Aggregation) {
 		agg.Total.CacheReadTokens, agg.Total.CacheCreationTokens,
 		agg.Total.TotalTokens, agg.Total.SessionCount, totalCostCell(agg.Total))
 
+	if agg.Total.CostAtLeast {
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, "≥ = OpenCode reports totals only, and requests with a long prompt cost more than this")
+	}
 	if unknownCosts > 0 {
 		fmt.Fprintln(w)
 		fmt.Fprintf(w, "unknown = no pricing data for this model; the total omits %d model(s) with unknown cost\n", unknownCosts)
@@ -214,20 +277,23 @@ func printTokenUsageHuman(w io.Writer, agg *session.Aggregation) {
 }
 
 // costCell renders a per-model estimated cost, or "unknown" when no
-// pricing data exists for the model — never a misleading $0.00.
+// pricing data exists for the model, never a misleading $0.00.
 func costCell(u session.Usage) string {
 	if !u.CostKnown {
 		return "unknown"
+	}
+	if u.CostAtLeast {
+		return fmt.Sprintf("≥$%8.4f", u.EstimatedCost)
 	}
 	return fmt.Sprintf("$%9.4f", u.EstimatedCost)
 }
 
 // totalCostCell renders the grand-total cost. When some models have no
-// pricing data, the sum of the known ones is shown as a lower bound; when
-// none are known, it is simply unknown.
+// pricing data or only a lower bound, so is the total; when none are known, it
+// is simply unknown.
 func totalCostCell(total session.Usage) string {
 	switch {
-	case total.CostKnown:
+	case total.CostKnown && !total.CostAtLeast:
 		return fmt.Sprintf("$%9.4f", total.EstimatedCost)
 	case total.EstimatedCost > 0:
 		return fmt.Sprintf("≥$%8.4f", total.EstimatedCost)

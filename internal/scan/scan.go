@@ -242,6 +242,9 @@ func (s *scanner) project(a domain.Adapter) error {
 			s.claudeSettings(a.ProjectConfigFile(dir), scopeProject),
 			s.claudeSettings(filepath.Join(dir, ".claude", "settings.local.json"), scopeLocal),
 		)
+	case domain.AgentWindsurf:
+		// Hand-added servers stay in the pre-.devin file.
+		err = s.mcpJSON(filepath.Join(dir, ".windsurf", "mcp_config.json"), a)
 	case domain.AgentCodex:
 		// Codex has no project MCP path on the adapter interface; the
 		// project-scoped TOML is the same file verify already reads.
@@ -614,7 +617,8 @@ func parseMCPJSON(file string, data []byte, rootKey, envKey, urlKey string) ([]m
 			s.env = stringMap(asMap(def["env"]))
 		}
 		s.headers = stringMap(asMap(def["headers"]))
-		for _, k := range []string{urlKey, "url"} {
+		// Windsurf's own files name the URL "serverUrl".
+		for _, k := range []string{urlKey, "url", "serverUrl"} {
 			if u, ok := def[k].(string); ok && u != "" {
 				s.url = u
 				break

@@ -15,6 +15,7 @@ on:
       - '.opencode/**'
       - '.cursor/**'
       - '.windsurf/**'
+      - '.devin/**'
       - '.pi/**'
       - '.codex/**'
       - '.vscode/**'

@@ -14,6 +14,7 @@ func TestMergeJSON(t *testing.T) {
 		existing         map[string]any
 		incoming         map[string]any
 		managed          []string
+		overrides        []string
 		wantMerged       map[string]any
 		wantConflicts    []MergeConflict
 		wantNewlyManaged []string
@@ -48,10 +49,28 @@ func TestMergeJSON(t *testing.T) {
 			wantNewlyManaged: []string{"a"},
 		},
 		{
-			name:             "user_added_unchanged_key_is_claimed",
+			name:             "user_key_with_the_same_value_stays_the_users",
+			existing:         map[string]any{"a": "v"},
+			incoming:         map[string]any{"a": "v", "b": "new"},
+			managed:          nil,
+			wantMerged:       map[string]any{"a": "v", "b": "new"},
+			wantConflicts:    nil,
+			wantNewlyManaged: []string{"b"},
+		},
+		{
+			name:             "consent_claims_only_the_key_it_overwrites",
+			existing:         map[string]any{"a": "v", "b": "user"},
+			incoming:         map[string]any{"a": "v", "b": "us"},
+			overrides:        []string{"a", "b"},
+			wantMerged:       map[string]any{"a": "v", "b": "us"},
+			wantConflicts:    nil,
+			wantNewlyManaged: []string{"b"},
+		},
+		{
+			name:             "managed_key_with_the_same_value_stays_claimed",
 			existing:         map[string]any{"a": "v"},
 			incoming:         map[string]any{"a": "v"},
-			managed:          nil,
+			managed:          []string{"a"},
 			wantMerged:       map[string]any{"a": "v"},
 			wantConflicts:    nil,
 			wantNewlyManaged: []string{"a"},
@@ -102,7 +121,7 @@ func TestMergeJSON(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			merged, conflicts, newlyManaged, err := MergeJSON(tc.existing, tc.incoming, tc.managed)
+			merged, conflicts, newlyManaged, err := MergeJSON(tc.existing, tc.incoming, tc.managed, tc.overrides)
 			if err != nil {
 				t.Fatalf("unexpected err: %v", err)
 			}

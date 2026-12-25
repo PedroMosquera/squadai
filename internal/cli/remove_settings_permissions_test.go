@@ -20,9 +20,9 @@ func settingsOwnedPermissions() map[string]interface{} {
 	}
 }
 
-// applyThenRemoveWithSettingsOwnedPermissions installs at head with the
-// permissions component off, so only the settings component or team policy
-// can write the permissions key.
+// applyThenRemoveWithSettingsOwnedPermissions leaves the permissions
+// component off, so only the settings component or team policy can write
+// the permissions key.
 func applyThenRemoveWithSettingsOwnedPermissions(t *testing.T, viaPolicy bool, seed string) (project, removeOut string) {
 	t.Helper()
 	home := t.TempDir()

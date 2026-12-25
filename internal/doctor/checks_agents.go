@@ -6,6 +6,8 @@ import (
 	"fmt"
 
 	"github.com/PedroMosquera/squadai/internal/adapters/claude"
+	"github.com/PedroMosquera/squadai/internal/adapters/cursor"
+	"github.com/PedroMosquera/squadai/internal/adapters/windsurf"
 	"github.com/PedroMosquera/squadai/internal/config"
 	"github.com/PedroMosquera/squadai/internal/domain"
 )
@@ -35,11 +37,11 @@ func (d *Doctor) runAgents(ctx context.Context) []CheckResult {
 		}
 
 		// Look up binary path for detail.
-		binaryName := agentBinaryName(agentID)
 		binPath := ""
-		if binaryName != "" {
-			if p, lookErr := d.looker.LookPath(binaryName); lookErr == nil {
+		for _, name := range agentBinaryNames(agentID) {
+			if p, lookErr := d.looker.LookPath(name); lookErr == nil {
 				binPath = p
+				break
 			}
 		}
 
@@ -63,6 +65,7 @@ func (d *Doctor) runAgents(ctx context.Context) []CheckResult {
 		if adapter.ID() == domain.AgentClaudeCode {
 			results = append(results, d.checkAgentTeams())
 			results = append(results, d.checkHooks()...)
+			results = append(results, d.checkClaudePlugins()...)
 		}
 	}
 	return results
@@ -147,17 +150,16 @@ func (d *Doctor) checkHooks() []CheckResult {
 		"Run 'squadai apply' to merge required hooks into .claude/settings.json")}
 }
 
-// agentBinaryName returns the primary binary name for a given agent ID string.
-func agentBinaryName(agentID string) string {
-	names := map[string]string{
-		"claude":   "claude",
-		"cursor":   "cursor",
-		"opencode": "opencode",
-		"windsurf": "windsurf",
-		"vscode":   "code",
+func agentBinaryNames(agentID string) []string {
+	names := map[string][]string{
+		"claude":   {"claude"},
+		"cursor":   cursor.Binaries,
+		"opencode": {"opencode"},
+		"windsurf": windsurf.Binaries,
+		"vscode":   {"code"},
 	}
-	if name, ok := names[agentID]; ok {
-		return name
+	if n, ok := names[agentID]; ok {
+		return n
 	}
-	return agentID
+	return []string{agentID}
 }

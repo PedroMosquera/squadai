@@ -22,7 +22,7 @@ func CodexHooksPath(projectDir string) string {
 
 // CodexBudgetHooks returns the Codex entries enforcing usage, or nil under the
 // same rule as BudgetHooks. Codex rejects permissionDecision "ask", so ask
-// installs the warn set, and it has no onFailure, so a hook that fails allows.
+// installs the warn set. Codex before 0.173.0 ignores onFailure and allows.
 func CodexBudgetHooks(usage domain.UsageConfig) domain.HooksConfig {
 	claude := BudgetHooks(usage)
 	if len(claude) == 0 {
@@ -33,7 +33,8 @@ func CodexBudgetHooks(usage domain.UsageConfig) domain.HooksConfig {
 		if ev == "PreToolUse" && usage.Enforcement != "block" {
 			continue
 		}
-		e := domain.HookEntry{Type: "command", Command: budgetHookPrefix + "--harness codex --event " + ev, Timeout: budgetHookTimeout}
+		e := domain.HookEntry{Type: "command", Command: budgetHookPrefix + "--harness codex --event " + ev, Timeout: budgetHookTimeout,
+			OnFailure: claude[ev][0].Hooks[0].OnFailure}
 		out[ev] = []domain.HookMatcher{{Hooks: []domain.HookEntry{e}}}
 	}
 	return out

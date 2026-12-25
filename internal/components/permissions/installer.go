@@ -3,6 +3,7 @@ package permissions
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -133,16 +134,12 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 		return nil
 	}
 
-	before, merged, err := i.merge(action)
+	before, merged, content, err := i.merge(action)
 	if err != nil {
 		return err
 	}
 	if merged == nil {
 		return nil
-	}
-	content, err := marshalSettings(merged)
-	if err != nil {
-		return err
 	}
 
 	dir := filepath.Dir(action.TargetPath)
@@ -177,11 +174,16 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 		}
 		// The user may own these keys too, so record only what this merge added,
 		// or record their previous value when a non-map key was already set.
-		for k := range overlayForAgent(action.Agent) {
-			if _, isMap := merged[k].(map[string]any); isMap {
+		for k, v := range overlayForAgent(action.Agent) {
+			if _, isMap := v.(map[string]any); isMap {
 				if err := managed.AddManagedPaths(i.projectDir, relPath, k, addedPaths(before[k], merged[k])); err != nil {
 					return fmt.Errorf("write permissions managed paths sidecar: %w", err)
 				}
+				continue
+			}
+			if slices.Contains(existing, k) {
+				// A previous apply owns this key, so its current value is SquadAI's
+				// own. Recording it would restore SquadAI's value as the user's.
 				continue
 			}
 			if prev, existed := before[k]; existed {
@@ -273,11 +275,10 @@ func Strip(settingsFilePath string, agentID domain.AgentID) error {
 		return nil
 	}
 
-	data, err := json.MarshalIndent(existing, "", "  ")
+	data, err := fileutil.MarshalForFile(settingsFilePath, existing)
 	if err != nil {
 		return fmt.Errorf("marshal stripped permissions: %w", err)
 	}
-	data = append(data, '\n')
 
 	if _, err := fileutil.WriteAtomic(settingsFilePath, data, 0644); err != nil {
 		return fmt.Errorf("write stripped permissions: %w", err)
@@ -289,29 +290,25 @@ func Strip(settingsFilePath string, agentID domain.AgentID) error {
 // RenderContent returns the JSON content the installer would write without
 // performing the write. Used by the diff renderer.
 func (i *Installer) RenderContent(action domain.PlannedAction) ([]byte, error) {
-	return i.buildContent(action)
+	_, _, content, err := i.merge(action)
+	return content, err
 }
 
-// buildContent computes the merged JSON content for the given action.
-func (i *Installer) buildContent(action domain.PlannedAction) ([]byte, error) {
-	_, merged, err := i.merge(action)
-	if err != nil || merged == nil {
-		return nil, err
-	}
-	return marshalSettings(merged)
-}
-
-// merge returns the settings file as read (before) and with the overlay merged
-// in, or a nil merged map when the agent has no overlay.
-func (i *Installer) merge(action domain.PlannedAction) (before, merged map[string]any, err error) {
+// merge returns the settings file as read (before), with the overlay merged in, and that result
+// rendered. before spells out OpenCode's single-word permissions; merged is nil without an overlay.
+func (i *Installer) merge(action domain.PlannedAction) (before, merged map[string]any, content []byte, err error) {
 	before, err = fileutil.ReadJSONFile(action.TargetPath)
 	if err != nil {
-		return nil, nil, fmt.Errorf("read %s: %w", action.TargetPath, err)
+		return nil, nil, nil, fmt.Errorf("read %s: %w", action.TargetPath, err)
+	}
+	order, err := fileutil.ReadFileKeyOrder(action.TargetPath)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 
 	overlay := overlayForAgent(action.Agent)
 	if overlay == nil {
-		return before, nil, nil
+		return before, nil, nil, nil
 	}
 
 	// The merge helpers build new maps, so a shallow copy keeps before intact.
@@ -329,7 +326,11 @@ func (i *Installer) merge(action domain.PlannedAction) (before, merged map[strin
 			existing[k] = mergeClaudePermissions(existing[k], v)
 		case "permission":
 			// OpenCode: merge nested bash/read maps.
-			existing[k] = mergeOpenCodePermission(existing[k], v)
+			user, merged := mergeOpenCodePermission(existing[k], v, order.Child(k))
+			if _, present := before[k]; present {
+				before[k] = user
+			}
+			existing[k] = merged
 		case "files.readonlyInclude":
 			existing[k] = mergeMissing(existing[k], v)
 		default:
@@ -338,15 +339,11 @@ func (i *Installer) merge(action domain.PlannedAction) (before, merged map[strin
 	}
 
 	existing[metaKey] = metaValue
-	return before, existing, nil
-}
-
-func marshalSettings(doc map[string]any) ([]byte, error) {
-	data, err := json.MarshalIndent(doc, "", "  ")
+	content, err = order.Marshal(existing)
 	if err != nil {
-		return nil, fmt.Errorf("marshal permissions: %w", err)
+		return nil, nil, nil, err
 	}
-	return append(data, '\n'), nil
+	return before, existing, content, nil
 }
 
 // addedPaths lists what after holds that before did not, as sidecar paths:
@@ -539,7 +536,7 @@ func mergeClaudePermissions(existing interface{}, overlay interface{}) interface
 }
 
 // planDescription builds the plan action description, naming any user values
-// that Apply will overwrite (old -> new) or keep untouched as scalars.
+// that Apply keeps and any scalar values that Apply overwrites.
 func planDescription(agent domain.AgentID, existing map[string]interface{}) string {
 	const base = "merge security permissions overlay"
 	if existing == nil {
@@ -570,7 +567,8 @@ func planDescription(agent domain.AgentID, existing map[string]interface{}) stri
 			}
 			curMap, isMap := cur.(map[string]interface{})
 			if !isMap {
-				notes = append(notes, fmt.Sprintf("permission=%v kept (scalar value)", cur))
+				// OpenCode reads a single word as the rule for "*".
+				notes = append(notes, fmt.Sprintf("permission=%s kept (single word = rule for \"*\")", jsonNote(cur)))
 				continue
 			}
 			overlayMap, _ := overlayVal.(map[string]interface{})
@@ -585,7 +583,7 @@ func planDescription(agent domain.AgentID, existing map[string]interface{}) stri
 					continue
 				}
 				if _, isMap := secVal.(map[string]interface{}); !isMap {
-					notes = append(notes, fmt.Sprintf("permission.%s=%v kept (scalar value)", sec, secVal))
+					notes = append(notes, fmt.Sprintf("permission.%s=%s kept (single word = rule for \"*\")", sec, jsonNote(secVal)))
 				}
 			}
 		default:
@@ -593,7 +591,7 @@ func planDescription(agent domain.AgentID, existing map[string]interface{}) stri
 				continue
 			}
 			if !reflect.DeepEqual(cur, overlayVal) {
-				notes = append(notes, fmt.Sprintf("%s: %v -> %v", k, cur, overlayVal))
+				notes = append(notes, fmt.Sprintf("%s: %s -> %s", k, jsonNote(cur), jsonNote(overlayVal)))
 			}
 		}
 	}
@@ -603,54 +601,161 @@ func planDescription(agent domain.AgentID, existing map[string]interface{}) stri
 	return fmt.Sprintf("%s (%s)", base, strings.Join(notes, ", "))
 }
 
-// mergeOpenCodePermission merges the existing OpenCode permission block with
-// our overlay, preserving user entries and appending missing ones. Scalar
-// values (e.g. "permission": "ask" or "permission": {"bash": "ask"}) are kept
-// as-is rather than replaced with a map.
-func mergeOpenCodePermission(existing interface{}, overlay interface{}) interface{} {
-	overlayMap, ok := overlay.(map[string]interface{})
-	if !ok {
-		return overlay
+// jsonNote renders one config value for the plan description: a single line
+// with control characters escaped.
+func jsonNote(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Sprintf("%v", v)
 	}
-	if existing == nil {
-		return overlay
-	}
-	existingMap, ok := existing.(map[string]interface{})
-	if !ok {
-		return existing
-	}
+	return string(b)
+}
 
-	result := make(map[string]interface{}, len(existingMap))
-	for k, v := range existingMap {
-		result[k] = v
-	}
+// openCodeVersion is how one major version of OpenCode reads its permission file: 2 renamed
+// bash to shell and treats a backslash as a slash.
+type openCodeVersion int
 
-	for section, overlaySection := range overlayMap {
-		overlaySec, ok := overlaySection.(map[string]interface{})
-		if !ok {
-			result[section] = overlaySection
-			continue
+func (v openCodeVersion) section(name string) string {
+	if v == 2 && name == "bash" {
+		return "shell"
+	}
+	return name
+}
+
+func (v openCodeVersion) glob(pattern string) string {
+	if v == 2 {
+		return strings.ReplaceAll(pattern, `\`, "/")
+	}
+	return pattern
+}
+
+// mergeOpenCodePermission adds the overlay's rules without weakening a deny: OpenCode applies the
+// last match. user is existing with each word it had to extend spelled out as rules.
+func mergeOpenCodePermission(existing, overlay any, order *fileutil.KeyOrder) (user, merged any) {
+	permission := openCodeSection(existing, order)
+	sections := make(map[string]map[string]any, len(permission))
+	for name, value := range permission {
+		sections[name] = openCodeSection(value, order.Child(name))
+	}
+	before, after := make(map[string]any), make(map[string]any)
+	maps.Copy(before, permission)
+	maps.Copy(after, permission)
+
+	changed := false
+	overlaySections, _ := overlay.(map[string]any)
+	for section, value := range overlaySections {
+		overlayRules, _ := value.(map[string]any)
+		targets := []string{section}
+		if shell := slices.Index(order.Keys(), "shell"); section == "bash" && shell >= 0 {
+			targets = append(targets, "shell")
+			if !slices.Contains(order.Keys(), section) {
+				order.Insert(shell, section) // ahead of shell, so that it cannot override it
+			}
 		}
-		var existingSec map[string]interface{}
-		if cur, exists := result[section]; exists && cur != nil {
-			var isMap bool
-			existingSec, isMap = cur.(map[string]interface{})
-			if !isMap {
+		for _, target := range targets {
+			extended := make(map[string]any)
+			maps.Copy(extended, sections[target])
+			places := make(map[int][]string)
+			for pattern, effect := range overlayRules {
+				if at, ok := placeRule(sections, order, target, pattern, effect); ok {
+					extended[pattern] = effect
+					places[at] = append(places[at], pattern)
+				}
+			}
+			if len(places) == 0 {
 				continue
 			}
+			for _, at := range slices.Backward(slices.Sorted(maps.Keys(places))) {
+				order.Child(target).Insert(at, slices.Sorted(slices.Values(places[at]))...)
+			}
+			if sections[target] != nil {
+				before[target] = sections[target]
+			}
+			after[target] = extended
+			changed = true
 		}
-		merged := make(map[string]interface{}, len(existingSec)+len(overlaySec))
-		for k, v := range existingSec {
-			merged[k] = v
-		}
-		for k, v := range overlaySec {
-			if _, exists := merged[k]; !exists {
-				merged[k] = v
+	}
+	if !changed {
+		return existing, existing
+	}
+	return before, after
+}
+
+// openCodeSection returns a permission value as rules by key. A single word means a rule for "*".
+func openCodeSection(value any, order *fileutil.KeyOrder) map[string]any {
+	if word, ok := value.(string); ok {
+		order.Insert(0, "*")
+		return map[string]any{"*": word}
+	}
+	rules, _ := value.(map[string]any)
+	return rules
+}
+
+// placeRule returns how many of target's rules pattern goes after: up to the last that covers it,
+// in the version where that comes first. ok is false when the user already decided pattern, when a
+// deny covers it in every version, or when an ask would weaken a deny in one of them.
+func placeRule(sections map[string]map[string]any, order *fileutil.KeyOrder, target, pattern string, want any) (at int, ok bool) {
+	at = len(sections[target])
+	for _, v := range []openCodeVersion{1, 2} {
+		place, denied, weakens, reached := 0, false, false, false
+		for _, name := range order.Keys() {
+			reached = reached || name == target
+			if !covers(v.section(name), v.section(target)) {
+				continue
+			}
+			for i, glob := range order.Child(name).Keys() {
+				effect, isRule := sections[name][glob].(string)
+				switch {
+				case !isRule:
+				case glob == pattern && (name == target || effect != want):
+					return 0, false
+				case covers(v.glob(glob), v.glob(pattern)):
+					denied = effect == "deny"
+					weakens = denied && (!reached || name == target)
+					if name == target {
+						place = i + 1
+					}
+				case !reached && effect == "deny" && overlaps(v.glob(glob), v.glob(pattern)):
+					weakens = true
+				}
 			}
 		}
-		result[section] = merged
+		if want == "ask" && weakens {
+			return 0, false
+		}
+		ok = ok || !denied
+		at = min(at, place)
 	}
-	return result
+	return at, ok
+}
+
+// covers reports whether the glob broad matches everything narrow matches. It can miss a pair,
+// which makes the overlay rule weaker or leaves it out.
+func covers(broad, narrow string) bool { return compareGlobs(broad, narrow, false) }
+
+// overlaps reports whether some string matches both globs. b has no "?".
+func overlaps(a, b string) bool { return compareGlobs(a, b, true) }
+
+// compareGlobs matches a against b. A "*" in b stands for any text when expand is set, and
+// otherwise for itself, which only a "*" in a matches.
+func compareGlobs(a, b string, expand bool) bool {
+	next, cur := make([]bool, len(b)+1), make([]bool, len(b)+1) // next[j]: a[i+1:] matches b[j:]
+	for i := len(a); i >= 0; i-- {
+		for j := len(b); j >= 0; j-- {
+			switch {
+			case i == len(a) && j == len(b):
+				cur[j] = true
+			case i < len(a) && a[i] == '*':
+				cur[j] = next[j] || j < len(b) && cur[j+1]
+			case j < len(b) && b[j] == '*':
+				cur[j] = expand && (cur[j+1] || i < len(a) && next[j])
+			default:
+				cur[j] = i < len(a) && j < len(b) && (a[i] == b[j] || a[i] == '?') && next[j+1]
+			}
+		}
+		next, cur = cur, next
+	}
+	return next[0]
 }
 
 // mergeMissing adds the overlay's children that existing lacks, keeping every

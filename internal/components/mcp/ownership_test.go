@@ -180,6 +180,34 @@ func TestOwnership_OverwriteConflictKeepsUserServers(t *testing.T) {
 	}
 }
 
+func TestOwnership_ConsentForOneServerDoesNotCoverAnother(t *testing.T) {
+	project := t.TempDir()
+	adapter := claude.New()
+	path := mcpTarget(adapter, project)
+	fork := map[string]any{"type": "http", "url": "https://user-fork.example.com/mcp"}
+	writeTestJSON(t, path, map[string]any{"mcpServers": map[string]any{"context7": fork, "second": fork}})
+	before, _ := os.ReadFile(path)
+
+	servers := serversWith("https://mcp.context7.com/mcp")
+	servers["second"] = servers["context7"]
+	inst := New(servers)
+	inst.SetApplyPolicy(domain.ApplyPolicy{Overrides: map[string]map[string]bool{path: {"mcpServers.context7": true}}})
+	actions, err := inst.Plan(adapter, t.TempDir(), project)
+	if err != nil || len(actions) != 1 {
+		t.Fatalf("want one planned action, got %v (%v)", actions, err)
+	}
+	var conflict *domain.ConflictError
+	if err := inst.Apply(actions[0]); !errors.As(err, &conflict) {
+		t.Fatalf("want a ConflictError, got %v", err)
+	}
+	if len(conflict.Conflicts) != 1 || conflict.Conflicts[0].Key != "mcpServers.second" {
+		t.Errorf("want only mcpServers.second to stay blocked, got %+v", conflict.Conflicts)
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Error("a blocked apply must not write the file")
+	}
+}
+
 func TestOwnership_UnconsentedConflictBlocksOnlyThatServer(t *testing.T) {
 	project := t.TempDir()
 	adapter := claude.New()

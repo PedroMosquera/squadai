@@ -8,7 +8,7 @@ tools:
   bash: true
   write: false
   edit: false
-model: anthropic/claude-fable-5-1
+model: anthropic/claude-fable-5-2
 ---
 
 # Proposer

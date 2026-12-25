@@ -39,6 +39,26 @@ func TestInspectStale_RemovesOwnedArrayEntriesAndKeepsUserEntriesInOrder(t *test
 	}
 }
 
+func TestInspectStale_AC_1_KeepsUserKeyOrder(t *testing.T) {
+	project := t.TempDir()
+	path := filepath.Join(project, "opencode.json")
+	if err := os.WriteFile(path, []byte(`{"z":1,"mcp":{},"a":{"y":1,"b":2}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteManagedKeys(project, "opencode.json", []string{"mcp"}); err != nil {
+		t.Fatal(err)
+	}
+
+	stale, _, err := InspectStale(project, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "{\n  \"z\": 1,\n  \"a\": {\n    \"y\": 1,\n    \"b\": 2\n  }\n}\n"
+	if string(stale.Stripped) != want {
+		t.Errorf("got:\n%s\nwant:\n%s", stale.Stripped, want)
+	}
+}
+
 func TestInspectStale_RestoresRecordedPreviousValue(t *testing.T) {
 	project := t.TempDir()
 	rel := filepath.Join(".vscode", "settings.json")

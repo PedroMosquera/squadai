@@ -9,7 +9,7 @@ SquadAI V2 turns per-agent setup into a local control plane for daily AI enginee
 V1 standardized system prompts and settings across agents. V2 extends this with:
 
 - **Methodology teams.** Choose TDD, SDD, or Conventional. Each methodology generates a team of specialized roles with an orchestrator that delegates work to sub-agents.
-- **Delegation strategies.** Native sub-agent files (OpenCode, Cursor), Task tool prompt injection (Claude Code), or solo all-in-one prompts (VS Code, Windsurf). The same team definition produces different file structures per agent.
+- **Delegation strategies.** Native sub-agent files (OpenCode, Grok Build (Cursor)), Task tool prompt injection (Claude Code), or solo all-in-one prompts (VS Code, Devin Desktop (Windsurf)). The same team definition produces different file structures per agent.
 - **MCP servers.** Context7 is included by default. Each agent receives MCP config in its native format.
 - **Plugins.** Third-party capabilities from a curated catalog, filtered by methodology compatibility and detected agents.
 - **Methodology skills.** Embedded skill files installed per methodology phase (TDD red-green-refactor, SDD spec workflow, etc.) alongside shared skills (code-review, testing, pr-description).
@@ -106,7 +106,7 @@ You can customize roles by editing the `"team"` key directly. Add roles, change 
 
 The same team definition produces different file structures depending on the agent's delegation strategy. The strategy is determined by the agent, not by configuration.
 
-### Native (OpenCode, Cursor, Claude Code, Pi)
+### Native (OpenCode, Grok Build (Cursor), Claude Code, Pi)
 
 Each team role becomes a separate `.md` file in the agent's project agents directory.
 
@@ -129,9 +129,9 @@ Each team role becomes a separate `.md` file in the agent's project agents direc
 
 Each file contains YAML frontmatter (description, mode) and the rendered template content. The orchestrator template includes delegation rules that reference other agent files by name.
 
-### Solo (VS Code Copilot, Windsurf, Codex)
+### Solo (VS Code Copilot, Devin Desktop (Windsurf), Codex)
 
-Solo agents cannot delegate to sub-agents at all. The orchestrator template is injected once into the shared `AGENTS.md`, which VS Code, Windsurf and Codex all read, using a marker block rendered for the first enabled solo agent:
+Solo agents cannot delegate to sub-agents at all. The orchestrator template is injected once into the shared `AGENTS.md`, which VS Code, Devin Desktop (Windsurf) and Codex all read, using a marker block rendered for the first enabled solo agent:
 
 ```markdown
 <!-- squadai:team -->
@@ -147,10 +147,10 @@ The solo template instructs the agent to execute all methodology phases sequenti
 | Agent | Strategy | Orchestrator Location | Sub-Agent Files |
 |-------|----------|----------------------|-----------------|
 | OpenCode | native | `.opencode/agents/orchestrator.md` | `.opencode/agents/<role>.md` |
-| Cursor | native | `.cursor/agents/orchestrator.md` | `.cursor/agents/<role>.md` |
+| Grok Build (Cursor) | native | `.cursor/agents/orchestrator.md` | `.cursor/agents/<role>.md` |
 | Claude Code | native | `.claude/agents/orchestrator.md` | `.claude/agents/<role>.md` |
 | VS Code Copilot | solo | `AGENTS.md` (marker block) | None |
-| Windsurf | solo | `AGENTS.md` (marker block) | None |
+| Devin Desktop (Windsurf) | solo | `AGENTS.md` (marker block) | None |
 
 ---
 
@@ -183,16 +183,16 @@ Each agent receives MCP configuration through a different mechanism:
 | MergeIntoSettings | OpenCode | `opencode.json` | `"mcp"` |
 | MCPConfigFile | Claude Code | `.mcp.json` | `"mcpServers"` |
 | MCPConfigFile | VS Code Copilot | `.mcp.json` | `"mcpServers"` |
-| MCPConfigFile | Cursor | `.cursor/mcp.json` | `"mcpServers"` |
-| MCPConfigFile | Windsurf | `.windsurf/mcp_config.json` | `"mcpServers"` |
+| MCPConfigFile | Grok Build (Cursor) | `.cursor/mcp.json` | `"mcpServers"` |
+| MCPConfigFile | Devin Desktop (Windsurf) | `.devin/mcp_config.json` | `"mcpServers"` |
 | MCPConfigFile | Pi | `.pi/mcp.json` | `"mcpServers"` |
 | TOMLConfigFile | Codex | `~/.codex/config.toml` | `[mcp_servers.<name>]` |
 
 **MergeIntoSettings (OpenCode):** Servers are merged into the project config file under the `"mcp"` key. Other keys in the file are preserved.
 
-**MCPConfigFile (Claude Code, VS Code, Cursor, Windsurf, Pi):** All servers are written into a dedicated MCP config file under the `"mcpServers"` key. Claude Code and VS Code share the root `.mcp.json` (the portable format VS Code 1.140 recommends, and the only workspace file the VS Code Agent Host reads), so enabling both writes one file with identical entries. Pi reads `.pi/mcp.json` only after you grant project trust.
+**MCPConfigFile (Claude Code, VS Code, Grok Build (Cursor), Devin Desktop (Windsurf), Pi):** All servers are written into a dedicated MCP config file under the `"mcpServers"` key. Claude Code and VS Code share the root `.mcp.json` (the portable format VS Code 1.140 recommends, and the only workspace file the VS Code Agent Host reads), so enabling both writes one file with identical entries. Pi reads `.pi/mcp.json` only after you grant project trust.
 
-**Moved locations:** Earlier releases wrote VS Code servers to `.vscode/mcp.json` (`"servers"` key) and Pi servers to `pi.json` (`"mcp"` key, which Pi never read). On the next `squadai apply`, squadai writes the new file first, then removes the servers it owns from the old location. Servers you added yourself stay where they are, and the old file is deleted only when nothing is left in it. Until that apply runs, `squadai verify` fails the `mcp-legacy-migrated` check.
+**Moved locations:** Earlier releases wrote VS Code servers to `.vscode/mcp.json` (`"servers"` key), Pi servers to `pi.json` (`"mcp"` key, which Pi never read) and Devin Desktop (Windsurf) servers to `.windsurf/mcp_config.json`, now `.devin/mcp_config.json`. On the next `squadai apply`, squadai writes the new file first, then removes the servers it owns from the old location. Servers you added yourself stay where they are, and the old file is deleted only when nothing is left in it and SquadAI created it. Until that apply runs, `squadai verify` fails the `mcp-legacy-migrated` check.
 
 ### Selecting MCP Servers
 
@@ -286,7 +286,7 @@ Or edit `project.json`:
 
 ### How apply writes plugins
 
-A plugin declaration delegates installation to the agent. SquadAI writes the declaration into the agent's own config and never downloads plugin content or touches the network during apply.
+SquadAI writes the declaration into the agent's own config and never downloads plugin content or touches the network during apply. Installing is left to the agent.
 
 For `claude_plugin`, `apply` writes into the project's `.claude/settings.json` (enable the `plugins` component):
 
@@ -311,7 +311,13 @@ For `claude_plugin`, `apply` writes into the project's `.claude/settings.json` (
 
 SquadAI owns individual entries, not the two maps. Plugins and marketplaces you add by hand stay as they are, and removing a declaration removes only the entry SquadAI wrote. If you already set a declared plugin to a different value (for example `false`), apply reports a conflict instead of overwriting it.
 
-Claude Code does the rest. It registers a declared marketplace once you accept the folder trust prompt. A plugin stored inside that marketplace loads from there. A plugin whose marketplace entry points at an external source still has to be installed by each user (`claude plugin install <plugin>@<marketplace> --scope project`). To opt out of a project plugin locally, set it to `false` in `.claude/settings.local.json`.
+Declaring a plugin does not install it. Claude Code registers a declared marketplace once you accept the folder trust prompt, but since 2.1.349 interactive sessions do not load an uninstalled plugin from a project's `enabledPlugins`. Each teammate runs this once per plugin:
+
+```bash
+claude plugin install <plugin>@<marketplace> --scope project
+```
+
+`apply` prints those commands when it writes the declarations, and `squadai doctor` lists the ones still missing on your machine. To opt out of a project plugin locally, set it to `false` in `.claude/settings.local.json`.
 
 Other agents have their own plugin systems, and a Claude plugin cannot be loaded by them, so `claude_plugin` declarations write nothing for them. Pi and OpenCode load plugins as packages instead, declared with `install_method: "package"`:
 
@@ -390,7 +396,7 @@ The agents component writes `squadai-manager.md` whenever it is enabled for Clau
 
 Disabling the commands component (`"commands": {"enabled": false}`) makes the next apply delete the command files it wrote, as long as they are unchanged. Edited files and your own commands in `.claude/commands/` stay.
 
-### Cursor
+### Grok Build (Cursor)
 
 | Component | File Path |
 |-----------|-----------|
@@ -414,18 +420,18 @@ Supported components: memory, rules, settings, mcp, agents, skills, plugins.
 
 Supported components: memory, rules, settings, mcp, skills.
 
-### Windsurf
+### Devin Desktop (Windsurf)
 
 | Component | File Path |
 |-----------|-----------|
 | System prompt | `AGENTS.md` (project root) |
 | Team (solo) | `AGENTS.md` (marker block) |
 | Settings | `.windsurf/mcp_config.json` |
-| MCP | `.windsurf/mcp_config.json` `"mcpServers"` key |
+| MCP | `.devin/mcp_config.json` `"mcpServers"` key |
 | Skills | `.agents/skills/<name>/SKILL.md` (shared, see [Installation Layout](#installation-layout)) |
 | Workflows | `.windsurf/workflows/` |
 
-Supported components: memory, rules, settings, mcp, skills, plugins, workflows. Windsurf is the only agent that supports workflow files.
+Supported components: memory, rules, settings, mcp, skills, plugins, workflows. Devin Desktop (Windsurf) is the only agent that supports workflow files.
 
 ---
 
@@ -483,7 +489,7 @@ Skills are written once to `.agents/skills/`, the [Agent Skills](https://agentsk
   ...
 ```
 
-Each skill sits one level below the skills directory, in a folder named after its frontmatter `name`. The asset paths above (`sdd/sdd-spec`) group skills in the SquadAI source and in `skill_scopes`, but the group is not part of the installed path. Claude Code, VS Code Copilot and Windsurf document only `<skills-dir>/<skill-name>/SKILL.md`, and VS Code and Cursor skip a skill whose `name` differs from its folder. A custom skill in `skills` with the same name as an embedded one replaces it.
+Each skill sits one level below the skills directory, in a folder named after its frontmatter `name`. The asset paths above (`sdd/sdd-spec`) group skills in the SquadAI source and in `skill_scopes`, but the group is not part of the installed path. Claude Code, VS Code Copilot and Devin Desktop (Windsurf) document only `<skills-dir>/<skill-name>/SKILL.md`, and VS Code and Grok Build (Cursor) skip a skill whose `name` differs from its folder. A custom skill in `skills` with the same name as an embedded one replaces it.
 
 Every supported agent except Claude Code reads that directory natively, per its docs as of 2026-10-11:
 
@@ -492,9 +498,9 @@ Every supported agent except Claude Code reads that directory natively, per its 
 | Codex | yes (its only project location) | https://learn.chatgpt.com/docs/build-skills |
 | Pi | yes | https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/skills.md |
 | OpenCode | yes | https://opencode.ai/docs/skills/ |
-| Cursor | yes | https://cursor.com/docs/context/skills |
+| Grok Build (Cursor) | yes | https://cursor.com/docs/context/skills |
 | VS Code Copilot | yes | https://code.visualstudio.com/docs/copilot/customization/agent-skills |
-| Windsurf | yes | https://docs.devin.ai/desktop/cascade/skills |
+| Devin Desktop (Windsurf) | yes | https://docs.devin.ai/desktop/cascade/skills |
 | Claude Code | no, reads `.claude/skills` only | https://code.claude.com/docs/en/skills |
 
 When Claude Code is enabled, apply also writes a copy of each skill to `.claude/skills/`. It is a plain copy, not a symlink, so it behaves the same on every OS and in every git checkout. The orchestrator each agent receives points at the directory that agent reads (`{{.SkillsDir}}`).

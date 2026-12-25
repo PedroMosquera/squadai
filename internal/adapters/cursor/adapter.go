@@ -49,12 +49,18 @@ func (a *Adapter) Lane() domain.AdapterLane {
 	return domain.LanePersonal
 }
 
-// Detect checks whether the cursor binary is on PATH and whether
-// the config directory (~/.cursor) exists.
+// Binaries are the commands that mark the agent as installed.
+var Binaries = []string{"cursor", "cursor-agent"}
+
+// Detect checks whether the cursor or cursor-agent binary is on PATH and
+// whether the config directory (~/.cursor) exists. The grok binary is left
+// out: that terminal UI does not use .cursor/agents.
 func (a *Adapter) Detect(_ context.Context, homeDir string) (installed bool, configFound bool, err error) {
-	_, lookErr := a.lookPath("cursor")
-	if lookErr == nil {
-		installed = true
+	for _, bin := range Binaries {
+		if _, lookErr := a.lookPath(bin); lookErr == nil {
+			installed = true
+			break
+		}
 	}
 
 	configDir := ConfigDir(homeDir)

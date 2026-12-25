@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,7 +12,9 @@ import (
 	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/backup"
+	"github.com/PedroMosquera/squadai/internal/components/hooks"
 	"github.com/PedroMosquera/squadai/internal/components/legacyinstructions"
+	"github.com/PedroMosquera/squadai/internal/components/plugins"
 	"github.com/PedroMosquera/squadai/internal/config"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
@@ -190,7 +193,8 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "Apply the planned configuration changes to your project. Creates or updates agent")
 			fmt.Fprintln(stdout, "config files, MCP server settings, skill files, and team definitions for all")
-			fmt.Fprintln(stdout, "detected agents (Claude Code, Cursor, VS Code Copilot, Windsurf, OpenCode).")
+			fmt.Fprintln(stdout, "detected agents (Claude Code, Grok Build (Cursor), VS Code Copilot,")
+			fmt.Fprintln(stdout, "Devin Desktop (Windsurf), OpenCode).")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "All managed files are backed up automatically before any changes are written.")
 			fmt.Fprintln(stdout, "If any step fails, all completed changes are rolled back using the backup.")
@@ -208,7 +212,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			fmt.Fprintln(stdout, "                      cap tokens. include/exclude/adapter_overrides are not enforced yet.")
 			fmt.Fprintln(stdout, "  --max-tokens=N      Budget cap: fit components within N tokens (drops lowest priority first).")
 			fmt.Fprintln(stdout, "                      Defaults to the active profile's max_approx_tokens.")
-			fmt.Fprintln(stdout, "  --fit-model=<name>  Model to use for budget fitting (e.g. claude-sonnet-5-5, gpt-5-mini).")
+			fmt.Fprintln(stdout, "  --fit-model=<name>  Model to use for budget fitting (e.g. claude-sonnet-5-6, gpt-6.2-sol).")
 			fmt.Fprintln(stdout, "                      Defaults to the profile's usage tier, then the standard-tier model.")
 			fmt.Fprintln(stdout, "  --overwrite-unmanaged  Grant blanket consent to overwrite any user-owned key")
 			fmt.Fprintln(stdout, "                         SquadAI would write. Complements --no-review / CI flows;")
@@ -500,6 +504,12 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	if note := agentsMDMigrationNote(report); note != "" {
 		fmt.Fprintln(stdout, note)
 	}
+	if note := codexHookTrustNote(report, projectDir); note != "" {
+		fmt.Fprintln(stdout, note)
+	}
+	if note := claudePluginInstallNote(p.ComponentInstallers()); note != "" {
+		fmt.Fprintln(stdout, note)
+	}
 
 	// Repeats on every apply until hooks are installed. Detection errors are
 	// swallowed so the nudge never fails apply or shows outside a git repo.
@@ -526,4 +536,34 @@ func agentsMDMigrationNote(report *domain.ApplyReport) string {
 		}
 	}
 	return ""
+}
+
+// codexHookTrustNote returns the notice for an apply that changed SquadAI's
+// Codex hooks, or "".
+func codexHookTrustNote(report *domain.ApplyReport, projectDir string) string {
+	path := hooks.CodexHooksPath(projectDir)
+	for _, s := range report.Steps {
+		if s.Status != domain.StepSuccess || s.Action.Action == domain.ActionSkip || s.Action.TargetPath != path {
+			continue
+		}
+		if data, err := os.ReadFile(path); err == nil && bytes.Contains(data, []byte(`"squadai `)) {
+			return "Note: Codex skips new and changed hooks until you trust them. Open /hooks in Codex to review them; each teammate does this once."
+		}
+	}
+	return ""
+}
+
+// claudePluginInstallNote returns the install commands to pass on to teammates
+// for the Claude plugins this apply newly declared, or "".
+func claudePluginInstallNote(installers map[domain.ComponentID]domain.ComponentInstaller) string {
+	installer, ok := installers[domain.ComponentPlugins].(*plugins.Installer)
+	if !ok || len(installer.AddedClaudePlugins()) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("Note: declaring a Claude Code plugin does not install it. You and each teammate must run:")
+	for _, id := range installer.AddedClaudePlugins() {
+		fmt.Fprintf(&b, "\n  claude plugin install %s --scope project", id)
+	}
+	return b.String()
 }

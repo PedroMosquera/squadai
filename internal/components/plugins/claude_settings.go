@@ -3,9 +3,11 @@ package plugins
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -18,7 +20,7 @@ import (
 // (https://code.claude.com/docs/en/settings-reference). Users enable their own
 // plugins and marketplaces in the same maps, so SquadAI owns individual
 // entries, recorded per key in the managed sidecar, never the maps as a whole.
-// Claude Code itself fetches the marketplaces and installs the plugins.
+// Declaring a plugin does not install it: each user runs `claude plugin install`.
 const (
 	keyEnabledPlugins = "enabledPlugins"
 	keyMarketplaces   = "extraKnownMarketplaces"
@@ -27,6 +29,12 @@ const (
 )
 
 var claudeOwnedKeys = []string{keyEnabledPlugins, keyMarketplaces}
+
+// AddedClaudePlugins returns the plugins Apply newly enabled in the project's
+// Claude settings, sorted.
+func (i *Installer) AddedClaudePlugins() []string {
+	return i.addedClaudePlugins
+}
 
 type claudeMerge struct {
 	existing  map[string]any
@@ -45,6 +53,9 @@ func (i *Installer) desiredClaude() (map[string]map[string]any, error) {
 		def := i.plugins[name]
 		if def.InstallMethod != "claude_plugin" || def.PluginID == "" || !i.active(def, domain.AgentClaudeCode) {
 			continue
+		}
+		if !domain.ValidClaudePluginID(def.PluginID) {
+			return nil, fmt.Errorf("plugin %q: plugin_id %q must be <plugin>@<marketplace>, using only letters, digits, '.', '_' and '-'", name, def.PluginID)
 		}
 		plugins[def.PluginID] = true
 		_, market, ok := strings.Cut(def.PluginID, "@")
@@ -97,7 +108,7 @@ func (i *Installer) mergeClaude(path, projectDir string) (claudeMerge, error) {
 			continue
 		}
 
-		merged, conflicts, claimed, _ := fileutil.MergeJSON(current, want, names)
+		merged, conflicts, claimed, _ := fileutil.MergeJSON(current, want, names, nil)
 		for _, c := range conflicts {
 			c.Key = key + "." + c.Key
 			m.conflicts = append(m.conflicts, c)
@@ -170,7 +181,7 @@ func (i *Installer) applyClaudeSettings(action domain.PlannedAction) error {
 	if len(m.conflicts) > 0 {
 		return &domain.ConflictError{TargetPath: action.TargetPath, Conflicts: conflictsToDomain(m.conflicts)}
 	}
-	data, err := marshalSettings(m.doc)
+	data, err := fileutil.MarshalForFile(action.TargetPath, m.doc)
 	if err != nil {
 		return err
 	}
@@ -179,6 +190,13 @@ func (i *Installer) applyClaudeSettings(action domain.PlannedAction) error {
 	}
 	if _, err := fileutil.WriteAtomic(action.TargetPath, data, 0644); err != nil {
 		return fmt.Errorf("write settings: %w", err)
+	}
+	before, _ := m.existing[keyEnabledPlugins].(map[string]any)
+	after, _ := m.doc[keyEnabledPlugins].(map[string]any)
+	for _, id := range slices.Sorted(maps.Keys(after)) {
+		if after[id] == true && before[id] != true {
+			i.addedClaudePlugins = append(i.addedClaudePlugins, id)
+		}
 	}
 	if i.projectDir == "" {
 		return nil
@@ -201,7 +219,7 @@ func (i *Installer) renderClaudeSettings(action domain.PlannedAction) ([]byte, e
 	if err != nil {
 		return nil, err
 	}
-	return marshalSettings(m.doc)
+	return fileutil.MarshalForFile(action.TargetPath, m.doc)
 }
 
 // verifyClaudeSettings reports one result per active claude_plugin
@@ -255,14 +273,6 @@ func toJSONValue(v any) (any, error) {
 	var out any
 	err = json.Unmarshal(data, &out)
 	return out, err
-}
-
-func marshalSettings(doc map[string]any) ([]byte, error) {
-	data, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("marshal settings: %w", err)
-	}
-	return append(data, '\n'), nil
 }
 
 func relToProject(projectDir, path string) string {

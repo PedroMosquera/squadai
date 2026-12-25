@@ -52,7 +52,7 @@ func TestCodexMemoryHooks_StopEntryOnlyWhenCaptureOnStop(t *testing.T) {
 		t.Fatalf("CodexMemoryHooks(true) = %+v, want exactly one Stop entry running %s", got, codexMemoryCommand)
 	}
 	if e := got["Stop"][0].Hooks[0]; e.Timeout <= 0 || e.OnFailure != "" {
-		t.Errorf("Stop entry = %+v, want a timeout and no onFailure, which Codex does not define", e)
+		t.Errorf("Stop entry = %+v, want a timeout and no onFailure, so a failing capture lets the session end", e)
 	}
 }
 

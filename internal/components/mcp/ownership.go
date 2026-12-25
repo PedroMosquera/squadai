@@ -5,8 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
-	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
@@ -104,18 +104,11 @@ func (i *Installer) mergeServers(agent domain.AgentID, path, projectDir string, 
 		return serverMerge{}, err
 	}
 
-	overrideAll := false
-	for _, k := range overrides {
-		switch {
-		case k == rootKey:
-			overrideAll = true
-		case strings.HasPrefix(k, rootKey+"."):
-			owned[strings.TrimPrefix(k, rootKey+".")] = true
-		}
-	}
-	if overrideAll {
-		for n := range desired {
-			owned[n] = true
+	overrideAll := slices.Contains(overrides, rootKey)
+	var consented []string
+	for n := range desired {
+		if overrideAll || slices.Contains(overrides, serverKey(rootKey, n)) {
+			consented = append(consented, n)
 		}
 	}
 
@@ -131,7 +124,7 @@ func (i *Installer) mergeServers(agent domain.AgentID, path, projectDir string, 
 	for n := range owned {
 		ownedList = append(ownedList, n)
 	}
-	merged, conflicts, claimed, err := fileutil.MergeJSON(current, desired, ownedList)
+	merged, conflicts, claimed, err := fileutil.MergeJSON(current, desired, ownedList, consented)
 	if err != nil {
 		return serverMerge{}, err
 	}
@@ -192,7 +185,7 @@ func (i *Installer) applyServers(action domain.PlannedAction) error {
 	if err := os.MkdirAll(filepath.Dir(action.TargetPath), 0755); err != nil {
 		return fmt.Errorf("create config dir: %w", err)
 	}
-	data, err := marshalJSONDoc(m.doc)
+	data, err := fileutil.MarshalForFile(action.TargetPath, m.doc)
 	if err != nil {
 		return err
 	}
@@ -217,5 +210,5 @@ func (i *Installer) renderServersContent(action domain.PlannedAction) ([]byte, e
 	if err != nil {
 		return nil, err
 	}
-	return marshalJSONDoc(m.doc)
+	return fileutil.MarshalForFile(action.TargetPath, m.doc)
 }

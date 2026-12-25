@@ -49,25 +49,44 @@ func (a *Adapter) Lane() domain.AdapterLane {
 	return domain.LanePersonal
 }
 
-// Detect checks whether the windsurf binary is on PATH and whether
-// the config directory (~/.codeium/windsurf) exists.
+// Binaries are the commands that mark the agent as installed.
+var Binaries = []string{"windsurf", "devin-desktop", "devin"}
+
+// Detect checks whether a Devin Desktop or Devin CLI binary is on PATH and
+// whether either config directory exists.
 func (a *Adapter) Detect(_ context.Context, homeDir string) (installed bool, configFound bool, err error) {
-	_, lookErr := a.lookPath("windsurf")
-	if lookErr == nil {
-		installed = true
+	for _, bin := range Binaries {
+		if _, lookErr := a.lookPath(bin); lookErr == nil {
+			installed = true
+			break
+		}
 	}
 
-	configDir := ConfigDir(homeDir)
-	info, statErr := a.statPath(configDir)
-	if statErr != nil {
-		if os.IsNotExist(statErr) {
-			return installed, false, nil
-		}
+	codeium, codeiumErr := a.dirExists(ConfigDir(homeDir))
+	devin, devinErr := a.dirExists(devinConfigDir(homeDir, runtime.GOOS))
+	configFound = codeium || devin
+
+	// The Devin directory is the secondary signal: failing to stat it must not
+	// discard a binary found on PATH.
+	statErr := codeiumErr
+	if statErr == nil && !installed {
+		statErr = devinErr
+	}
+	if statErr != nil && !configFound {
 		return false, false, statErr
 	}
-	configFound = info.IsDir()
-
 	return installed, configFound, nil
+}
+
+func (a *Adapter) dirExists(path string) (bool, error) {
+	info, err := a.statPath(path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return info.IsDir(), nil
 }
 
 // GlobalConfigDir returns ~/.codeium/windsurf.
@@ -176,12 +195,18 @@ func (a *Adapter) WorkflowsDir(projectDir string) string {
 // MCPRootKey returns "mcpServers" — Windsurf uses the standard mcpServers key.
 func (a *Adapter) MCPRootKey() string { return "mcpServers" }
 
-// MCPURLKey returns "serverUrl" — Windsurf uses a non-standard URL key.
-func (a *Adapter) MCPURLKey() string { return "serverUrl" }
+// MCPURLKey returns "url", the server address key of the project file.
+func (a *Adapter) MCPURLKey() string { return "url" }
 
-// MCPConfigPath returns <projectDir>/.windsurf/mcp_config.json.
+// MCPConfigPath returns <projectDir>/.devin/mcp_config.json
+// (https://docs.devin.ai/cli/extensibility/mcp/configuration).
 func (a *Adapter) MCPConfigPath(projectDir string) string {
-	return filepath.Join(projectDir, ".windsurf", "mcp_config.json")
+	return filepath.Join(projectDir, ".devin", "mcp_config.json")
+}
+
+// LegacyMCPConfig returns where squadai wrote project servers before .devin/.
+func (a *Adapter) LegacyMCPConfig(projectDir string) (path, rootKey string) {
+	return filepath.Join(projectDir, ".windsurf", "mcp_config.json"), "mcpServers"
 }
 
 // MCPCommandStyle returns "split" — Windsurf uses command + args.
@@ -213,4 +238,14 @@ func configDir(homeDir, goos string) string {
 		return paths.UserConfigDir(homeDir, goos, "Windsurf")
 	}
 	return filepath.Join(homeDir, ".codeium", "windsurf")
+}
+
+func devinConfigDir(homeDir, goos string) string {
+	if goos != "windows" {
+		return filepath.Join(homeDir, ".config", "devin")
+	}
+	if appData := os.Getenv("APPDATA"); appData != "" {
+		return filepath.Join(appData, "devin")
+	}
+	return filepath.Join(homeDir, "AppData", "Roaming", "devin")
 }

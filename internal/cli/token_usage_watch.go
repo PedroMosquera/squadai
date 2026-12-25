@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/PedroMosquera/squadai/internal/tokenprofile/session"
@@ -41,6 +42,7 @@ func watchKeyOf(agg *session.Aggregation) watchKey {
 func runTokenUsageWatch(ctx context.Context, stdout io.Writer, aggregate func() (*session.Aggregation, error), interval time.Duration, isTTY bool) error {
 	startTokens := -1
 	var last *watchKey
+	var warned []string
 
 	tick := func() {
 		agg, err := aggregate()
@@ -48,6 +50,12 @@ func runTokenUsageWatch(ctx context.Context, stdout io.Writer, aggregate func() 
 			fmt.Fprintf(stdout, "warning: aggregate failed: %v\n", err)
 			return
 		}
+		if !isTTY && !slices.Equal(agg.Warnings, warned) {
+			for _, warning := range agg.Warnings {
+				fmt.Fprintf(stdout, "warning: %s\n", warning)
+			}
+		}
+		warned = agg.Warnings
 		key := watchKeyOf(agg)
 		if last != nil && *last == key {
 			return

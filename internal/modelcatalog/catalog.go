@@ -2,9 +2,8 @@
 // pricing, context windows, tokenizer encodings, and per-adapter tier
 // defaults. The embedded catalog (internal/assets/models/models.json) can be
 // layered with user (~/.squadai/models.json) and project (.squadai/models.json)
-// overrides. Lookups are exact-match first, then longest-prefix, which avoids
-// the classic HasPrefix trap where e.g. "claude-sonnet-4-6" would match a
-// legacy "claude-sonnet-4" row.
+// overrides. Lookups match an exact ID or a snapshot of one; anything else is
+// unknown.
 package modelcatalog
 
 import (
@@ -44,6 +43,19 @@ type Model struct {
 	Encoding             string   `json:"encoding,omitempty"`
 	Aliases              []string `json:"aliases,omitempty"`
 	Legacy               bool     `json:"legacy,omitempty"`
+	// Retires is the date (YYYY-MM-DD) the provider shuts the model down on
+	// its own API. Resellers such as Bedrock keep their own schedules.
+	Retires     string       `json:"retires,omitempty"`
+	LongContext *LongContext `json:"long_context,omitempty"`
+}
+
+// LongContext is the rate for a whole request whose prompt (input, cache
+// reads and cache writes together) is over OverTokens. Cache multipliers
+// apply to this input rate too.
+type LongContext struct {
+	OverTokens    int     `json:"over_tokens"`
+	InputPerMTok  float64 `json:"input_per_mtok"`
+	OutputPerMTok float64 `json:"output_per_mtok"`
 }
 
 // EncodingPrefix maps a model-name prefix to a tokenizer encoding name.
@@ -114,6 +126,14 @@ func Validate(f *File) error {
 		}
 		if m.ContextWindow < 0 || m.MaxOutput < 0 {
 			return fmt.Errorf("models catalog: model %q has negative context/output window", id)
+		}
+		if m.Retires != "" {
+			if _, err := time.Parse("2006-01-02", m.Retires); err != nil {
+				return fmt.Errorf("models catalog: model %q has invalid retires date %q (expected YYYY-MM-DD)", id, m.Retires)
+			}
+		}
+		if lc := m.LongContext; lc != nil && (lc.OverTokens <= 0 || lc.InputPerMTok < 0 || lc.OutputPerMTok < 0) {
+			return fmt.Errorf("models catalog: model %q has an invalid long_context entry", id)
 		}
 	}
 	for _, ep := range f.EncodingPrefixes {

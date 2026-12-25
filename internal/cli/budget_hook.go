@@ -38,8 +38,8 @@ type budgetHookInput struct {
 // Every other failure exits 1, which Claude Code treats as non-blocking
 // unless the entry sets onFailure "block". Under codex, ask acts as warn, and
 // usage comes from ccusage; without it the hook allows and warns once per
-// session. Otherwise it reads only the project config and the last 24h of
-// local transcripts; no network.
+// session. Otherwise it reads only the project config and local transcripts, as
+// far back as the set budgets need; no network.
 func RunBudgetHook(args []string, stdin io.Reader, stdout io.Writer) error {
 	event, harness := "", "claude"
 	for i := 0; i < len(args); i++ {
@@ -97,10 +97,7 @@ func RunBudgetHook(args []string, stdin io.Reader, stdout io.Writer) error {
 		return nil
 	}
 
-	daily, err := harnessUsage(harness, homeDir, projectDir, in)
-	if err != nil {
-		return fmt.Errorf("budget-hook: aggregate usage: %w", err)
-	}
+	daily := harnessUsage(harness, homeDir, projectDir, usage, in)
 	if daily == nil {
 		return warnNoUsageSourceOnce(stdout, harness, in.SessionID)
 	}

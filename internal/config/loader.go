@@ -1,11 +1,16 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"unicode"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
@@ -97,6 +102,17 @@ func LoadProject(projectDir string) (*domain.ProjectConfig, error) {
 		}
 	}
 
+	values := []string{string(cfg.Methodology), string(cfg.Preset), cfg.Context.DefaultProfile, cfg.Rules.TeamStandardsFile, cfg.Meta.Language}
+	for _, p := range cfg.Plugins {
+		values = append(values, p.Package)
+	}
+	for _, p := range cfg.Models.Profiles {
+		values = slices.AppendSeq(values, maps.Values(p.Adapters))
+	}
+	if err := refuseControlCharacters(path, data, values...); err != nil {
+		return nil, err
+	}
+
 	return &cfg, nil
 }
 
@@ -133,6 +149,14 @@ func LoadPolicy(projectDir string) (*domain.PolicyConfig, error) {
 		}
 	}
 
+	values := []string{string(cfg.Mode), cfg.Required.Rules.TeamStandardsFile}
+	for _, p := range cfg.Required.Plugins {
+		values = append(values, p.Package)
+	}
+	if err := refuseControlCharacters(path, data, values...); err != nil {
+		return nil, err
+	}
+
 	return &cfg, nil
 }
 
@@ -149,4 +173,45 @@ func WriteJSON(path string, v interface{}) error {
 
 	_, err = fileutil.WriteAtomic(path, append(data, '\n'), 0644)
 	return err
+}
+
+// refuseControlCharacters returns an error when a JSON object key in data, or one
+// of values, contains a control character. Commands print these as they are and
+// the file can come from a cloned repository, so a line break in one could pass
+// for SquadAI's own output. Other values may span lines, as prompts do.
+func refuseControlCharacters(path string, data []byte, values ...string) error {
+	names := values
+	dec := json.NewDecoder(bytes.NewReader(data))
+	// Decoding into a map would drop the first of two equal keys, whose
+	// content the typed config keeps.
+	var collectKeys func() error
+	collectKeys = func() error {
+		open, err := dec.Token()
+		if err != nil || (open != json.Delim('{') && open != json.Delim('[')) {
+			return err
+		}
+		for dec.More() {
+			if open == json.Delim('{') {
+				key, err := dec.Token()
+				if err != nil {
+					return err
+				}
+				names = append(names, key.(string))
+			}
+			if err := collectKeys(); err != nil {
+				return err
+			}
+		}
+		_, err = dec.Token()
+		return err
+	}
+	if err := collectKeys(); err != nil {
+		return err
+	}
+	for _, name := range names {
+		if strings.ContainsFunc(name, unicode.IsControl) {
+			return fmt.Errorf("%w: %s: %q contains a control character", domain.ErrInvalidConfig, path, name)
+		}
+	}
+	return nil
 }

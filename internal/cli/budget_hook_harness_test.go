@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/PedroMosquera/squadai/internal/components/hooks"
+	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
 	"github.com/PedroMosquera/squadai/internal/tokenprofile/session"
 )
@@ -216,5 +218,34 @@ func TestBudgetHook_CodexWithoutUsageSourceAllowsAndWarnsOnce(t *testing.T) {
 	stdout, code, err = runHarnessHook(t, "codex", "UserPromptSubmit", codexPayload(project))
 	if code != exitcode.OK || stdout != "" {
 		t.Errorf("second event: code %d (%v) stdout %q, want a silent allow", code, err, stdout)
+	}
+}
+
+// The npm ccusage bin is a launcher whose native child inherits its stdout.
+func TestBudgetHook_CodexCcusageChildHoldingStdoutDoesNotOutliveTimeout(t *testing.T) {
+	_, project := seedUsageProject(t, map[string]any{"daily_token_budget": 1000, "enforcement": "block"})
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "ccusage"), []byte("#!/bin/sh\n/bin/sleep 6 &\nwait\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	timeout := ccusageTimeout
+	ccusageTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { ccusageTimeout = timeout })
+
+	start := time.Now()
+	_, code, err := runHarnessHook(t, "codex", "PreToolUse", codexPayload(project))
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Errorf("hook took %v with a %v ccusage timeout", elapsed, ccusageTimeout)
+	}
+	if code != 0 || err != nil {
+		t.Errorf("code %d (%v), want the call allowed", code, err)
+	}
+}
+
+func TestCcusageTimeoutLeavesHalfTheHookTimeout_AC_1(t *testing.T) {
+	entry := hooks.CodexBudgetHooks(domain.UsageConfig{DailyTokenBudget: 1, Enforcement: "block"})["PreToolUse"][0].Hooks[0]
+	if hook := time.Duration(entry.Timeout) * time.Second; 2*ccusageTimeout > hook {
+		t.Errorf("ccusage may take %v of the hook's %v, after which Codex refuses the call", ccusageTimeout, hook)
 	}
 }

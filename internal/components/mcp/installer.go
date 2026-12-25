@@ -37,7 +37,8 @@ type agentMCPConfig struct {
 }
 
 // legacyMCPConfigurer is the optional adapter capability for adapters whose
-// MCP target moved (VS Code: .vscode/mcp.json, Pi: pi.json). The installer
+// MCP target moved (VS Code: .vscode/mcp.json, Pi: pi.json, Windsurf:
+// .windsurf/mcp_config.json). The installer
 // moves squadai-owned servers out of the old location; servers the user added
 // there stay put.
 type legacyMCPConfigurer interface {
@@ -654,10 +655,14 @@ func (i *Installer) RenderContent(action domain.PlannedAction) ([]byte, error) {
 	}
 	if strings.HasPrefix(action.Description, legacyPrefix) {
 		doc, err := i.legacyRemainder(action.Agent)
-		if err != nil || len(doc) == 0 {
+		if err != nil || doc == nil {
 			return nil, err
 		}
-		return marshalJSONDoc(doc)
+		remove, err := i.removesLegacyFile(action.Agent, doc)
+		if err != nil || remove {
+			return nil, err
+		}
+		return fileutil.MarshalForFile(action.TargetPath, doc)
 	}
 	return i.renderServersContent(action)
 }
@@ -673,7 +678,7 @@ func (i *Installer) RenderContent(action domain.PlannedAction) ([]byte, error) {
 //	VS Code:     command=split, env="env",         type="http" iff URL set (must match Claude: shared .mcp.json)
 //	Pi:          command=split, env="env",         type="http" iff URL set
 //	Cursor:      command=split, env="env",         type omitted
-//	Windsurf:    command=split, env="env",         type omitted (URL key="serverUrl")
+//	Windsurf:    command=split, env="env",         type omitted
 func (i *Installer) serverToMap(def domain.MCPServerDef, agent domain.AgentID) map[string]interface{} {
 	cfg := i.agentConfigs[agent]
 	m := make(map[string]interface{})

@@ -68,8 +68,9 @@ func codexHookCommands(t *testing.T, project string) map[string][]string {
 	for ev, groups := range doc.Hooks {
 		for _, g := range groups {
 			for _, h := range g.Hooks {
-				if h.OnFailure != "" {
-					t.Errorf("%s %q carries onFailure, which Codex does not define", ev, h.Command)
+				blockable := ev != "Stop" && strings.HasPrefix(h.Command, "squadai budget-hook ")
+				if h.OnFailure != "" && (!blockable || h.OnFailure != "block") {
+					t.Errorf("%s %q carries onFailure %q", ev, h.Command, h.OnFailure)
 				}
 				out[ev] = append(out[ev], h.Command)
 			}
@@ -156,5 +157,29 @@ func TestRunApply_EnforcementUnsetInstallsNoCodexOrPiEnforcement(t *testing.T) {
 	}
 	if data := readFile(t, filepath.Join(project, ".pi", "extensions", "squadai-budget.ts")); data != "" {
 		t.Errorf("pi extension written with enforcement unset")
+	}
+}
+
+func TestRunApply_SaysWhenCodexMustTrustHooksAgain_AC_1(t *testing.T) {
+	project := setupCodexPiProject(t)
+	setBudgetUsage(t, project, map[string]any{"daily_token_budget": 1000, "enforcement": "warn"})
+	const note = "Open /hooks in Codex"
+	if out := runApplyOutput(t); !strings.Contains(out, note) {
+		t.Errorf("new hooks: no trust note in:\n%s", out)
+	}
+	if out := runApplyOutput(t); strings.Contains(out, note) {
+		t.Errorf("nothing changed, yet the note is there:\n%s", out)
+	}
+	setBudgetUsage(t, project, map[string]any{"daily_token_budget": 1000, "enforcement": "block"})
+	if out := runApplyOutput(t); !strings.Contains(out, note) {
+		t.Errorf("changed hooks: no trust note in:\n%s", out)
+	}
+	if err := os.WriteFile(filepath.Join(project, ".codex", "hooks.json"), []byte(userCodexHooks), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runApplyOutput(t)
+	setBudgetUsage(t, project, map[string]any{"daily_token_budget": 1000, "enforcement": "off"})
+	if out := runApplyOutput(t); strings.Contains(out, note) {
+		t.Errorf("only user hooks are left, yet the note is there:\n%s", out)
 	}
 }

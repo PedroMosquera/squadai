@@ -366,7 +366,7 @@ func schemaAgentDef() map[string]any {
 			"skills":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 			"max_turns":   map[string]any{"type": "integer"},
 			"memory":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-			"effort":      map[string]any{"type": "string", "enum": []string{"low", "normal", "high"}},
+			"effort":      map[string]any{"type": "string", "enum": []string{"low", "medium", "high", "xhigh", "max", "normal"}},
 			"permission":  map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
 		},
 	}

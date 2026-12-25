@@ -48,7 +48,7 @@ Core types and interfaces with no filesystem dependencies. Defines:
 - **AgentID**: `opencode`, `claude-code`, `vscode-copilot`, `cursor`, `windsurf`, `pi`, `codex`
 - **AdapterLane** — `team` (required) or `personal` (optional)
 - **Methodology** — `tdd`, `sdd`, `conventional`
-- **DelegationStrategy**: `native` (OpenCode, Claude Code, Cursor, Pi), `solo` (VS Code, Windsurf, Codex); `prompt` is defined but no shipped adapter uses it
+- **DelegationStrategy**: `native` (OpenCode, Claude Code, Grok Build (Cursor), Pi), `solo` (VS Code, Devin Desktop (Windsurf), Codex); `prompt` is defined but no shipped adapter uses it
 - **ComponentID** — `memory`, `rules`, `settings`, `mcp`, `agents`, `skills`, `commands`, `plugins`, `workflows`
 - **OperationalMode** — `team`, `personal` (`hybrid` is a deprecated alias, resolved at load time)
 - **PlannedAction** — a single step the planner produces
