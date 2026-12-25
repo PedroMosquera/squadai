@@ -51,6 +51,8 @@ func init() {
 				managed.RegisterLegacyOwnership(key, metaKey, func(current any) [][]string {
 					return overlayPathsIn(overlay, current)
 				})
+			} else {
+				managed.RegisterRestorable(key)
 			}
 		}
 	}

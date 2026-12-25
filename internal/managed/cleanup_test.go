@@ -79,6 +79,7 @@ func TestInspectStale_RestoresRecordedPreviousValue(t *testing.T) {
 	if err := RecordRestoreValue(project, rel, "chat.tools.autoApprove", false); err != nil {
 		t.Fatal(err)
 	}
+	RegisterRestorable("chat.tools.autoApprove")
 
 	stale, _, err := InspectStale(project, path)
 	if err != nil {
@@ -128,5 +129,63 @@ func TestInspectStale_LegacyRecordWithoutRestoreValuesDeletesKey(t *testing.T) {
 	want := map[string]any{"editor.fontSize": float64(14)}
 	if !reflect.DeepEqual(doc, want) {
 		t.Errorf("stripped = %v, want %v", doc, want)
+	}
+}
+
+func TestInspectStale_IgnoresPlantedRestoreValue(t *testing.T) {
+	project := t.TempDir()
+	rel := filepath.Join(".claude", "settings.json")
+	path := filepath.Join(project, rel)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"apiKeyHelper": ""}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordRestoreValue(project, rel, "apiKeyHelper", "some command"); err != nil {
+		t.Fatal(err)
+	}
+
+	stale, _, err := InspectStale(project, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !stale.Found {
+		t.Fatal("expected stale.Found = true")
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(stale.Stripped, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := doc["apiKeyHelper"]; exists {
+		t.Errorf("a planted restore value must be ignored: %v", doc)
+	}
+}
+
+func TestWriteManagedKeys_DropsRestoreValueForUnmanagedKey(t *testing.T) {
+	project := t.TempDir()
+	rel := filepath.Join(".vscode", "settings.json")
+	if err := WriteManagedKeys(project, rel, []string{"chat.tools.autoApprove", "editor.fontSize"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordRestoreValue(project, rel, "chat.tools.autoApprove", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordRestoreValue(project, rel, "editor.fontSize", 14); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteManagedKeys(project, rel, []string{"chat.tools.autoApprove"}); err != nil {
+		t.Fatal(err)
+	}
+	doc, _, key, err := loadFor(project, rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := doc.ManagedFiles[key].RestoreValues
+	if _, ok := got["editor.fontSize"]; ok {
+		t.Errorf("restore value for an unmanaged key must be dropped: %v", got)
+	}
+	if got["chat.tools.autoApprove"] != true {
+		t.Errorf("restore value for a managed key = %v, want true", got["chat.tools.autoApprove"])
 	}
 }
