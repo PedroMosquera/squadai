@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
-	"strings"
 	"sync"
 
 	"github.com/PedroMosquera/squadai/internal/fileutil"
@@ -33,6 +32,12 @@ type sidecarDoc struct {
 	Scope        string                      `json:"scope,omitempty"`
 	ManagedFiles map[string]managedFileEntry `json:"managed_files"`
 	CreatedFiles []string                    `json:"created_files,omitempty"`
+	// Contents holds a digest of each file SquadAI writes as a whole, as it
+	// last wrote it, so a later change by the user can be told apart.
+	Contents map[string]string `json:"contents,omitempty"`
+	// PersonalTools are the tools that someone applied with although the
+	// project does not mention them.
+	PersonalTools []string `json:"personal_tools,omitempty"`
 }
 
 // managedFileEntry tracks which keys are managed for a single config file.
@@ -262,7 +267,7 @@ func locate(projectRoot, path string) (file, key string, err error) {
 }
 
 func insideProject(rel string) bool {
-	return !filepath.IsAbs(rel) && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return filepath.IsLocal(filepath.FromSlash(rel))
 }
 
 // loadFor reads the sidecar that records path; file and key are where a
@@ -299,6 +304,11 @@ func readSidecar(projectRoot string) (sidecarDoc, error) {
 	for f := range doc.ManagedFiles {
 		if !insideProject(f) {
 			delete(doc.ManagedFiles, f)
+		}
+	}
+	for f := range doc.Contents {
+		if !insideProject(f) {
+			delete(doc.Contents, f)
 		}
 	}
 	return doc, nil
@@ -346,7 +356,8 @@ func TrackCreatedFile(projectRoot, relPath string) error {
 	return writeDoc(file, doc)
 }
 
-// UntrackCreatedFile removes relPath from the created-files list.
+// UntrackCreatedFile removes relPath from the created-files list, with the
+// record of its content.
 // No-op if not present.
 func UntrackCreatedFile(projectRoot, relPath string) error {
 	mu.Lock()
@@ -363,10 +374,12 @@ func UntrackCreatedFile(projectRoot, relPath string) error {
 			filtered = append(filtered, f)
 		}
 	}
-	if len(filtered) == len(doc.CreatedFiles) {
+	_, hasContent := doc.Contents[relPath]
+	if len(filtered) == len(doc.CreatedFiles) && !hasContent {
 		return nil // not present, no-op
 	}
 	doc.CreatedFiles = filtered
+	delete(doc.Contents, relPath)
 
 	return writeDoc(file, doc)
 }

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/PedroMosquera/squadai/internal/cleanup"
 	"github.com/PedroMosquera/squadai/internal/components/agents"
 	"github.com/PedroMosquera/squadai/internal/components/copilot"
 	"github.com/PedroMosquera/squadai/internal/domain"
@@ -145,7 +146,7 @@ func (i *Installer) pending(adapter domain.Adapter, homeDir, projectDir string) 
 	fm := legacyFrontmatter(adapter)
 	var out []legacyFile
 	for _, path := range LegacyFiles(adapter, homeDir, projectDir) {
-		if path == "" || current[path] {
+		if path == "" || current[path] || cleanup.LeadsOutside(projectDir, path) {
 			continue
 		}
 		stale, exists, err := i.inspect(path, fm)

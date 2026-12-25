@@ -1,0 +1,377 @@
+// Package cleanup decides what may go when a part of the setup is no longer
+// wanted. The plan, apply and remove all ask it, so that what the review shows
+// is what happens.
+package cleanup
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+
+	"github.com/PedroMosquera/squadai/internal/components/agents"
+	"github.com/PedroMosquera/squadai/internal/components/hooks"
+	"github.com/PedroMosquera/squadai/internal/components/skills"
+	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/fileutil"
+	"github.com/PedroMosquera/squadai/internal/managed"
+	"github.com/PedroMosquera/squadai/internal/marker"
+	"github.com/PedroMosquera/squadai/internal/scan"
+)
+
+// Kind says what taking SquadAI's content out of a file does to the file.
+type Kind int
+
+const (
+	// None means that the file is missing or holds nothing on record.
+	None Kind = iota
+	Strip
+	Delete
+	// Keep means that SquadAI wrote the file, but it holds something of the
+	// user's.
+	Keep
+	// Unsure means that SquadAI created the file, but an older version did not
+	// record its content.
+	Unsure
+)
+
+// Why a file stays although SquadAI wrote it.
+const (
+	Changed      = "you changed it after SquadAI wrote it"
+	Instructions = "it holds project instructions from /squadai-init"
+	NoRecord     = "an older version did not record its content, so it may hold changes of yours"
+	NotPlainJSON = "it is not plain JSON, so SquadAI cannot take its entries out"
+	Unreadable   = "it cannot be read"
+)
+
+// Removal is the outcome for one file. Content is what is left without
+// SquadAI's content, Why explains Keep and Unsure.
+type Removal struct {
+	Kind    Kind
+	Content []byte
+	Why     string
+}
+
+// Inspect works out what taking SquadAI's content out of the file at path
+// does, and writes nothing. parts limits it to the named marker sections or
+// top-level JSON keys.
+func Inspect(projectDir, path string, parts ...string) (Removal, error) {
+	return inspect(projectDir, path, false, parts)
+}
+
+// InspectAll is Inspect for a user who wants to be rid of SquadAI. It also
+// takes out project instructions and files that an older version left no record
+// of.
+func InspectAll(projectDir, path string) (Removal, error) {
+	return inspect(projectDir, path, true, nil)
+}
+
+func inspect(projectDir, path string, all bool, parts []string) (Removal, error) {
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		return Removal{}, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Removal{Kind: Keep, Why: Unreadable}, nil
+	}
+	if LeadsOutside(projectDir, path) {
+		return Removal{}, nil
+	}
+	if component := WholeFileComponent(projectDir, path); component != "" && len(parts) == 0 {
+		return inspectWhole(projectDir, path, component, data, all)
+	}
+	isJSON := strings.EqualFold(filepath.Ext(path), ".json")
+	if !all && len(parts) == 0 && !isJSON && HasInstructions(string(data)) {
+		parts = slices.DeleteFunc(marker.SectionIDs(string(data)), func(id string) bool { return id == agents.RefinementSectionID })
+		if len(parts) == 0 {
+			return Removal{Kind: Keep, Why: Instructions}, nil
+		}
+	}
+
+	stale, _, err := managed.InspectStaleParts(projectDir, path, parts...)
+	if err != nil {
+		return Removal{}, err
+	}
+	if stale.Unreadable {
+		return Removal{Kind: Keep, Why: NotPlainJSON}, nil
+	}
+	content, found, empty := stale.Stripped, stale.Found, stale.OnlySquadAI
+	if len(parts) == 0 && isJSON {
+		if hidesHooks(data) {
+			return Removal{Kind: Keep, Why: NotPlainJSON}, nil
+		}
+		if content, found, empty, err = stripHooks(data, stale); err != nil {
+			return Removal{}, fmt.Errorf("read %s: %w", path, err)
+		}
+	}
+	switch {
+	case !found:
+		return Removal{}, nil
+	case empty && stale.Created:
+		return Removal{Kind: Delete, Content: content}, nil
+	}
+	return Removal{Kind: Strip, Content: content}, nil
+}
+
+// stripHooks also takes out SquadAI's hooks, which are not on record: their
+// command tells them apart.
+func stripHooks(data []byte, stale managed.StaleContent) (content []byte, found, empty bool, err error) {
+	var doc map[string]any
+	if json.Unmarshal(stale.Stripped, &doc) != nil || doc == nil || !hooks.StripOwned(doc) {
+		return stale.Stripped, stale.Found, stale.OnlySquadAI, nil
+	}
+	content, err = fileutil.ReadKeyOrder(data).Marshal(doc)
+	return content, true, len(doc) == 0, err
+}
+
+// hidesHooks reports whether data holds hooks of SquadAI's that cannot be taken
+// out, because it is not a plain JSON object.
+func hidesHooks(data []byte) bool {
+	var doc map[string]any
+	return hooks.MentionsOwned(data) && json.Unmarshal(data, &doc) != nil
+}
+
+func inspectWhole(projectDir, path string, component domain.ComponentID, data []byte, all bool) (Removal, error) {
+	record, err := Lookup(projectDir, path, data)
+	if err != nil {
+		return Removal{}, err
+	}
+	switch {
+	case record.Known && !record.Same:
+		return Removal{Kind: Keep, Why: Changed}, nil
+	case !record.Same && !record.Created:
+		return Removal{}, nil
+	case all:
+		return Removal{Kind: Delete}, nil
+	case component == domain.ComponentAgents && HasInstructions(string(data)):
+		return Removal{Kind: Keep, Why: Instructions}, nil
+	case !record.Same:
+		return Removal{Kind: Unsure, Why: NoRecord}, nil
+	}
+	return Removal{Kind: Delete}, nil
+}
+
+// Lookup returns what is on record about a file that SquadAI writes as a
+// whole, whose present content is data.
+func Lookup(projectDir, path string, data []byte) (managed.ContentRecord, error) {
+	return managed.CompareContent(projectDir, path, squadAIText(WholeFileComponent(projectDir, path), data))
+}
+
+// HasInstructions reports whether /squadai-init wrote project instructions
+// into text. They exist nowhere else.
+func HasInstructions(text string) bool {
+	written := strings.TrimSpace(marker.ExtractSection(text, agents.RefinementSectionID))
+	return written != "" && written != agents.RefinementPlaceholder
+}
+
+// squadAIText returns data without the project instructions of a role file,
+// which change without SquadAI and are not an edit by the user either.
+func squadAIText(component domain.ComponentID, data []byte) []byte {
+	if component != domain.ComponentAgents || !marker.HasSection(string(data), agents.RefinementSectionID) {
+		return data
+	}
+	return []byte(marker.InjectSection(string(data), agents.RefinementSectionID, agents.RefinementPlaceholder))
+}
+
+// Apply does what Inspect says for the file as it is now, which may differ
+// from when the plan was shown.
+func Apply(projectDir string, action domain.PlannedAction) error {
+	path, parts := action.TargetPath, action.Parts
+	removal, err := Inspect(projectDir, path, parts...)
+	if err != nil {
+		return err
+	}
+	if removal.Kind == Unsure && action.Digest != "" {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("read %s: %w", path, err)
+		}
+		if managed.Digest(data) == action.Digest {
+			removal.Kind = Delete
+		}
+	}
+	switch removal.Kind {
+	case Delete:
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove %s: %w", path, err)
+		}
+		PruneEmptyParents(path, projectDir)
+	case Strip:
+		info, err := os.Stat(path)
+		if err != nil {
+			return fmt.Errorf("stat %s: %w", path, err)
+		}
+		if _, err := fileutil.WriteAtomic(path, removal.Content, info.Mode().Perm()); err != nil {
+			return fmt.Errorf("strip %s: %w", path, err)
+		}
+		if len(parts) > 0 && strings.EqualFold(filepath.Ext(path), ".json") {
+			return managed.ForgetKeys(projectDir, path, parts...)
+		}
+		if len(marker.SectionIDs(string(removal.Content))) > 0 {
+			return nil
+		}
+	default:
+		return nil
+	}
+	return managed.ForgetFile(projectDir, path)
+}
+
+// Record remembers the files among the targets of actions that SquadAI writes
+// as a whole, as they are now, and forgets older names of theirs. Call it right
+// after the actions. A file that was right already and is not on record may be
+// the user's, so it stays off the record.
+func Record(projectDir string, actions []domain.PlannedAction) error {
+	recorded, err := managed.ListRecordedFiles(projectDir)
+	if err != nil {
+		return err
+	}
+	onRecord := make(map[string]bool)
+	for _, rel := range recorded {
+		onRecord[filepath.Join(projectDir, rel)] = true
+	}
+	contents := make(map[string][]byte)
+	for _, a := range actions {
+		path := a.TargetPath
+		component := WholeFileComponent(projectDir, path)
+		if component == "" || a.Action == domain.ActionSkip && !onRecord[path] {
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("read %s: %w", path, err)
+		}
+		contents[path] = squadAIText(component, data)
+	}
+	if err := managed.RecordContents(projectDir, contents); err != nil {
+		return err
+	}
+	return forgetOtherNames(projectDir, slices.Collect(maps.Keys(contents)))
+}
+
+// forgetOtherNames drops what is on record under any other name that leads to
+// one of the files at paths. It describes a content that is gone.
+func forgetOtherNames(projectDir string, paths []string) error {
+	recorded, err := managed.ListRecordedFiles(projectDir)
+	if err != nil {
+		return err
+	}
+	var written []Entry
+	for _, path := range paths {
+		if e, ok := EntryOf(path); ok {
+			written = append(written, e)
+		}
+	}
+	for _, rel := range recorded {
+		path := filepath.Join(projectDir, rel)
+		e, ok := EntryOf(path)
+		if !ok || slices.Contains(paths, path) || !slices.ContainsFunc(written, e.Same) {
+			continue
+		}
+		if err := managed.ForgetFile(projectDir, path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Entry identifies one name in one folder on disk, however a path spells it.
+type Entry struct {
+	name         string
+	file, folder os.FileInfo
+}
+
+// EntryOf returns the entry that path leads to, and false when there is none.
+func EntryOf(path string) (Entry, bool) {
+	file, err := os.Lstat(path)
+	if err != nil {
+		return Entry{}, false
+	}
+	folder, err := os.Stat(filepath.Dir(path))
+	return Entry{name: filepath.Base(path), file: file, folder: folder}, err == nil
+}
+
+// Same reports whether deleting one entry deletes the other: through a linked
+// folder, or a name in another case where the file system ignores case.
+func (e Entry) Same(other Entry) bool {
+	return strings.EqualFold(e.name, other.name) && os.SameFile(e.file, other.file) && os.SameFile(e.folder, other.folder)
+}
+
+// PruneEmptyParents removes the empty directories above path, stopping at the
+// first one that still holds something and never leaving projectDir.
+func PruneEmptyParents(path, projectDir string) {
+	if projectDir == "" {
+		return
+	}
+	for dir := filepath.Dir(path); inside(projectDir, dir); dir = filepath.Dir(dir) {
+		// Removing a link to a folder works even when the folder is full.
+		if info, err := os.Lstat(dir); err != nil || !info.IsDir() || os.Remove(dir) != nil {
+			return
+		}
+	}
+}
+
+// LeadsOutside reports whether path names an existing file of the project that
+// is really somewhere else, through a symbolic link. The record of what SquadAI
+// wrote comes with the repository, so it must not decide about such a file.
+func LeadsOutside(projectDir, path string) bool {
+	if projectDir == "" || !inside(projectDir, path) {
+		return false
+	}
+	root, err := filepath.EvalSymlinks(projectDir)
+	if err != nil {
+		return true
+	}
+	target, err := filepath.EvalSymlinks(path)
+	if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
+		return false
+	}
+	return err != nil || !inside(root, target)
+}
+
+// inside reports whether path is below dir.
+func inside(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// WholeFileComponent returns the component that writes the file at path as a
+// whole, or "" when SquadAI only owns parts of such a file.
+func WholeFileComponent(projectDir, path string) domain.ComponentID {
+	if projectDir == "" {
+		return ""
+	}
+	if path == hooks.PiBudgetExtensionPath(projectDir) {
+		return domain.ComponentHooks
+	}
+	for _, tool := range scan.AllAdapters() {
+		if component := ToolComponent(tool, projectDir, path); component != "" {
+			return component
+		}
+	}
+	return ""
+}
+
+// ToolComponent is WholeFileComponent for the role, skill, command and
+// workflow folders of one tool.
+func ToolComponent(tool domain.Adapter, projectDir, path string) domain.ComponentID {
+	for component, dirs := range map[domain.ComponentID][]string{
+		domain.ComponentAgents:    {tool.ProjectAgentsDir(projectDir)},
+		domain.ComponentCommands:  {tool.ProjectCommandsDir(projectDir)},
+		domain.ComponentWorkflows: {tool.WorkflowsDir(projectDir)},
+		domain.ComponentSkills:    {tool.ProjectSkillsDir(projectDir), skills.LegacyProjectDir(tool.ID(), projectDir)},
+	} {
+		if slices.ContainsFunc(dirs, func(dir string) bool { return dir != "" && inside(dir, path) }) {
+			return component
+		}
+	}
+	return ""
+}

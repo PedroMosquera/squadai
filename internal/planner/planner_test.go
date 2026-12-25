@@ -3,7 +3,6 @@ package planner
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"github.com/PedroMosquera/squadai/internal/adapters/codex"
@@ -748,7 +747,7 @@ func TestPlan_DisabledVSCode_KeepsCopilotInstructionsWhenTemplateConfigured(t *t
 	vs := vscode.New()
 
 	target := filepath.Join(project, copilot.CopilotInstructionsPath)
-	if !slices.Contains(managedFilePaths(vs, home, project), target) {
+	if !uses(vs, home, project, target) {
 		t.Fatalf("test premise broken: VS Code cleanup should cover %s", target)
 	}
 	if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {

@@ -18,6 +18,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/config"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
+	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/pipeline"
 	"github.com/PedroMosquera/squadai/internal/planner"
 	"github.com/PedroMosquera/squadai/internal/planner/budget"
@@ -404,8 +405,16 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	// Persist installed agent IDs to state (warning-only on failure).
 	if report.Success {
 		agentIDs := make([]string, 0, len(adapters))
+		var personal []string
 		for _, a := range adapters {
-			agentIDs = append(agentIDs, string(a.ID()))
+			id := string(a.ID())
+			agentIDs = append(agentIDs, id)
+			if merged.PersonalAdapters[id] && merged.Adapters[id].Enabled {
+				personal = append(personal, id)
+			}
+		}
+		if err := managed.RememberPersonalTools(projectDir, personal); err != nil {
+			fmt.Fprintf(warnings, "Warning: could not record the tools of this run: %v\n", err)
 		}
 		if statePath, pathErr := state.DefaultPath(); pathErr == nil {
 			if st, loadErr := state.Load(statePath); loadErr == nil {
@@ -460,6 +469,9 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	}
 
 	fmt.Fprintln(stdout, "\nApply complete. Use 'squadai verify' to check.")
+	if note := keptNote(report); note != "" {
+		fmt.Fprintln(stdout, note)
+	}
 	if note := agentsMDMigrationNote(report); note != "" {
 		fmt.Fprintln(stdout, note)
 	}
@@ -482,6 +494,22 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	}
 
 	return nil
+}
+
+// keptNote names the files that the setup no longer uses and why they stay, or
+// returns "".
+func keptNote(report *domain.ApplyReport) string {
+	var files []string
+	for _, s := range report.Steps {
+		if s.Action.Mode == domain.ModeKeptForUser {
+			files = append(files, "\n  "+s.Action.Description)
+		}
+	}
+	if len(files) == 0 {
+		return ""
+	}
+	return "Note: some files stay although the setup no longer uses them. " +
+		"Delete them yourself if you do not need them:" + strings.Join(files, "")
 }
 
 // agentsMDMigrationNote returns the one-time notice for an apply that moved

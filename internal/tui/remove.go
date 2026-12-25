@@ -31,11 +31,7 @@ func removeWord() string {
 // removePlan is what `squadai remove --force` would do here, taken from that
 // command's own dry run.
 type removePlan struct {
-	Deleted, Stripped []string
-
-	// Untouched files were written by SquadAI, but that command does not know
-	// them any more, because their tool or part was switched off.
-	Untouched []string `json:"-"`
+	Deleted, Stripped, Kept, Instructions []string
 }
 
 func planRemove() (removePlan, error) {
@@ -47,11 +43,6 @@ func planRemove() (removePlan, error) {
 	if err := json.Unmarshal(out.Bytes(), &plan); err != nil {
 		return plan, fmt.Errorf("read the removal plan: %w", err)
 	}
-	left, err := cli.LeftBehind(workingDir(), slices.Concat(plan.Deleted, plan.Stripped))
-	if err != nil {
-		return plan, err
-	}
-	plan.Untouched = left
 	return plan, nil
 }
 
@@ -114,8 +105,11 @@ func (m Model) removePage() page {
 	if len(cleaned) > 0 {
 		p.add(wrap(count(len(cleaned), "file stays, without its marked SquadAI section.", "files stay, without their marked SquadAI sections."), width)...)
 	}
-	if n := len(m.removePlan.Untouched); n > 0 {
-		p.add(wrap(count(n, "file stays", "files stay")+" as they are. They belong to parts you switched off earlier.", width)...)
+	if n := len(m.removePlan.Kept); n > 0 {
+		p.add(wrap(count(n, "file stays as it is: you changed it, or SquadAI cannot read it.", "files stay as they are: you changed them, or SquadAI cannot read them."), width)...)
+	}
+	if n := len(m.removePlan.Instructions); n > 0 {
+		p.add(wrap(count(n, "file holds", "files hold")+" project instructions from /squadai-init. They go too.", width)...)
 	}
 	p.add("A backup will be in History.", "")
 	p.add(treeLines(m.removeBranches(), width)...)
@@ -123,7 +117,7 @@ func (m Model) removePage() page {
 	p.add("", "Type "+headingStyle.Render(word)+" to confirm:  "+brandStyle.Render(m.removeTyped)+"▏")
 	p.add(m.removeGroup("Deleted", deleted, errorStyle.Render("-"))...)
 	p.add(m.removeGroup(staysCleaned, cleaned, warnStyle.Render("~"))...)
-	p.add(m.removeGroup(staysUntouched, m.removePlan.Untouched, mutedStyle.Render("="))...)
+	p.add(m.removeGroup(staysKept, m.removePlan.Kept, mutedStyle.Render("="))...)
 
 	p.keys = []keyHint{{"↑↓", "see all files"}, {"esc", "cancel"}}
 	if m.removeTyped == word {
@@ -133,8 +127,8 @@ func (m Model) removePage() page {
 }
 
 const (
-	staysCleaned   = "Stay, without the marked SquadAI sections"
-	staysUntouched = "Stay as they are"
+	staysCleaned = "Stay, without the marked SquadAI sections"
+	staysKept    = "Stay as they are"
 )
 
 // whatStays lists the files that are left after the removal.
@@ -147,14 +141,14 @@ func (m Model) whatStays(width int) []string {
 		}
 		return out
 	}
-	cleaned, untouched := left(m.removePlan.Stripped), left(m.removePlan.Untouched)
+	cleaned, kept := left(m.removePlan.Stripped), left(m.removePlan.Kept)
 	lines := styled(mutedStyle, wrap("The backup is in History.", width))
-	if n := len(cleaned) + len(untouched); n > 0 {
+	if n := len(cleaned) + len(kept); n > 0 {
 		lines = append(lines, "")
 		lines = append(lines, wrap(count(n, "file stays", "files stay")+" in this project. They can hold your own text, text from SquadAI, or both. Delete the ones you do not need.", width)...)
 	}
 	lines = append(lines, m.removeGroup(staysCleaned, cleaned, warnStyle.Render("~"))...)
-	return append(lines, m.removeGroup(staysUntouched, untouched, mutedStyle.Render("="))...)
+	return append(lines, m.removeGroup(staysKept, kept, mutedStyle.Render("="))...)
 }
 
 func (m Model) byOwner(paths []string) map[domain.AgentID][]string {
@@ -168,7 +162,7 @@ func (m Model) byOwner(paths []string) map[domain.AgentID][]string {
 
 // removeBranches says what leaves on every branch.
 func (m Model) removeBranches() []branch {
-	deleted, stay := m.byOwner(m.removePlan.Deleted), m.byOwner(slices.Concat(m.removePlan.Stripped, m.removePlan.Untouched))
+	deleted, stay := m.byOwner(m.removePlan.Deleted), m.byOwner(slices.Concat(m.removePlan.Stripped, m.removePlan.Kept))
 	var out []branch
 	for _, id := range owners() {
 		var parts []string

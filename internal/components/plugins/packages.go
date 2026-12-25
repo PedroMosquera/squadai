@@ -149,6 +149,19 @@ func (i *Installer) mergePackages(agent domain.AgentID, path, projectDir string,
 	return m, nil
 }
 
+// SettingsKeys returns the top-level keys this component writes for adapter,
+// by settings file.
+func SettingsKeys(adapter domain.Adapter, projectDir string) map[string][]string {
+	keys := map[string][]string{}
+	if adapter.ID() == domain.AgentClaudeCode {
+		keys[adapter.ProjectConfigFile(projectDir)] = []string{keyEnabledPlugins, keyMarketplaces}
+	}
+	if path, key := domain.PackageSettings(adapter, projectDir); path != "" {
+		keys[path] = append(keys[path], key)
+	}
+	return keys
+}
+
 // planPackages plans the single package write for the agent. It also runs
 // with nothing declared, so entries left by removed declarations are pruned.
 func (i *Installer) planPackages(adapter domain.Adapter, projectDir string) ([]domain.PlannedAction, error) {

@@ -335,7 +335,7 @@ Maintenance:
 squadai update              # self-update (--check, --enable-checks, or download the latest)
 squadai backup create       # snapshot managed files manually
 squadai restore <id>        # restore from a backup
-squadai remove --force      # remove all managed files
+squadai remove --force      # remove everything SquadAI wrote, keep what is yours
 ```
 
 For any command: `squadai <command> --help`.

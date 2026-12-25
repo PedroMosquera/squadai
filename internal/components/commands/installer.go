@@ -91,55 +91,9 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	return actions, nil
 }
 
-// PlanRemoval returns delete actions for the command files Plan would write
-// for adapter that are still byte-identical to that content. Files the user
-// edited or authored in the same directory are left alone.
-func (i *Installer) PlanRemoval(adapter domain.Adapter, projectDir string) ([]domain.PlannedAction, error) {
-	if !adapter.SupportsComponent(domain.ComponentCommands) {
-		return nil, nil
-	}
-	commandsDir := adapter.ProjectCommandsDir(projectDir)
-	if commandsDir == "" {
-		return nil, nil
-	}
-
-	desired, err := i.desired(adapter)
-	if err != nil {
-		return nil, err
-	}
-
-	var actions []domain.PlannedAction
-	for _, name := range sortedNames(desired) {
-		targetPath := filepath.Join(commandsDir, name+".md")
-		existing, err := fileutil.ReadFileOrEmpty(targetPath)
-		if err != nil {
-			return nil, fmt.Errorf("read command %s: %w", name, err)
-		}
-		if string(existing) != desired[name] {
-			continue
-		}
-		actions = append(actions, domain.PlannedAction{
-			ID:          fmt.Sprintf("%s-command-%s", adapter.ID(), name),
-			Agent:       adapter.ID(),
-			Component:   domain.ComponentCommands,
-			Action:      domain.ActionDelete,
-			TargetPath:  targetPath,
-			Description: fmt.Sprintf("delete command %s (commands component disabled)", name),
-		})
-	}
-	return actions, nil
-}
-
 // Apply executes a single planned action.
 func (i *Installer) Apply(action domain.PlannedAction) error {
 	if action.Action == domain.ActionSkip {
-		return nil
-	}
-
-	if action.Action == domain.ActionDelete {
-		if err := os.Remove(action.TargetPath); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("delete command: %w", err)
-		}
 		return nil
 	}
 

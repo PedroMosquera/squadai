@@ -367,6 +367,12 @@ type MergedConfig struct {
 	ActiveContextProfile *ContextProfile `json:"-"`
 	// ActiveProfileName is the name of ActiveContextProfile. Runtime-only.
 	ActiveProfileName string `json:"-"`
+
+	// PersonalAdapters and PersonalComponents name the entries of Adapters and
+	// Components that only this user's settings or a flag decide. Project files
+	// belong to the whole team, so none may be deleted because of them.
+	PersonalAdapters   map[string]bool `json:"-"`
+	PersonalComponents map[string]bool `json:"-"`
 }
 
 // DefaultUserConfig returns a sensible default for first-time users.

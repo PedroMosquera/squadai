@@ -70,6 +70,10 @@ func planApply(homeDir, projectDir string, opts applyOptions) (applyPlan, error)
 			merged.Components = make(map[string]domain.ComponentConfig)
 		}
 		merged.Components[string(domain.ComponentBrand)] = domain.ComponentConfig{Enabled: false}
+		if merged.PersonalComponents == nil {
+			merged.PersonalComponents = make(map[string]bool)
+		}
+		merged.PersonalComponents[string(domain.ComponentBrand)] = true
 	}
 	if len(opts.models) > 0 {
 		if err := applyModelOverrides(merged, opts.models); err != nil {
@@ -90,7 +94,7 @@ func planApply(homeDir, projectDir string, opts applyOptions) (applyPlan, error)
 		plan.adapters = applyStateFilter(plan.adapters, merged, homeDir)
 	}
 
-	plan.planner = planner.New(planner.Options{SetClaudeDefaultAgent: opts.claudeStartAgent})
+	plan.planner = planner.New(planner.Options{SetClaudeDefaultAgent: opts.claudeStartAgent, OnlyAgents: opts.agents})
 	if plan.actions, err = plan.planner.Plan(merged, plan.adapters, homeDir, projectDir); err != nil {
 		return applyPlan{}, exitcode.ErrPlanFailed(err)
 	}
