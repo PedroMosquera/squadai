@@ -18,6 +18,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/config"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
+	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/pipeline"
 	"github.com/PedroMosquera/squadai/internal/planner"
 	"github.com/PedroMosquera/squadai/internal/planner/budget"
@@ -117,11 +118,19 @@ func RunPlan(args []string, stdout io.Writer) error {
 
 // RunApply executes the plan with backup safety and step-level reporting.
 func RunApply(args []string, stdout io.Writer) error {
-	return runApplyImpl(args, stdout, nil)
+	err := runApplyImpl(args, stdout, nil)
+	if errors.Is(err, ErrApplyCanceled) {
+		return nil
+	}
+	return err
 }
 
-// RunApplyWithProgress is like RunApply but forwards pipeline events to sink.
-// When sink is nil it behaves identically to RunApply.
+// ErrApplyCanceled reports that the user declined the review, so none of the
+// listed changes was written.
+var ErrApplyCanceled = errors.New("apply canceled")
+
+// RunApplyWithProgress is like RunApply but forwards pipeline events to sink,
+// which may be nil, and returns ErrApplyCanceled when the review is declined.
 func RunApplyWithProgress(args []string, stdout io.Writer, sink pipeline.EventSink) error {
 	return runApplyImpl(args, stdout, sink)
 }
@@ -217,6 +226,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			fmt.Fprintln(stdout, "  --overwrite-unmanaged  Grant blanket consent to overwrite any user-owned key")
 			fmt.Fprintln(stdout, "                         SquadAI would write. Complements --no-review / CI flows;")
 			fmt.Fprintln(stdout, "                         without this flag non-TTY applies halt on merge conflicts.")
+			fmt.Fprintln(stdout, "                         The review starts with these keys on overwrite; its answers count.")
 			fmt.Fprintln(stdout, "  --agent=<csv>       Explicitly select agents to apply (e.g. opencode,cursor). Bypasses state filter.")
 			fmt.Fprintln(stdout, "  --model=role=tier,... Override model tier per role for this run (in-memory only).")
 			fmt.Fprintln(stdout, "                      Tiers: premium, standard, cheap. Example: --model=orchestrator=premium,implementer=cheap")
@@ -257,78 +267,20 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		fmt.Fprintln(stdout, "Warning: No project.json found. Running with default config (--force).")
 	}
 
-	merged, err := loadAndMerge(homeDir, projectDir)
+	plan, err := planApply(homeDir, projectDir, applyOptions{
+		agents: explicitAgents, models: modelOverrides, profile: flagProfile, fitModel: fitModel, maxTokens: maxTokens,
+		allDetected: !respectState, noBrand: noBrand, claudeStartAgent: setClaudeDefaultAgent,
+	})
 	if err != nil {
 		return err
 	}
-
-	// Apply --no-brand: disable the brand component in-memory for this run.
-	if noBrand {
-		if merged.Components == nil {
-			merged.Components = make(map[string]domain.ComponentConfig)
-		}
-		merged.Components[string(domain.ComponentBrand)] = domain.ComponentConfig{Enabled: false}
+	merged, adapters, selection, p, actions := plan.merged, plan.adapters, plan.selection, plan.planner, plan.actions
+	var warnings io.Writer = os.Stderr
+	if externalSink != nil {
+		warnings = stdout // the caller draws on the terminal itself
 	}
-
-	// Apply --model overrides in-memory (does NOT write back to config file).
-	if len(modelOverrides) > 0 {
-		if err := applyModelOverrides(merged, modelOverrides); err != nil {
-			return err
-		}
-	}
-
-	// Resolve and apply the active context profile (flag > default profile).
-	profileName, activeProfile, err := resolveActiveProfile(merged, flagProfile)
-	if err != nil {
-		return err
-	}
-	applyProfileToConfig(merged, profileName, activeProfile)
-
-	adapters := DetectAdapters(homeDir)
-	selection := ComputeSelection(homeDir, merged, explicitAgents)
-
-	// Apply state-based filtering when --respect-state is active (default) and
-	// the user did not explicitly pass --agent flags.
-	if respectState && len(explicitAgents) == 0 {
-		adapters = applyStateFilter(adapters, merged, homeDir)
-	} else if len(explicitAgents) > 0 {
-		adapters = filterAdapters(adapters, explicitAgents)
-	}
-
-	p := planner.New(planner.Options{SetClaudeDefaultAgent: setClaudeDefaultAgent})
-	actions, err := p.Plan(merged, adapters, homeDir, projectDir)
-	if err != nil {
-		return exitcode.ErrPlanFailed(err)
-	}
-
-	// Budget fitting: effective cap = --max-tokens flag > profile cap > none.
-	// When fitting runs, token counts always come from a real tokenizer via
-	// resolveFitModel (--fit-model > profile tier > standard-tier default).
-	if cap := effectiveTokenCap(maxTokens, activeProfile); cap > 0 {
-		fitModel = resolveFitModel(merged, profileName, fitModel)
-		componentTokens, nativeAgentsTokens, tokenErr := desiredComponentTokens(p, actions, homeDir, projectDir, fitModel)
-		if tokenErr != nil {
-			return fmt.Errorf("budget token estimate: %w", tokenErr)
-		}
-		fitResult, fitErr := budget.Fit(actions, budget.Options{
-			MaxTokens:       cap,
-			Model:           fitModel,
-			Profile:         profileName,
-			ComponentTokens: componentTokens,
-			SummaryTokens:   summaryComponentTokens(actions, fitModel, nativeAgentsTokens),
-		})
-		if fitErr != nil {
-			return fmt.Errorf("budget fit: %w", fitErr)
-		}
-		if !fitResult.FitAchieved {
-			fmt.Fprintf(os.Stderr, "warning: could not fit within %d tokens even with all truncation. Proceeding with minimal set.\n", cap)
-		}
-		actions = fitResult.Actions
-		if !dryRun {
-			if persistErr := budget.Persist(projectDir, fitResult); persistErr != nil {
-				fmt.Fprintf(os.Stderr, "warning: could not persist budget: %v\n", persistErr)
-			}
-		}
+	if plan.fit != nil && !plan.fit.FitAchieved {
+		fmt.Fprintf(warnings, "warning: could not fit within %d tokens even with all truncation. Proceeding with minimal set.\n", plan.tokenCap)
 	}
 
 	if dryRun {
@@ -354,11 +306,16 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 
 	// Pre-apply review: show the user every file change before touching disk.
 	// Skipped when --no-review, --json, or stdout is not a TTY (CI, pipes).
-	var applyPolicy domain.ApplyPolicy
+	applyPolicy := domain.ApplyPolicy{OverwriteAll: overwriteUnmanaged}
 	if shouldRunReview(noReview, jsonOut) {
 		entries, err := reviewEntries(p, actions, adapters, homeDir, projectDir)
 		if err != nil {
 			return fmt.Errorf("build review preview: %w", err)
+		}
+		for _, e := range entries {
+			for i := range e.Conflicts {
+				e.Conflicts[i].Overwrite = overwriteUnmanaged
+			}
 		}
 		if len(entries) > 0 || len(selection) > 0 {
 			decision, err := ReviewPromptHook(entries, selection)
@@ -367,13 +324,16 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			}
 			if !decision.Confirmed {
 				fmt.Fprintln(stdout, "Apply canceled.")
-				return nil
+				return ErrApplyCanceled
 			}
 			applyPolicy = decision.Policy
+			applyPolicy.KeepUserValues = true
 		}
 	}
-	if overwriteUnmanaged {
-		applyPolicy.OverwriteAll = true
+	if plan.fit != nil {
+		if err := budget.Persist(projectDir, plan.fit); err != nil {
+			fmt.Fprintf(warnings, "warning: could not persist budget: %v\n", err)
+		}
 	}
 
 	// Create backup store for apply safety.
@@ -445,8 +405,16 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	// Persist installed agent IDs to state (warning-only on failure).
 	if report.Success {
 		agentIDs := make([]string, 0, len(adapters))
+		var personal []string
 		for _, a := range adapters {
-			agentIDs = append(agentIDs, string(a.ID()))
+			id := string(a.ID())
+			agentIDs = append(agentIDs, id)
+			if merged.PersonalAdapters[id] && merged.Adapters[id].Enabled {
+				personal = append(personal, id)
+			}
+		}
+		if err := managed.RememberPersonalTools(projectDir, personal); err != nil {
+			fmt.Fprintf(warnings, "Warning: could not record the tools of this run: %v\n", err)
 		}
 		if statePath, pathErr := state.DefaultPath(); pathErr == nil {
 			if st, loadErr := state.Load(statePath); loadErr == nil {
@@ -501,6 +469,9 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	}
 
 	fmt.Fprintln(stdout, "\nApply complete. Use 'squadai verify' to check.")
+	if note := keptNote(report); note != "" {
+		fmt.Fprintln(stdout, note)
+	}
 	if note := agentsMDMigrationNote(report); note != "" {
 		fmt.Fprintln(stdout, note)
 	}
@@ -523,6 +494,22 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	}
 
 	return nil
+}
+
+// keptNote names the files that the setup no longer uses and why they stay, or
+// returns "".
+func keptNote(report *domain.ApplyReport) string {
+	var files []string
+	for _, s := range report.Steps {
+		if s.Action.Mode == domain.ModeKeptForUser {
+			files = append(files, "\n  "+s.Action.Description)
+		}
+	}
+	if len(files) == 0 {
+		return ""
+	}
+	return "Note: some files stay although the setup no longer uses them. " +
+		"Delete them yourself if you do not need them:" + strings.Join(files, "")
 }
 
 // agentsMDMigrationNote returns the one-time notice for an apply that moved

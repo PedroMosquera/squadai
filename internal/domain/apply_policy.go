@@ -14,9 +14,14 @@ package domain
 // --overwrite-unmanaged, --force): when true, installers should treat every
 // conflict as overridden. It exists so non-TTY callers don't have to
 // enumerate every (file, key) pair up front.
+//
+// KeepUserValues says that the user saw the conflicts: a key without consent
+// keeps the user's value and the rest of the file is written. Without it a
+// conflict fails the action.
 type ApplyPolicy struct {
-	Overrides    map[string]map[string]bool
-	OverwriteAll bool
+	Overrides      map[string]map[string]bool
+	OverwriteAll   bool
+	KeepUserValues bool
 }
 
 // AllowOverride reports whether the policy permits overwriting key on the
@@ -67,6 +72,13 @@ func (p ApplyPolicy) EffectiveOverrides(targetPath string, incomingKeys []string
 // legacy all-or-nothing behavior.
 type PolicyAware interface {
 	SetApplyPolicy(ApplyPolicy)
+}
+
+// UserValueAware is an optional interface for component installers that merge
+// into files with values of the user. OnlyUserValuesDiffer reports whether the
+// action would write nothing if those values are kept.
+type UserValueAware interface {
+	OnlyUserValuesDiffer(action PlannedAction, projectDir string) (bool, error)
 }
 
 // ReviewDecision is the return type of the review prompt hook. The TUI

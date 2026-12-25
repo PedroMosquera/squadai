@@ -1,6 +1,7 @@
 package hooks
 
 import (
+	"bytes"
 	"strings"
 
 	claudeadapter "github.com/PedroMosquera/squadai/internal/adapters/claude"
@@ -35,6 +36,12 @@ func StripOwned(doc map[string]any) bool {
 		doc["hooks"] = claudeadapter.EncodeHooksMap(kept)
 	}
 	return true
+}
+
+// MentionsOwned reports whether data holds a hook command of SquadAI's, also
+// when it is not JSON that StripOwned could work on.
+func MentionsOwned(data []byte) bool {
+	return bytes.Contains(data, []byte(budgetHookPrefix)) || bytes.Contains(data, []byte(memoryHookPrefix))
 }
 
 // BudgetHooks returns the Claude Code hook entries that enforce usage inside

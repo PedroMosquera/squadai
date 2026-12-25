@@ -35,6 +35,22 @@ const (
 	PresetCustom         SetupPreset = "custom"
 )
 
+// Defaults returns the way of working and the model tier that the preset stands
+// for. ok is false for custom and unknown presets.
+func (p SetupPreset) Defaults() (methodology Methodology, tier ModelTier, ok bool) {
+	switch p {
+	case PresetSoloMinimal, PresetLean:
+		return MethodologyConventional, ModelTierStarter, true
+	case PresetSoloPower, PresetTeamStandard:
+		return MethodologyTDD, ModelTierBalanced, true
+	case PresetFullSquad:
+		return MethodologySDD, ModelTierBalanced, true
+	case PresetEnterpriseLock:
+		return MethodologySDD, ModelTierPerformance, true
+	}
+	return "", "", false
+}
+
 // ModelTier identifies the AI model cost/quality preset for agent configuration.
 type ModelTier string
 
@@ -140,9 +156,19 @@ type PlannedAction struct {
 	Description string      `json:"description"`
 	// Mode selects the render mode for the action's content. Empty means the
 	// full content; "summary" means the condensed variant chosen by the budget
-	// fitter. Installers that support summaries (memory, rules) honor it.
+	// fitter. Installers that support summaries (memory, rules) honor it. On a
+	// cleanup it can be ModeKeptForUser instead.
 	Mode string `json:"mode,omitempty"`
+	// Parts limits a cleanup to these marker sections or top-level JSON keys.
+	Parts []string `json:"parts,omitempty"`
+	// Digest limits the deletion of a file whose content is not on record to
+	// the content that the plan saw.
+	Digest string `json:"-"`
 }
+
+// ModeKeptForUser marks a skipped cleanup: the setup no longer uses the file,
+// but it holds something of the user's, so it stays.
+const ModeKeptForUser = "kept-for-user"
 
 // StepResult records what happened when a PlannedAction was executed.
 type StepResult struct {

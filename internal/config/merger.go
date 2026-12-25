@@ -283,7 +283,39 @@ func Merge(user *domain.UserConfig, project *domain.ProjectConfig, policy *domai
 		emitClaudeAvailableModels(merged, policy)
 	}
 
+	merged.PersonalAdapters, merged.PersonalComponents = personalEntries(merged, project, policy)
 	return merged
+}
+
+// personalEntries returns the adapters and components that neither the project
+// nor its policy mentions. Without either of them, personal settings are the
+// whole setup and nothing is returned.
+func personalEntries(merged *domain.MergedConfig, project *domain.ProjectConfig, policy *domain.PolicyConfig) (adapters, components map[string]bool) {
+	if project == nil && policy == nil {
+		return nil, nil
+	}
+	adapters, components = make(map[string]bool), make(map[string]bool)
+	for k := range merged.Adapters {
+		adapters[k] = true
+	}
+	for k := range merged.Components {
+		components[k] = true
+	}
+	mentioned := func(a map[string]domain.AdapterConfig, c map[string]domain.ComponentConfig) {
+		for k := range a {
+			delete(adapters, k)
+		}
+		for k := range c {
+			delete(components, k)
+		}
+	}
+	if project != nil {
+		mentioned(project.Adapters, project.Components)
+	}
+	if policy != nil {
+		mentioned(policy.Required.Adapters, policy.Required.Components)
+	}
+	return adapters, components
 }
 
 // mergeHooksConfig merges two HooksConfig values additively. For each event in

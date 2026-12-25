@@ -82,16 +82,17 @@ func collectPreviewEntries(
 	return out, nil
 }
 
-// reviewEntries adds an entry for every planned write no previewer described
-// (copilot instructions, installers without a Previewer), so the review lists
-// every file apply will touch.
+// reviewEntries lists each change of the planned actions once, and no other.
+// The previewers describe any detected tool, also one that the setup switches
+// off, repeat a file for every tool that reads it, do not know of a token cap,
+// and leave out some planned writes, such as the copilot instructions.
 func reviewEntries(
 	p *planner.Planner,
 	actions []domain.PlannedAction,
 	adapters []domain.Adapter,
 	homeDir, projectDir string,
 ) ([]domain.PreviewEntry, error) {
-	entries, err := collectPreviewEntries(p.ComponentInstallers(), adapters, homeDir, projectDir)
+	previews, err := collectPreviewEntries(p.ComponentInstallers(), adapters, homeDir, projectDir)
 	if err != nil {
 		return nil, err
 	}
@@ -99,9 +100,22 @@ func reviewEntries(
 		component domain.ComponentID
 		target    string
 	}
-	described := make(map[key]bool, len(entries))
-	for _, e := range entries {
-		described[key{e.Component, e.TargetPath}] = true
+	planned := make(map[key]bool, len(actions))
+	for _, a := range actions {
+		if a.Action != domain.ActionSkip && a.Mode == "" {
+			planned[key{a.Component, a.TargetPath}] = true
+		}
+	}
+	var entries []domain.PreviewEntry
+	described := make(map[key]bool, len(previews))
+	listed := make(map[string]bool, len(previews))
+	for _, e := range previews {
+		k, text := key{e.Component, e.TargetPath}, fmt.Sprintf("%#v", e)
+		if planned[k] && !listed[text] {
+			listed[text] = true
+			entries = append(entries, e)
+			described[k] = true
+		}
 	}
 	for _, a := range actions {
 		if a.Action == domain.ActionSkip || described[key{a.Component, a.TargetPath}] {

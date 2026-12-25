@@ -39,6 +39,7 @@ func RunInit(args []string, stdout io.Writer) error {
 	jsonOut := false
 	global := false
 	permissionsEnabled := true
+	startWithOrchestrator := false
 	var methodology string
 	methodologyExplicit := false
 	var mcpFlag string
@@ -110,11 +111,11 @@ func RunInit(args []string, stdout io.Writer) error {
 		case "--global":
 			global = true
 		case "--set-claude-default-agent":
-			// Accepted for TUI compatibility; handled by 'apply' step.
+			startWithOrchestrator = true
 		case "--no-permissions":
 			permissionsEnabled = false
 		case "-h", "--help":
-			fmt.Fprintln(stdout, "Usage: squadai init [--methodology=<tdd|sdd|conventional>] [--mcp=<csv>] [--plugins=<csv>] [--model-tier=<balanced|performance|starter|manual>] [--agents=<csv>] [--preset=<solo-minimal|solo-power|team-standard|enterprise-locked|full-squad|lean|custom>] [--with-policy] [--without-memory] [--no-memory-scaffold] [--force] [--merge] [--json] [--global]")
+			fmt.Fprintln(stdout, "Usage: squadai init [--methodology=<tdd|sdd|conventional>] [--mcp=<csv>] [--plugins=<csv>] [--model-tier=<balanced|performance|starter|manual>] [--agents=<csv>] [--preset=<solo-minimal|solo-power|team-standard|enterprise-locked|full-squad|lean|custom>] [--with-policy] [--without-memory] [--no-memory-scaffold] [--set-claude-default-agent] [--force] [--merge] [--json] [--global]")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "Initialize .squadai/project.json in the current directory. Detects installed")
 			fmt.Fprintln(stdout, "agents (Claude Code, Grok Build (Cursor), VS Code Copilot,")
@@ -152,6 +153,7 @@ func RunInit(args []string, stdout io.Writer) error {
 			fmt.Fprintln(stdout, "  --with-policy  Also create .squadai/policy.json with a starter template.")
 			fmt.Fprintln(stdout, "  --without-memory  Skip creating the docs/memory/ scaffold (memory is created by default).")
 			fmt.Fprintln(stdout, "  --no-memory-scaffold  Keep project memory enabled but do not scaffold docs/memory/.")
+			fmt.Fprintln(stdout, "  --set-claude-default-agent  Let Claude Code start with the orchestrator role. A start agent of your own stays.")
 			fmt.Fprintln(stdout, "  --force        Overwrite existing template and skill files (project.json is")
 			fmt.Fprintln(stdout, "                 always overwritten when it already exists with --force).")
 			fmt.Fprintln(stdout, "  --merge        Re-run init, merging new config on top of existing (preserves user customizations).")
@@ -175,59 +177,18 @@ func RunInit(args []string, stdout io.Writer) error {
 
 	// Apply preset AFTER flag parsing but BEFORE building config.
 	// Preset sets methodology/modelTier only when not already explicitly set.
-	switch domain.SetupPreset(presetValue) {
-	case domain.PresetSoloMinimal:
+	preset := domain.SetupPreset(presetValue)
+	if m, tier, ok := preset.Defaults(); ok {
 		if !methodologyExplicit {
-			methodology = string(domain.MethodologyConventional)
-			methodologyExplicit = true
+			methodology, methodologyExplicit = string(m), true
 		}
 		if !modelTierExplicit {
-			modelTier = domain.ModelTierStarter
+			modelTier = tier
 		}
-	case domain.PresetSoloPower:
-		if !methodologyExplicit {
-			methodology = string(domain.MethodologyTDD)
-			methodologyExplicit = true
-		}
-		if !modelTierExplicit {
-			modelTier = domain.ModelTierBalanced
-		}
-	case domain.PresetTeamStandard:
-		if !methodologyExplicit {
-			methodology = string(domain.MethodologyTDD)
-			methodologyExplicit = true
-		}
-		if !modelTierExplicit {
-			modelTier = domain.ModelTierBalanced
-		}
+	}
+	if preset == domain.PresetTeamStandard || preset == domain.PresetEnterpriseLock {
 		// Team presets carry shared governance: generate policy.json.
 		withPolicy = true
-	case domain.PresetEnterpriseLock:
-		if !methodologyExplicit {
-			methodology = string(domain.MethodologySDD)
-			methodologyExplicit = true
-		}
-		if !modelTierExplicit {
-			modelTier = domain.ModelTierPerformance
-		}
-		// Team presets carry shared governance: generate policy.json.
-		withPolicy = true
-	case domain.PresetFullSquad:
-		if !methodologyExplicit {
-			methodology = string(domain.MethodologySDD)
-			methodologyExplicit = true
-		}
-		if !modelTierExplicit {
-			modelTier = domain.ModelTierBalanced
-		}
-	case domain.PresetLean:
-		if !methodologyExplicit {
-			methodology = string(domain.MethodologyConventional)
-			methodologyExplicit = true
-		}
-		if !modelTierExplicit {
-			modelTier = domain.ModelTierStarter
-		}
 	}
 
 	if merge && force {
@@ -309,6 +270,18 @@ func RunInit(args []string, stdout io.Writer) error {
 	projectPath := config.ProjectConfigPath(projectDir)
 	_, projectExists := os.Stat(projectPath)
 
+	withFlags := func(cfg *domain.ProjectConfig) {
+		if presetValue != "" {
+			cfg.Preset = preset
+		}
+		if !permissionsEnabled {
+			cfg.Components[string(domain.ComponentPermissions)] = domain.ComponentConfig{Enabled: false}
+		}
+		if startWithOrchestrator {
+			cfg.Claude.StartWithOrchestrator = &startWithOrchestrator
+		}
+	}
+
 	// proj holds the final config used for both human-readable and JSON output.
 	var proj *domain.ProjectConfig
 	if projectExists == nil && !force && !merge {
@@ -321,13 +294,11 @@ func RunInit(args []string, stdout io.Writer) error {
 			return fmt.Errorf("load existing project config for merge: %w", loadErr)
 		}
 		fresh := buildSmartProjectConfig(meta, selectedAdapters, meth, mcpSelections, pluginSelections, modelTier)
-		if presetValue != "" {
-			fresh.Preset = domain.SetupPreset(presetValue)
-		}
-		if !permissionsEnabled {
-			fresh.Components[string(domain.ComponentPermissions)] = domain.ComponentConfig{Enabled: false}
-		}
+		withFlags(fresh)
 		proj = mergeProjectConfigs(existing, fresh, methodologyExplicit, modelTierExplicit)
+		if startWithOrchestrator {
+			proj.Claude.StartWithOrchestrator = &startWithOrchestrator
+		}
 		if err := config.WriteJSON(projectPath, proj); err != nil {
 			return fmt.Errorf("write project config: %w", err)
 		}
@@ -335,12 +306,7 @@ func RunInit(args []string, stdout io.Writer) error {
 	} else {
 		// New or force: build fresh config.
 		proj = buildSmartProjectConfig(meta, selectedAdapters, meth, mcpSelections, pluginSelections, modelTier)
-		if presetValue != "" {
-			proj.Preset = domain.SetupPreset(presetValue)
-		}
-		if !permissionsEnabled {
-			proj.Components[string(domain.ComponentPermissions)] = domain.ComponentConfig{Enabled: false}
-		}
+		withFlags(proj)
 		if err := config.WriteJSON(projectPath, proj); err != nil {
 			return fmt.Errorf("write project config: %w", err)
 		}
@@ -354,12 +320,7 @@ func RunInit(args []string, stdout io.Writer) error {
 	// When proj was not written (exists + no-op skip), build it for JSON output.
 	if proj == nil {
 		proj = buildSmartProjectConfig(meta, selectedAdapters, meth, mcpSelections, pluginSelections, modelTier)
-		if presetValue != "" {
-			proj.Preset = domain.SetupPreset(presetValue)
-		}
-		if !permissionsEnabled {
-			proj.Components[string(domain.ComponentPermissions)] = domain.ComponentConfig{Enabled: false}
-		}
+		withFlags(proj)
 	}
 
 	// Create policy config if requested.
@@ -431,6 +392,7 @@ func RunInit(args []string, stdout io.Writer) error {
 # ------------------------------------------------
 # .squadai/project.json    — project-level agent config
 # .squadai/policy.json     — team policy enforcement
+# .squadai/managed.json    (what SquadAI wrote, so that it can clean up later)
 # AGENTS.md                      — agent system prompt
 # CLAUDE.md                      — Claude Code system prompt
 # .cursorrules                   — Cursor rules

@@ -76,17 +76,20 @@ func (m *Manager) Plan(projectDir string, cfg domain.CopilotConfig) (domain.Plan
 	}, nil
 }
 
+// Render returns existing with the wanted copilot instructions in it.
+func (m *Manager) Render(projectDir string, cfg domain.CopilotConfig, existing string) string {
+	return marker.InjectSection(existing, SectionID, TemplateContentWithContext(cfg, projectDir))
+}
+
 // Apply writes the copilot instructions using marker blocks.
 func (m *Manager) Apply(projectDir string, cfg domain.CopilotConfig) error {
 	targetPath := filepath.Join(projectDir, CopilotInstructionsPath)
-	content := TemplateContentWithContext(cfg, projectDir)
-
 	existing, err := fileutil.ReadFileOrEmpty(targetPath)
 	if err != nil {
 		return fmt.Errorf("read copilot instructions: %w", err)
 	}
 
-	updated := marker.InjectSection(string(existing), SectionID, content)
+	updated := m.Render(projectDir, cfg, string(existing))
 
 	_, err = fileutil.WriteAtomic(targetPath, []byte(updated), 0644)
 	if err != nil {

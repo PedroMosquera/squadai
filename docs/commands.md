@@ -221,6 +221,15 @@ On failure, the output includes the backup ID and instructions for manual restor
 
 > **`apply` is idempotent** — re-running it is safe and skips up-to-date files automatically.
 
+**Leftovers.** `apply` also removes what it wrote earlier and the setup no longer asks for: the files of a tool you switched off, the roles of another way of working, a skill or role you dropped, the last MCP server, and the section of a part you switched off in `AGENTS.md`. `apply --dry-run`, `diff` and the review list each of them first.
+
+- A file you changed after SquadAI wrote it stays, and the output names it. So do project instructions from `/squadai-init` in `AGENTS.md`, a role that holds them, and a JSON file with comments, which SquadAI cannot take its entries out of
+- Releases up to v0.10.0 did not record what they wrote. A file from them goes only when it is exactly what SquadAI would write today, otherwise it stays and is named
+- Files that SquadAI has no record of stay. The record is `.squadai/managed.json`, so commit it with the project. After a merge conflict in it, keep the entries of both sides
+- Only `project.json` and `policy.json` decide. A tool or part they do not mention stays, even when your personal settings switch it off, because a teammate may use it. To clear the files of a tool nobody uses, set it to `"enabled": false` in `project.json`. SquadAI knows about a teammate's own tool from the first `apply` they run with this version
+- Nothing outside the project goes because of a symbolic link in it
+- Permission rules stay when you switch the `permissions` part off
+
 ---
 
 ## `squadai verify`
@@ -261,7 +270,7 @@ squadai verify --ci [--json]
 
 Checks that the committed project files match what `apply` would write for every adapter enabled in the project config, whether or not that agent is installed. It is the same comparison as `squadai diff --exit-code`, without depending on the machine:
 
-- Agents come from `.squadai/project.json` (and `policy.json`), not from detection. Disabled adapters are still checked for stale SquadAI content that `apply` would remove.
+- Agents come from `.squadai/project.json` (and `policy.json`), not from detection. What `apply` would remove, such as files of a tool that is switched off, fails the check too.
 - It plans against an empty scratch home, so `~/.squadai/config.json`, user-level files such as `~/.claude/CLAUDE.md`, agent binaries and environment variables (MCP tokens included) do not affect the result. The same checkout gives the same answer on a laptop and on a runner.
 - Files the project gitignores are skipped and named in a `project-content-gitignored` line, separate from the checked files, since a checkout can never contain them. Outside a git work tree, or without `git` on PATH, nothing is skipped.
 - MCP servers you added yourself to `.mcp.json` and the other MCP files are not drift; only the servers SquadAI owns are compared.
@@ -528,7 +537,7 @@ Dry run: would restore 2 file(s) from backup a1b2c3d4
 
 ## `squadai remove`
 
-Remove all managed files and strip marker blocks from shared files.
+Take out everything SquadAI wrote to the project, also for tools and parts that are switched off.
 
 ```sh
 squadai remove --force [--dry-run] [--json]
@@ -537,41 +546,39 @@ squadai remove --force [--dry-run] [--json]
 The `--force` flag is required to prevent accidental removal. Without it, the command exits with an error.
 
 Behavior:
-- Files that are entirely managed (e.g., `.opencode/agents/orchestrator.md`, `.cursor/mcp.json`) are deleted
-- Files that contain both managed and user content (e.g., `AGENTS.md` with user notes outside markers) have only the managed marker blocks stripped; user content is preserved
+- Files that SquadAI wrote as a whole (roles, skills, commands, workflows) are deleted. A file you changed after SquadAI wrote it is kept and named in the output, and with `--json` in `kept`. A JSON file with comments of a tool that is switched off is kept too, because SquadAI cannot take its entries out. For a tool in use, `remove` stops with an error and changes nothing
+- Project instructions from `/squadai-init`, in roles and in `AGENTS.md`, go too. The output names the files, `--json` lists them in `instructions`, and the backup keeps them
+- Files that also hold your own content (e.g., `AGENTS.md` with notes outside the markers) lose only SquadAI's sections or entries
+- Your own files stay, also when SquadAI would have written a file of the same name. So do your notes in `docs/memory/` and everything outside the project that a symbolic link in it leads to. Only a file with exactly the text SquadAI would write counts as SquadAI's
 - An MCP server, agent setting, plugin or package you already had stays, even when `project.json` declares it with the same value. An entry that an earlier SquadAI release already recorded as its own in `.squadai/managed.json` is still removed
-- If the declared value of such an entry changes later, `apply` reports a conflict and writes nothing. Edit your entry to match, or for an MCP server or agent setting run `apply --overwrite-unmanaged`, which makes the replaced entry SquadAI's
-- The `.squadai/` config directory is not removed — only the generated output files
+- If the declared value of such an entry changes later, `apply` asks in its review whether to keep your entry or overwrite it. Without a review (`--no-review`, `--json`, or no terminal) it reports a conflict and writes nothing. Edit your entry to match, or run `apply --overwrite-unmanaged`, which makes the replaced entry SquadAI's. In a review that flag only sets the answers it starts with
+- Two things stay in `.claude/settings.json`: hooks that `project.json` declares and the switch for Claude Code agent teams. Take them out by hand
+- The `.squadai/` folder is deleted too, after a backup
+
+Projects last applied by v0.10.0 or older have no record of what each file looked like. There, `remove` deletes the files SquadAI created even if you changed them since. The backup holds them.
 
 **Example:**
 
 ```sh
 $ squadai remove --force
-  removed  .opencode/agents/orchestrator.md
-  removed  .opencode/agents/brainstormer.md
-  removed  .cursor/mcp.json
-  stripped AGENTS.md (managed markers removed, user content preserved)
-  stripped .github/copilot-instructions.md (managed markers removed)
-  removed  .windsurf/workflows/tdd-workflow.md
-
-Removed 4 files, stripped 2 files.
+Backup created: 20261225T025417Z-493d74ee
+Removed 87 files, stripped markers from 1 files.
+  deleted: opencode.json
+  deleted: .opencode/agents/orchestrator.md
+  ...
+  stripped: AGENTS.md (user content preserved)
+  kept:    .claude/agents/implementer.md (you changed it after SquadAI wrote it)
 ```
 
 **Dry run:**
 
 ```sh
-$ squadai remove --force --dry-run
-Dry run: would remove 4 files, strip 2 files.
-  would remove  .opencode/agents/orchestrator.md
-  would strip   AGENTS.md
+$ squadai remove --dry-run
+Dry run: would remove 87 file(s), strip 1 file(s).
+  delete:  opencode.json
   ...
-```
-
-**Without --force:**
-
-```sh
-$ squadai remove
-Error: --force is required to remove managed files.
+  strip:   AGENTS.md (user content preserved)
+  kept:    .claude/agents/implementer.md (you changed it after SquadAI wrote it)
 ```
 
 ---
@@ -643,7 +650,7 @@ Each entry runs `squadai budget-hook --event <name>`, an internal command that r
 - Usage comes from Pi's own session files. The daily budget counts this project's Pi usage in the last 24 hours, from the directory holding the current session file, so a custom `--session-dir` works. The session budget counts the current session file.
 - The file is rewritten when `enforcement` changes and deleted when it is unset. Do not edit it.
 
-Not covered yet: refusing a `/model` switch to a pricier model. Claude Code has a `PreModelSwitch` hook for it, but `usage` has no tier ceiling to compare against. `profile_tiers` maps context profiles to tiers for budget fitting, not to a maximum. Codex and Pi budget files are not removed when you disable those agents in the project.
+Not covered yet: refusing a `/model` switch to a pricier model. Claude Code has a `PreModelSwitch` hook for it, but `usage` has no tier ceiling to compare against. `profile_tiers` maps context profiles to tiers for budget fitting, not to a maximum.
 
 ---
 
@@ -694,20 +701,51 @@ The version is set at build time via Go ldflags.
 
 ---
 
-## Interactive TUI
+## Terminal UI
 
-When invoked with no arguments, `squadai` launches a terminal UI with nine screens:
+Run `squadai` with no arguments. A project without a setup starts with a few questions; any other project opens the home screen.
 
-1. **Intro** — tool name, version, current mode, detected adapters with delegation strategies
-2. **Menu** — Init/Setup, Plan (dry-run), Apply, Sync, Team Status, Verify, Restore backup, Quit
-3. **Running** — progress indicator while a command executes
-4. **Result** — command output display
-5. **Init Methodology** — select TDD, SDD, or Conventional (shows role pipeline for each)
-6. **Team Status** — current methodology, team roles, MCP servers, and enabled plugins
-7. **Init MCP** — toggle MCP servers (Context7 pre-selected by default)
-8. **Init Plugins** — toggle available plugins (filtered by detected agents and methodology)
-9. **Init Summary** — review all selections before confirming
+```text
+  ▞▚ SquadAI  demo-app                                                 v0.10.0
+  ────────────────────────────────────────────────────────────────────────────
 
-The init wizard flow is: Methodology → MCP → Plugins → Summary → Apply.
+  ! 1 file changed since the last apply
+  .mcp.json: file deleted.
 
-The TUI delegates to the same command handlers as the CLI.
+  Your setup                                         What next
+  ├─ OpenCode             ✓ 10 files               › 1  Apply
+  ├─ Claude Code          ! 35 files, 1 missing      2  Check
+  ├─ Grok Build (Cursor)  ✓ 7 files                  3  Change setup
+  ├─ Codex                ✓ 1 file                   4  Skills
+  └─ Shared files         ✓ 13 files                 5  History
+                                                     6  Commands
+                                                     7  Remove SquadAI
+
+  Put back .mcp.json. You see every change before it is written.
+  ────────────────────────────────────────────────────────────────────────────
+  ↑↓ move   enter open   1-7 open   q quit   ? help
+```
+
+The tree shows your one setup and a branch for every place it is written to. The home screen looks at the files again every five seconds. `Shared files` are the ones several tools read, such as `AGENTS.md` and `.agents/skills/`.
+
+| Action | What it does | Same as |
+|---|---|---|
+| 1 Apply | Shows every change, writes them after `y`, and makes a backup first | `squadai apply` |
+| 2 Check | Lists problems first, from the written files, the machine and the setup | `squadai verify` and `squadai doctor` |
+| 3 Change setup | Shows the saved setup and changes it, starting from the current answers | `squadai init --merge`, and it can also switch things off |
+| 4 Skills | Adds skills from the community catalog | `npx skills add` |
+| 5 History | Restores a backup of this project, and lists recorded events | `squadai restore`, `squadai audit` |
+| 6 Commands | Lists the commands for scripts and CI | `squadai --help` |
+| 7 Remove SquadAI | Deletes SquadAI's files after you type the folder name, and lists the files that stay because you changed them | `squadai remove --force` |
+
+**Review.** Moving over a tool shows its files. `enter` goes to the files and then to the changes in one file. Settings you changed yourself are kept unless you press `o` on them, and `]` goes from one to the next. The rest of the file is still updated, and the home screen then says that a file keeps a setting of yours. None of the listed files is written until you press `y`. `squadai apply` in a terminal shows the same review.
+
+**Changing the setup.** Your answers are saved in `.squadai/` when you finish the questions, before the review. A new `docs/memory/` folder is created at the same moment. If you leave the review, the answers stay saved and the home screen shows what is waiting.
+
+**Claude Code's start agent.** The setup asks whether Claude Code opens with the orchestrator role and saves the answer as `claude.start_with_orchestrator` in `.squadai/project.json`. `true` sets `agent` in `.claude/settings.json`, `false` takes that value away again, and without the field SquadAI does not touch it. A start agent of your own always stays.
+
+**Keys.** Arrow keys or `j` and `k` move, `pgup`, `pgdn`, `g` and `G` jump, `esc` goes back, and `?` explains the keys of the current screen. `ctrl+c` quits. While files are being written it waits for the end, and pressing it again stops at once.
+
+The terminal UI needs at least 40 columns. It follows a light or dark terminal and honors `NO_COLOR`.
+
+The terminal UI runs the same code as the commands.

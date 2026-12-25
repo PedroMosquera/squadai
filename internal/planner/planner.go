@@ -2,8 +2,9 @@ package planner
 
 import (
 	"fmt"
-	"path/filepath"
+	"slices"
 
+	"github.com/PedroMosquera/squadai/internal/cleanup"
 	"github.com/PedroMosquera/squadai/internal/components/agent_teams"
 	"github.com/PedroMosquera/squadai/internal/components/agents"
 	"github.com/PedroMosquera/squadai/internal/components/brand"
@@ -23,7 +24,6 @@ import (
 	"github.com/PedroMosquera/squadai/internal/components/workflows"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
-	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/marker"
 )
 
@@ -45,6 +45,7 @@ type Planner struct {
 	efficiencyInstaller  *efficiency.Installer
 	legacyInstructions   *legacyinstructions.Installer
 	copilotManager       *copilot.Manager
+	copilotConfig        domain.CopilotConfig // of the last Plan
 	opts                 Options
 }
 
@@ -52,6 +53,8 @@ type Planner struct {
 type Options struct {
 	// SetClaudeDefaultAgent passes the corresponding option to the agents installer.
 	SetClaudeDefaultAgent bool
+	// OnlyAgents limits the removal of leftovers to these tools, when not empty.
+	OnlyAgents []string
 }
 
 // New returns a Planner with default component installers.
@@ -91,17 +94,37 @@ func (p *Planner) loadFromSet(s *bundle.Set) {
 // It iterates over enabled adapters and components, collecting actions from
 // each component installer, then appends copilot instructions if configured.
 func (p *Planner) Plan(cfg *domain.MergedConfig, adapters []domain.Adapter, homeDir, projectDir string) ([]domain.PlannedAction, error) {
-	var actions []domain.PlannedAction
+	if err := p.build(cfg, projectDir); err != nil {
+		return nil, err
+	}
+	actions, err := p.planComponents(cfg, adapters, homeDir, projectDir)
+	if err != nil {
+		return nil, err
+	}
+	leftovers, err := p.planLeftovers(cfg, adapters, actions, homeDir, projectDir)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(append(actions, leftovers...), func(a domain.PlannedAction) bool {
+		return a.Action == domain.ActionDelete && cleanup.LeadsOutside(projectDir, a.TargetPath)
+	}), nil
+}
 
-	// Build the full installer set via the shared bundle builder so the
-	// planner and verifier cannot drift in how they instantiate components.
+// build makes the full installer set via the shared bundle builder so the
+// planner and verifier cannot drift in how they instantiate components.
+func (p *Planner) build(cfg *domain.MergedConfig, projectDir string) error {
 	set, err := bundle.Build(cfg, projectDir, bundle.Options{
 		SetClaudeDefaultAgent: p.opts.SetClaudeDefaultAgent,
 	})
 	if err != nil {
-		return nil, err
+		return err
 	}
 	p.loadFromSet(set)
+	return nil
+}
+
+func (p *Planner) planComponents(cfg *domain.MergedConfig, adapters []domain.Adapter, homeDir, projectDir string) ([]domain.PlannedAction, error) {
+	var actions []domain.PlannedAction
 
 	// Collect component actions for each enabled adapter.
 	for _, adapter := range adapters {
@@ -180,15 +203,6 @@ func (p *Planner) Plan(cfg *domain.MergedConfig, adapters []domain.Adapter, home
 				return nil, fmt.Errorf("plan commands for %s: %w", adapter.ID(), err)
 			}
 			actions = append(actions, cmdsActions...)
-		} else if ok {
-			// Only an explicit "enabled": false removes files. With the key
-			// absent, apply never owned them (they may predate it, written by
-			// the old install-commands command).
-			removeActions, err := commands.New(cfg.Commands).PlanRemoval(adapter, projectDir)
-			if err != nil {
-				return nil, fmt.Errorf("plan commands removal for %s: %w", adapter.ID(), err)
-			}
-			actions = append(actions, removeActions...)
 		}
 
 		// Plugins component.
@@ -260,6 +274,7 @@ func (p *Planner) Plan(cfg *domain.MergedConfig, adapters []domain.Adapter, home
 	}
 
 	// Copilot instructions (project-level, not adapter-specific).
+	p.copilotConfig = cfg.Copilot
 	if cfg.Copilot.InstructionsTemplate != "" {
 		copilotAction, err := p.copilotManager.Plan(projectDir, cfg.Copilot)
 		if err != nil {
@@ -268,10 +283,7 @@ func (p *Planner) Plan(cfg *domain.MergedConfig, adapters []domain.Adapter, home
 		actions = append(actions, copilotAction)
 	}
 
-	actions = dedupeSharedInstructions(actions, projectDir)
-	actions = append(actions, p.planStaleCleanup(cfg, adapters, homeDir, projectDir)...)
-
-	return actions, nil
+	return dedupeSharedInstructions(actions, projectDir), nil
 }
 
 // dedupeSharedInstructions keeps the first action per component on the shared
@@ -291,94 +303,6 @@ func dedupeSharedInstructions(actions []domain.PlannedAction, projectDir string)
 		out = append(out, a)
 	}
 	return out
-}
-
-// planStaleCleanup removes SquadAI's content from files of disabled adapters.
-// A file is deleted only when SquadAI created it and nothing else remains;
-// otherwise its marker blocks or owned JSON keys are stripped in place
-// (ActionUpdate). Files with no recognizable SquadAI content are left alone.
-func (p *Planner) planStaleCleanup(cfg *domain.MergedConfig, adapters []domain.Adapter, homeDir, projectDir string) []domain.PlannedAction {
-	adapterByID := make(map[domain.AgentID]domain.Adapter, len(adapters))
-	for _, adapter := range adapters {
-		adapterByID[adapter.ID()] = adapter
-	}
-
-	// Adapters share files (every adapter writes AGENTS.md), so a path an
-	// enabled adapter still owns must survive cleanup.
-	keep := make(map[string]bool)
-	for adapterKey, adapterCfg := range cfg.Adapters {
-		if !adapterCfg.Enabled {
-			continue
-		}
-		if adapter, ok := adapterByID[domain.AgentID(adapterKey)]; ok {
-			for _, path := range managedFilePaths(adapter, homeDir, projectDir) {
-				keep[path] = true
-			}
-		}
-	}
-
-	// VS Code's legacy instructions file is also the copilot template's target.
-	if cfg.Copilot.InstructionsTemplate != "" {
-		keep[filepath.Join(projectDir, copilot.CopilotInstructionsPath)] = true
-	}
-
-	var cleanupActions []domain.PlannedAction
-
-	for adapterKey, adapterCfg := range cfg.Adapters {
-		if adapterCfg.Enabled {
-			continue
-		}
-		adapter, ok := adapterByID[domain.AgentID(adapterKey)]
-		if !ok {
-			continue
-		}
-
-		for _, path := range managedFilePaths(adapter, homeDir, projectDir) {
-			if path == "" || keep[path] {
-				continue
-			}
-			// Two disabled adapters can share a path; plan it once.
-			keep[path] = true
-
-			stale, exists, err := managed.InspectStale(projectDir, path)
-			if err != nil || !exists || !stale.Found {
-				continue
-			}
-			action := domain.PlannedAction{
-				ID:         fmt.Sprintf("%s-stale-cleanup-%s", adapterKey, sanitizePath(path)),
-				Agent:      adapter.ID(),
-				Component:  domain.ComponentCleanup,
-				TargetPath: path,
-			}
-			if stale.Deletable() {
-				action.Action = domain.ActionDelete
-				action.Description = fmt.Sprintf("delete %s: created by squadai for disabled adapter %s, holds only squadai content", path, adapterKey)
-			} else {
-				action.Action = domain.ActionUpdate
-				action.Description = fmt.Sprintf("strip squadai content from %s for disabled adapter %s (file kept)", path, adapterKey)
-			}
-			cleanupActions = append(cleanupActions, action)
-		}
-	}
-
-	return cleanupActions
-}
-
-// managedFilePaths returns the set of individual file paths that an adapter's
-// components may write to, plus its AGENTS.md import file and the legacy
-// instruction files it wrote before. Directory paths (agents dir, skills dir,
-// etc.) are excluded because their contents are not directly managed as
-// single files.
-func managedFilePaths(adapter domain.Adapter, homeDir, projectDir string) []string {
-	paths := []string{
-		adapter.SystemPromptFile(homeDir),
-		adapter.SettingsPath(homeDir),
-		adapter.ProjectRulesFile(projectDir),
-		adapter.ProjectConfigFile(projectDir),
-		adapter.MCPConfigPath(projectDir),
-		legacyinstructions.ImportFile(adapter, projectDir),
-	}
-	return append(paths, legacyinstructions.LegacyFiles(adapter, homeDir, projectDir)...)
 }
 
 // sanitizePath converts a file path to a string safe for use in an action ID
@@ -472,7 +396,7 @@ func (p *Planner) RenderAction(action domain.PlannedAction, homeDir, projectDir 
 
 	// Copilot instructions are handled by the copilot manager.
 	if action.ID == "copilot-instructions" {
-		return p.renderCopilot(action, oldContent, projectDir)
+		return oldContent, []byte(p.copilotManager.Render(projectDir, p.copilotConfig, string(oldContent))), nil
 	}
 
 	// Route by component.
@@ -527,14 +451,14 @@ func (p *Planner) RenderAction(action domain.PlannedAction, homeDir, projectDir 
 		return oldContent, rendered, err
 
 	case domain.ComponentCleanup:
-		stale, _, err := managed.InspectStale(projectDir, action.TargetPath)
+		removal, err := cleanup.Inspect(projectDir, action.TargetPath, action.Parts...)
 		if err != nil {
 			return oldContent, nil, err
 		}
-		if !stale.Found {
-			return oldContent, oldContent, nil
+		if removal.Kind == cleanup.Strip || removal.Kind == cleanup.Delete {
+			return oldContent, removal.Content, nil
 		}
-		return oldContent, stale.Stripped, nil
+		return oldContent, oldContent, nil
 
 	default:
 		return oldContent, []byte("[content preview not available for " + string(action.Component) + "]"), nil
@@ -713,15 +637,6 @@ func (p *Planner) renderPermissions(action domain.PlannedAction, existing []byte
 		return existing, existing, nil
 	}
 	return existing, newContent, nil
-}
-
-// renderCopilot computes what the copilot manager would write.
-func (p *Planner) renderCopilot(action domain.PlannedAction, existing []byte, projectDir string) ([]byte, []byte, error) {
-	_ = action
-	// We don't have the copilot config here directly; use the manager's logic via Apply
-	// but without writing. Since copilot config is embedded in action ID pattern,
-	// use a fallback preview message.
-	return existing, []byte("[content preview not available for copilot-instructions]"), nil
 }
 
 // injectSection delegates to marker.InjectSection for inserting or replacing

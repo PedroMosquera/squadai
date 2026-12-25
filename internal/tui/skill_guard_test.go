@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -52,5 +54,15 @@ func TestValidateSkillInstallCmd_RejectsTampering(t *testing.T) {
 		if _, err := validateSkillInstallCmd(c); err == nil {
 			t.Errorf("validateSkillInstallCmd(%q) expected error, got nil", c)
 		}
+	}
+}
+
+func TestSkillInstall_RunsOnlyCommandsTheGuardAccepts(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "ran")
+	if res := runShellCommand("touch " + marker); res.err == nil {
+		t.Error("want the guard's error for a command outside the catalog")
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the rejected command ran")
 	}
 }

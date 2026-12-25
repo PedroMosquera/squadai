@@ -183,6 +183,15 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 	if err != nil {
 		return fmt.Errorf("merge and write settings: %w", err)
 	}
+	if len(res.Conflicts) > 0 && i.policy.KeepUserValues {
+		for _, c := range res.Conflicts {
+			delete(incoming, c.Key)
+		}
+		res, err = fileutil.MergeAndWriteJSON(action.TargetPath, incoming, existingManaged, overrides, 0644)
+		if err != nil {
+			return fmt.Errorf("merge and write settings: %w", err)
+		}
+	}
 	if len(res.Conflicts) > 0 {
 		return &domain.ConflictError{
 			TargetPath: action.TargetPath,

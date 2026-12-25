@@ -104,6 +104,12 @@ type ClaudeConfig struct {
 	// runtime by injecting CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 into the
 	// project's .claude/settings.json env map.
 	AgentTeams AgentTeamsConfig `json:"agent_teams,omitempty"`
+
+	// StartWithOrchestrator makes Claude Code open with the orchestrator role
+	// (true) or takes that setting away again (false). Without a value
+	// SquadAI leaves the start agent as it is. A start agent of the user's
+	// own is never replaced.
+	StartWithOrchestrator *bool `json:"start_with_orchestrator,omitempty"`
 }
 
 // AgentTeamsConfig is the opt-in toggle for the experimental Agent Teams runtime.
@@ -361,6 +367,12 @@ type MergedConfig struct {
 	ActiveContextProfile *ContextProfile `json:"-"`
 	// ActiveProfileName is the name of ActiveContextProfile. Runtime-only.
 	ActiveProfileName string `json:"-"`
+
+	// PersonalAdapters and PersonalComponents name the entries of Adapters and
+	// Components that only this user's settings or a flag decide. Project files
+	// belong to the whole team, so none may be deleted because of them.
+	PersonalAdapters   map[string]bool `json:"-"`
+	PersonalComponents map[string]bool `json:"-"`
 }
 
 // DefaultUserConfig returns a sensible default for first-time users.

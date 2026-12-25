@@ -34,6 +34,8 @@ const refinementPlaceholder = "<!-- empty until /squadai-init populates -->"
 // populated /squadai-init block, which must not be thrown away, from an empty one.
 const (
 	RefinementSectionID   = refinementSectionID
+	TeamSectionID         = teamSectionID
+	MemorySectionID       = memorySectionID
 	RefinementPlaceholder = refinementPlaceholder
 )
 
@@ -44,8 +46,8 @@ const memoryProtocolSubagentStub = "## Project Memory Protocol\n\nBefore startin
 
 // Options controls optional behavior of the agents installer.
 type Options struct {
-	// SetClaudeDefaultAgent writes .claude/settings.json with the orchestrator as
-	// the default agent when Claude Code's native delegation is active.
+	// SetClaudeDefaultAgent acts as if the setup had
+	// claude.start_with_orchestrator, whatever it says.
 	SetClaudeDefaultAgent bool
 }
 
@@ -240,28 +242,12 @@ func (i *Installer) planNativeAgents(adapter domain.Adapter, homeDir, projectDir
 	}
 	actions = append(actions, a)
 
-	// When Claude Code's default-agent feature is active, WriteDefaultAgentSettings
-	// writes .claude/settings.json during Apply. Emit a planned action so that
-	// collectAllTargetPaths (used by RunRemove) can find and clean up the file.
-	if i.opts.SetClaudeDefaultAgent && adapter.ID() == domain.AgentClaudeCode {
-		settingsPath := filepath.Join(projectDir, ".claude", "settings.json")
-		settingsActionID := fmt.Sprintf("%s-default-agent-settings", adapter.ID())
-		existing, readErr := fileutil.ReadFileOrEmpty(settingsPath)
-		if readErr != nil {
-			return nil, fmt.Errorf("read claude default agent settings: %w", readErr)
+	if adapter.ID() == domain.AgentClaudeCode {
+		start, err := i.planStartAgent(projectDir)
+		if err != nil {
+			return nil, err
 		}
-		settingsAction := domain.ActionSkip
-		if len(existing) == 0 {
-			settingsAction = domain.ActionCreate
-		}
-		actions = append(actions, domain.PlannedAction{
-			ID:          settingsActionID,
-			Agent:       adapter.ID(),
-			Component:   domain.ComponentAgents,
-			Action:      settingsAction,
-			TargetPath:  settingsPath,
-			Description: "claude default agent settings",
-		})
+		actions = append(actions, start...)
 	}
 
 	// Sub-agents for each non-orchestrator team role.
@@ -471,172 +457,35 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 		return nil
 	}
 
-	switch {
-	case strings.HasPrefix(action.Description, "team:native:"):
-		return i.applyNativeAgent(action)
-	case strings.HasPrefix(action.Description, "team:prompt:"):
-		return i.applyMarkerInjection(action, "prompt")
-	case strings.HasPrefix(action.Description, "team:solo:"):
-		return i.applyMarkerInjection(action, "solo")
-	case action.Description == "claude default agent settings":
-		// This action exists solely to track the settings.json path for
-		// collectAllTargetPaths (used by RunRemove). The actual write is
-		// performed by applyNativeAgent via WriteDefaultAgentSettings.
-		// Nothing to do here.
-		return nil
-	default:
-		return i.applyCustomAgent(action)
+	if action.Description == startAgentDescription {
+		return i.applyStartAgent(action)
 	}
+	return i.applyContent(action)
 }
 
-// applyNativeAgent re-renders and writes a native agent file.
-func (i *Installer) applyNativeAgent(action domain.PlannedAction) error {
-	if i.config == nil {
-		return fmt.Errorf("applyNativeAgent: config is nil")
-	}
-
-	// Derive role name from the target path filename.
-	roleName := strings.TrimSuffix(filepath.Base(action.TargetPath), ".md")
-	methodology := string(i.config.Methodology)
-
-	// Build template data. We don't have homeDir/projectDir in Apply, so derive
-	// projectDir from the target path by stripping the agents subdir.
-	// Target: <projectDir>/<agentsSubPath>/<roleName>.md
-	// We use the stored projectDir from construction.
-
-	data, err := i.buildTemplateDataFromAction(i.config, roleName, action.Agent)
+// applyContent writes what RenderContent shows for the action.
+func (i *Installer) applyContent(action domain.PlannedAction) error {
+	content, err := i.RenderContent(action)
 	if err != nil {
 		return err
 	}
-
-	var templateContent string
-	if roleName == "orchestrator" {
-		templateContent = assets.MustRead("teams/" + methodology + "/orchestrator-native.md")
-	} else {
-		templateContent, err = assets.Read("teams/" + methodology + "/" + roleName + ".md")
-		if err != nil {
-			return fmt.Errorf("read team agent template %s: %w", roleName, err)
-		}
+	if err := os.MkdirAll(filepath.Dir(action.TargetPath), 0755); err != nil {
+		return fmt.Errorf("create folder for %s: %w", action.TargetPath, err)
 	}
-
-	rendered, err := renderTemplate(roleName, templateContent, data)
-	if err != nil {
-		return fmt.Errorf("render team agent %s: %w", roleName, err)
-	}
-
-	// Inject resolved model for this role.
-	if role, ok := i.config.Team[roleName]; ok {
-		rendered = injectModelIntoFrontmatter(rendered,
-			model.ResolveRoleModelFor(i.config, methodology, roleName, role.Model,
-				action.Agent, i.modelCatalogForApply()))
-	}
-
-	// Translate frontmatter to Claude-native format when applicable.
-	translated, err := i.maybeTranslateContent(action.Agent, roleName, rendered)
-	if err != nil {
-		return fmt.Errorf("translate frontmatter for %s: %w", roleName, err)
-	}
-
-	dir := filepath.Dir(action.TargetPath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return fmt.Errorf("create agents dir: %w", err)
-	}
-
-	// Preserve existing refinement block so /squadai-init content survives re-apply.
-	refinementContent := refinementPlaceholder
-	if existing, readErr := os.ReadFile(action.TargetPath); readErr == nil {
-		if ex := marker.ExtractSection(string(existing), refinementSectionID); ex != "" {
-			refinementContent = ex
-		}
-	}
-	translated = marker.InjectSection(translated, refinementSectionID, refinementContent)
-
-	// Inject memory protocol: full block for orchestrator, short stub for
-	// subagents; the active context profile's memory scope can downgrade both.
-	translated = i.injectNativeMemoryProtocol(translated, action.Agent, roleName)
-
-	if _, err := fileutil.WriteAtomic(action.TargetPath, []byte(translated), 0644); err != nil {
-		return fmt.Errorf("write team agent %s: %w", roleName, err)
-	}
-
-	// For Claude Code: optionally write .claude/settings.json to set the orchestrator
-	// as the default agent when the user confirmed it in the wizard.
-	if roleName == "orchestrator" &&
-		action.Agent == domain.AgentClaudeCode &&
-		i.opts.SetClaudeDefaultAgent {
-		if err := claude.WriteDefaultAgentSettings(i.projectDir, "orchestrator"); err != nil {
-			return fmt.Errorf("write claude default agent settings: %w", err)
-		}
-	}
-
-	return nil
-}
-
-// applyMarkerInjection renders the orchestrator template and injects it into the rules file.
-func (i *Installer) applyMarkerInjection(action domain.PlannedAction, variant string) error {
-	if i.config == nil {
-		return fmt.Errorf("applyMarkerInjection: config is nil")
-	}
-
-	methodology := string(i.config.Methodology)
-	data, err := i.buildTemplateDataFromAction(i.config, "orchestrator", action.Agent)
-	if err != nil {
-		return err
-	}
-
-	templateBody := assets.MustRead("teams/" + methodology + "/orchestrator-" + variant + ".md")
-	if action.Mode == budgetModeSummary {
-		templateBody = orchestratorDigestTemplate
-	}
-	rendered, err := renderTemplate("orchestrator", templateBody, data)
-	if err != nil {
-		return fmt.Errorf("render %s orchestrator: %w", variant, err)
-	}
-
-	existing, err := fileutil.ReadFileOrEmpty(action.TargetPath)
-	if err != nil {
-		return fmt.Errorf("read rules file: %w", err)
-	}
-
-	updated := marker.InjectSection(string(existing), teamSectionID, rendered)
-
-	// Preserve existing refinement block so /squadai-init content survives re-apply.
-	refinementContent := refinementPlaceholder
-	if ex := marker.ExtractSection(string(existing), refinementSectionID); ex != "" {
-		refinementContent = ex
-	}
-	updated = marker.InjectSection(updated, refinementSectionID, refinementContent)
-
-	// Inject or clear the per-adapter memory-protocol block (idempotent).
-	// When the memory component is enabled it owns the rules-file protocol,
-	// so the duplicate legacy section is removed instead.
-	updated = i.injectRulesMemoryProtocol(updated, action.Agent)
-
-	if _, err := fileutil.WriteAtomic(action.TargetPath, []byte(updated), 0644); err != nil {
-		return fmt.Errorf("write rules file: %w", err)
-	}
-
-	return nil
-}
-
-// applyCustomAgent writes a custom agent definition file.
-func (i *Installer) applyCustomAgent(action domain.PlannedAction) error {
-	name := strings.TrimSuffix(filepath.Base(action.TargetPath), ".md")
-	content, err := i.customAgentContent(action.Agent, name)
-	if err != nil {
-		return err
-	}
-
-	dir := filepath.Dir(action.TargetPath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return fmt.Errorf("create agents dir: %w", err)
-	}
-
 	if _, err := fileutil.WriteAtomic(action.TargetPath, []byte(content), 0644); err != nil {
-		return fmt.Errorf("write agent: %w", err)
+		return fmt.Errorf("write %s: %w", action.TargetPath, err)
 	}
-
 	return nil
+}
+
+// keepRefinement carries what /squadai-init wrote into the file over to its
+// new content.
+func keepRefinement(content, existing string) string {
+	refinement := marker.ExtractSection(existing, refinementSectionID)
+	if refinement == "" {
+		refinement = refinementPlaceholder
+	}
+	return marker.InjectSection(content, refinementSectionID, refinement)
 }
 
 // Verify checks post-apply state for the agents component.
@@ -867,6 +716,9 @@ func (i *Installer) RenderContent(action domain.PlannedAction) (string, error) {
 		return i.renderMarkerInjectionContent(action, "prompt")
 	case strings.HasPrefix(action.Description, "team:solo:"):
 		return i.renderMarkerInjectionContent(action, "solo")
+	case action.Description == startAgentDescription:
+		data, _, err := i.startAgentContent(action.TargetPath)
+		return string(data), err
 	default:
 		return i.renderCustomAgentContent(action)
 	}
@@ -903,7 +755,15 @@ func (i *Installer) renderNativeAgentContent(action domain.PlannedAction) (strin
 			model.ResolveRoleModelFor(i.config, methodology, roleName, role.Model,
 				action.Agent, i.modelCatalogForApply()))
 	}
-	return i.maybeTranslateContent(action.Agent, roleName, rendered)
+	translated, err := i.maybeTranslateContent(action.Agent, roleName, rendered)
+	if err != nil {
+		return "", fmt.Errorf("translate frontmatter for %s: %w", roleName, err)
+	}
+	existing, err := fileutil.ReadFileOrEmpty(action.TargetPath)
+	if err != nil {
+		return "", fmt.Errorf("read team agent %s: %w", roleName, err)
+	}
+	return i.injectNativeMemoryProtocol(keepRefinement(translated, string(existing)), action.Agent, roleName), nil
 }
 
 // orchestratorDigestTemplate is the compact orchestrator injected into rules
@@ -963,9 +823,8 @@ func (i *Installer) renderMarkerInjectionContent(action domain.PlannedAction, va
 		return "", fmt.Errorf("read rules file: %w", readErr)
 	}
 
-	updated := marker.InjectSection(string(existing), teamSectionID, rendered)
-	updated = i.injectRulesMemoryProtocol(updated, action.Agent)
-	return updated, nil
+	updated := keepRefinement(marker.InjectSection(string(existing), teamSectionID, rendered), string(existing))
+	return i.injectRulesMemoryProtocol(updated, action.Agent), nil
 }
 
 // renderCustomAgentContent computes the content for a custom agent file.

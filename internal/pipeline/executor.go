@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/backup"
+	"github.com/PedroMosquera/squadai/internal/cleanup"
 	"github.com/PedroMosquera/squadai/internal/components/copilot"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/managed"
@@ -176,8 +176,26 @@ loop:
 		}
 	}
 
+	// After a rollback the files hold what they held before, not SquadAI's text.
+	if e.projectDir != "" && report.Success {
+		// Best effort: without the record, a later cleanup cannot tell whether
+		// the user changed a file, but this apply did its work.
+		_ = cleanup.Record(e.projectDir, settled(report.Steps))
+	}
+
 	e.sink.Send(Event{Type: EventPipelineDone, Total: total})
 	return report, nil
+}
+
+// settled returns the actions whose target now holds what the plan wanted.
+func settled(steps []domain.StepResult) []domain.PlannedAction {
+	var actions []domain.PlannedAction
+	for _, step := range steps {
+		if step.Status == domain.StepSuccess && step.Action.Action != domain.ActionDelete && step.Action.Component != domain.ComponentCleanup {
+			actions = append(actions, step.Action)
+		}
+	}
+	return actions
 }
 
 func (e *Executor) executeOne(action domain.PlannedAction) domain.StepResult {
@@ -189,7 +207,7 @@ func (e *Executor) executeOne(action domain.PlannedAction) domain.StepResult {
 	}
 
 	if action.Component == domain.ComponentCleanup {
-		if err := e.applyCleanup(action.TargetPath); err != nil {
+		if err := cleanup.Apply(e.projectDir, action); err != nil {
 			return domain.StepResult{
 				Action: action,
 				Status: domain.StepFailed,
@@ -214,7 +232,7 @@ func (e *Executor) executeOne(action domain.PlannedAction) domain.StepResult {
 		}
 		// A skill is a folder; leaving it empty would leave a skill dir with no SKILL.md.
 		if action.Component == domain.ComponentSkills {
-			pruneEmptyParents(action.TargetPath, e.projectDir)
+			cleanup.PruneEmptyParents(action.TargetPath, e.projectDir)
 		}
 		if relPath, relErr := filepath.Rel(e.projectDir, action.TargetPath); relErr == nil {
 			_ = managed.UntrackCreatedFile(e.projectDir, relPath)
@@ -270,17 +288,6 @@ func (e *Executor) executeOne(action domain.PlannedAction) domain.StepResult {
 	}
 }
 
-// applyCleanup re-inspects path instead of trusting the planned action type,
-// because the file may have changed since the plan was shown: a delete is
-// downgraded to a strip, or to a no-op, when user content has appeared.
-func (e *Executor) applyCleanup(path string) error {
-	stale, exists, err := managed.InspectStale(e.projectDir, path)
-	if err != nil || !exists {
-		return err
-	}
-	return managed.ApplyStale(e.projectDir, path, stale)
-}
-
 // deleteFile removes path from disk. It is idempotent: if the file does not
 // exist, the call succeeds without error.
 func deleteFile(path string) error {
@@ -289,23 +296,6 @@ func deleteFile(path string) error {
 		return fmt.Errorf("remove %s: %w", path, err)
 	}
 	return nil
-}
-
-// pruneEmptyParents removes the empty directories above path, stopping at the
-// first one that still holds something and never leaving projectDir.
-func pruneEmptyParents(path, projectDir string) {
-	if projectDir == "" {
-		return
-	}
-	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
-		rel, err := filepath.Rel(projectDir, dir)
-		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return
-		}
-		if os.Remove(dir) != nil {
-			return
-		}
-	}
 }
 
 // collectTargetPaths extracts unique target paths from non-skip actions and

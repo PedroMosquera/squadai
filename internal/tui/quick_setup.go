@@ -1,30 +1,22 @@
 package tui
 
 import (
-	"bytes"
 	"fmt"
+	"slices"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/PedroMosquera/squadai/internal/assets"
-	"github.com/PedroMosquera/squadai/internal/cli"
 	"github.com/PedroMosquera/squadai/internal/domain"
 )
 
-// quickInitDoneMsg carries the result of the quick track's init run. It is a
-// distinct message type from commandResult so the init→apply chain cannot be
-// confused with a plain command finishing.
-type quickInitDoneMsg struct {
-	output string
-	err    error
-}
-
-// quickStyleOption is one answer to "How do you like to work?".
 type quickStyleOption struct {
-	label  string
-	desc   string
-	preset domain.SetupPreset
+	label       string
+	desc        string
+	preset      domain.SetupPreset
+	methodology domain.Methodology
+	tier        domain.ModelTier
 }
 
 // quickStyleOptions maps plain-language working styles to canonical CLI
@@ -33,17 +25,17 @@ var quickStyleOptions = []quickStyleOption{
 	{
 		label:  "Keep it simple",
 		desc:   "A light setup: sensible rules, low cost, no extra process.",
-		preset: domain.PresetSoloMinimal,
+		preset: domain.PresetSoloMinimal, methodology: domain.MethodologyConventional, tier: domain.ModelTierStarter,
 	},
 	{
-		label:  "Balanced everyday setup   (recommended)",
-		desc:   "Your AI tools write tests as they go and use a smart mix of fast and powerful models.",
-		preset: domain.PresetSoloPower,
+		label:  "Balanced",
+		desc:   "Your AI tools write tests as they go and use a mix of fast and powerful models. Recommended.",
+		preset: domain.PresetSoloPower, methodology: domain.MethodologyTDD, tier: domain.ModelTierBalanced,
 	},
 	{
 		label:  "Full team of specialists",
-		desc:   "A squad of AI roles (planner, builder, reviewer…) that work from written specs. Most thorough, uses more tokens.",
-		preset: domain.PresetFullSquad,
+		desc:   "AI roles such as planner, builder and reviewer work from written specs. The most thorough, and it uses more tokens.",
+		preset: domain.PresetFullSquad, methodology: domain.MethodologySDD, tier: domain.ModelTierBalanced,
 	},
 }
 
@@ -96,377 +88,245 @@ var quickExtraOptions = []quickExtraOption{
 	},
 }
 
-// startQuickSetup resets the model into the quick setup track. merge controls
-// whether the eventual init run merges with an existing config (menu re-run)
-// or writes a fresh one (first run).
-func (m Model) startQuickSetup(merge bool) Model {
-	m.screen = screenQuickAgents
-	m.initCursor = 0
-	m.quickMerge = merge
-	m.quickFlow = false
-	m.setupPreset = ""
-	m.methodology = ""
-	m.modelTier = ""
-	m.projectMemoryEnabled = true
-	m.projectMemoryScaffold = true // quick track never prompts; scaffold when missing
-	m.agentSelections = make(map[string]bool)
-	for _, a := range m.adapters {
-		m.agentSelections[string(a.ID())] = true
-	}
+// startQuickSetup opens the short setup, from the project's current answers
+// when change is set.
+func (m Model) startQuickSetup(change bool) Model {
+	m = m.withAnswers(change).show(screenQuickAgents)
 	m.quickExtras = make(map[string]bool, len(quickExtraOptions))
 	for _, e := range quickExtraOptions {
-		m.quickExtras[e.key] = e.preChecked
+		switch {
+		case m.before == nil:
+			m.quickExtras[e.key] = e.preChecked
+		case e.isMemory:
+			m.quickExtras[e.key] = m.projectMemoryEnabled
+		default:
+			m.quickExtras[e.key] = m.mcpSelections[e.key]
+		}
 	}
 	return m
 }
 
-// ─── key handling ────────────────────────────────────────────────────────────
+var quickSteps = []screen{screenQuickAgents, screenQuickStyle, screenQuickExtras, screenQuickSummary}
 
-func (m Model) handleQuickAgentsKey(key string) (tea.Model, tea.Cmd) {
-	switch key {
-	case "up", "k":
-		if m.initCursor > 0 {
-			m.initCursor--
-		}
-	case "down", "j":
-		if m.initCursor < len(allCanonicalAgents)-1 {
-			m.initCursor++
-		}
-	case " ":
-		if m.initCursor < len(allCanonicalAgents) {
-			id := string(allCanonicalAgents[m.initCursor])
-			if m.agentSelections == nil {
-				m.agentSelections = make(map[string]bool)
-			}
-			m.agentSelections[id] = !m.agentSelections[id]
-		}
-	case "enter":
-		if countSelected(m.agentSelections) == 0 {
-			// Guard: at least one tool must be selected to continue.
-			return m, nil
-		}
-		m.initCursor = 1 // default to the recommended balanced style
-		m.screen = screenQuickStyle
-		return m, nil
-	case "m":
-		return m.toMenu()
-	}
-	return m, nil
-}
-
-func (m Model) handleQuickStyleKey(key string) (tea.Model, tea.Cmd) {
-	switch key {
-	case "up", "k":
-		if m.initCursor > 0 {
-			m.initCursor--
-		}
-	case "down", "j":
-		if m.initCursor < len(quickStyleOptions)-1 {
-			m.initCursor++
-		}
-	case "enter":
-		m.setupPreset = quickStyleOptions[m.initCursor].preset
-		m.initCursor = 0
-		m.screen = screenQuickExtras
-		return m, nil
-	case "esc":
-		m.initCursor = 0
-		m.screen = screenQuickAgents
-		return m, nil
-	}
-	return m, nil
-}
-
-func (m Model) handleQuickExtrasKey(key string) (tea.Model, tea.Cmd) {
-	switch key {
-	case "up", "k":
-		if m.initCursor > 0 {
-			m.initCursor--
-		}
-	case "down", "j":
-		if m.initCursor < len(quickExtraOptions)-1 {
-			m.initCursor++
-		}
-	case " ":
-		if m.initCursor < len(quickExtraOptions) {
-			if m.quickExtras == nil {
-				m.quickExtras = make(map[string]bool)
-			}
-			k := quickExtraOptions[m.initCursor].key
-			m.quickExtras[k] = !m.quickExtras[k]
-		}
-	case "enter":
-		m.initCursor = 0
-		m.screen = screenQuickSummary
-		return m, nil
-	case "esc":
-		m.initCursor = quickStyleIndex(m.setupPreset)
-		m.screen = screenQuickStyle
-		return m, nil
-	}
-	return m, nil
-}
-
-func (m Model) handleQuickSummaryKey(key string) (tea.Model, tea.Cmd) {
-	switch key {
-	case "enter":
-		if countSelected(m.agentSelections) == 0 {
-			m.initCursor = 0
-			m.screen = screenQuickAgents
-			return m, nil
-		}
-		m = m.applyQuickSelections()
-		m.screen = screenRunning
-		m.output = ""
-		m.err = nil
-		m.quickFlow = true
-		args := m.buildInitArgs()
-		return m, func() tea.Msg {
-			var buf bytes.Buffer
-			err := cli.RunInit(args, &buf)
-			return quickInitDoneMsg{output: buf.String(), err: err}
-		}
-	case "c":
-		// Switch to the advanced track, preserving agent selections.
-		m = m.applyQuickSelections()
-		m.setupPreset = domain.PresetCustom
-		m.initCursor = 0
-		m.screen = screenInitAdapters
-		return m, nil
-	case "esc":
-		m.initCursor = 0
-		m.screen = screenQuickExtras
-		return m, nil
-	}
-	return m, nil
-}
-
-// applyQuickSelections translates quick-track answers into the shared wizard
-// state consumed by buildInitArgs and the post-install panels.
-func (m Model) applyQuickSelections() Model {
-	// Extras → MCP selections. Non-nil map: unchecked extras mean "no MCP".
-	m.mcpSelections = make(map[string]bool)
-	for _, e := range quickExtraOptions {
-		if e.isMemory {
-			continue
-		}
-		m.mcpSelections[e.key] = m.quickExtras[e.key]
-	}
-	m.projectMemoryEnabled = m.quickExtras["project-memory"]
-	// Claude Code starts with the SquadAI coordinator only when it is
-	// actually one of the selected tools.
-	m.setClaudeDefaultAgent = m.agentSelections != nil && m.agentSelections[string(domain.AgentClaudeCode)]
-	return m
-}
-
-// quickStyleIndex returns the quickStyleOptions index for a preset (default:
-// the recommended balanced option).
-func quickStyleIndex(p domain.SetupPreset) int {
-	for i, o := range quickStyleOptions {
-		if o.preset == p {
+func (m Model) quickIndex() int {
+	for i, s := range quickSteps {
+		if s == m.screen {
 			return i
 		}
 	}
-	return 1
+	return 0
 }
 
-// countSelected counts true values in a selection map.
-func countSelected(sel map[string]bool) int {
-	n := 0
-	for _, v := range sel {
-		if v {
-			n++
-		}
+func (m Model) showQuick(s screen) Model {
+	m = m.show(s)
+	if s == screenQuickStyle {
+		m.listCursor = m.quickStyleIndex()
 	}
-	return n
+	return m
 }
 
-// ─── views ───────────────────────────────────────────────────────────────────
-
-// quickBanner returns the full ASCII team banner when the panel is wide
-// enough for its 56-column art, otherwise the compact monogram used in the
-// header.
-func (m Model) quickBanner() string {
-	if m.panelWidth() >= 60 {
-		if banner, err := assets.Read("brand/banner-squadai.txt"); err == nil {
-			return bannerStyle.Render(banner)
-		}
+func (m Model) handleQuickKey(key string) (tea.Model, tea.Cmd) {
+	if next, ok := moveCursor(key, m.listCursor, len(m.quickOptions())); ok {
+		m.listCursor = next
+		return m, nil
 	}
-	return logoStyle.Render("▞▀▚\n▚▄▞")
+	switch key {
+	case " ":
+		return m.toggle(), nil
+	case "enter":
+		switch m.screen {
+		case screenQuickAgents:
+			if countSelected(m.agentSelections) == 0 {
+				return m, nil
+			}
+		case screenQuickStyle:
+			style := m.quickStyles()[m.listCursor]
+			if style.methodology != m.methodology || style.tier != m.modelTier {
+				m.setupPreset, m.methodology, m.modelTier = style.preset, style.methodology, style.tier
+			}
+		case screenQuickSummary:
+			return m.applyQuickSelections().saveSetup()
+		}
+		return m.showQuick(quickSteps[m.quickIndex()+1]), nil
+	case "c":
+		if m.screen == screenQuickSummary {
+			m = m.applyQuickSelections()
+			m.setupPreset = domain.PresetCustom
+			return m.showStep(screenInitAdapters), nil
+		}
+	case "esc":
+		if m.screen == screenQuickAgents {
+			return m.toMenu()
+		}
+		return m.showQuick(quickSteps[m.quickIndex()-1]), nil
+	}
+	return m, nil
 }
 
-// viewQuickAgents renders Q1: which AI coding tools do you use.
-func (m Model) viewQuickAgents() string {
-	var content strings.Builder
-	content.WriteString(m.quickBanner())
-	content.WriteString("\n\n")
-	content.WriteString(headingStyle.Render("Welcome to SquadAI") + "\n\n")
-	content.WriteString("SquadAI writes one shared setup for all your AI coding tools, so they\n")
-	content.WriteString("follow the same rules and remember the same things.\n\n")
-	content.WriteString(headingStyle.Render("Which AI coding tools do you use?") + "\n")
-	content.WriteString(mutedStyle.Render("We found these on your machine (pre-checked). Toggle any others you use.") + "\n\n")
-
-	detectedSet := make(map[string]bool, len(m.adapters))
-	for _, a := range m.adapters {
-		detectedSet[string(a.ID())] = true
+// applyQuickSelections turns the answers into the ones the full setup uses.
+func (m Model) applyQuickSelections() Model {
+	if m.before == nil {
+		m.mcpSelections = make(map[string]bool)
 	}
-
-	for i, agentID := range allCanonicalAgents {
-		id := string(agentID)
-		checked := m.agentSelections != nil && m.agentSelections[id]
-
-		var checkStr string
-		if checked {
-			checkStr = badgeActiveStyle.Render("[x]")
-		} else {
-			checkStr = badgeDisabledStyle.Render("[ ]")
+	for _, e := range quickExtraOptions {
+		if !e.isMemory {
+			m.mcpSelections[e.key] = m.quickExtras[e.key]
 		}
-
-		name := agentDisplayName(agentID)
-		var nameStr string
-		if i == m.initCursor {
-			nameStr = activeStyle.Render(name)
-		} else {
-			nameStr = name
-		}
-
-		var suffix string
-		if !detectedSet[id] {
-			suffix = mutedStyle.Render("(not found on this machine)")
-		}
-
-		content.WriteString(fmt.Sprintf("  %s %-20s %s\n", checkStr, nameStr, suffix))
 	}
-
-	if countSelected(m.agentSelections) == 0 {
-		content.WriteString("\n" + authBadgeStyle.Render("Select at least one tool to continue.") + "\n")
-	}
-
-	var b strings.Builder
-	b.WriteString(m.renderPanel(strings.TrimRight(content.String(), "\n")))
-	b.WriteString("\n\n")
-	b.WriteString(mutedStyle.Render("space: toggle   enter: continue   m: full menu   ctrl+c: quit"))
-	return b.String()
+	m.projectMemoryEnabled = m.quickExtras["project-memory"]
+	return m
 }
 
-// viewQuickStyle renders Q2: how do you like to work.
-func (m Model) viewQuickStyle() string {
-	var content strings.Builder
-	content.WriteString(headingStyle.Render("How do you like to work?") + "\n\n")
-
-	for i, opt := range quickStyleOptions {
-		if i == m.initCursor {
-			content.WriteString(activeStyle.Render("> "+opt.label) + "\n")
-		} else {
-			content.WriteString("  " + opt.label + "\n")
-		}
-		content.WriteString(mutedStyle.Render("    "+opt.desc) + "\n\n")
+// quickStyles lists the ways of working to choose from. One that the project
+// has and no other row describes comes first, so that enter keeps it.
+func (m Model) quickStyles() []quickStyleOption {
+	if m.before == nil || m.before.Methodology == "" {
+		return quickStyleOptions
 	}
-
-	var b strings.Builder
-	b.WriteString(m.renderPanel(strings.TrimRight(content.String(), "\n")))
-	b.WriteString("\n\n")
-	b.WriteString(mutedStyle.Render("↑/↓: navigate   enter: continue   esc: back"))
-	return b.String()
+	now := quickStyleOption{preset: m.before.Preset, methodology: m.before.Methodology, tier: m.before.ModelTier}
+	if !presetFits(now.preset, now.methodology, now.tier) {
+		now.preset = domain.PresetCustom
+	}
+	for _, o := range quickStyleOptions {
+		if o.methodology == now.methodology && o.tier == now.tier {
+			return quickStyleOptions
+		}
+	}
+	now.label = "As it is now"
+	now.desc = choiceLabel(methodologyChoices, now.methodology)
+	if now.tier != "" {
+		now.desc += ", with models set to " + choiceLabel(modelTierChoices, now.tier)
+	}
+	now.desc = visible(now.desc) + "."
+	return append([]quickStyleOption{now}, quickStyleOptions...)
 }
 
-// viewQuickExtras renders Q3: optional extras.
-func (m Model) viewQuickExtras() string {
-	var content strings.Builder
-	content.WriteString(headingStyle.Render("Anything extra?") + "\n")
-	content.WriteString(mutedStyle.Render(`All optional. You can change these later with "Quick Setup".`) + "\n\n")
-
-	for i, opt := range quickExtraOptions {
-		var checkStr string
-		if m.quickExtras[opt.key] {
-			checkStr = badgeActiveStyle.Render("[x]")
-		} else {
-			checkStr = badgeDisabledStyle.Render("[ ]")
+// quickStyleIndex returns the row of the current way of working, or the
+// recommended one when nothing is chosen yet.
+func (m Model) quickStyleIndex() int {
+	styles := m.quickStyles()
+	for _, same := range []func(quickStyleOption) bool{
+		func(o quickStyleOption) bool { return o.methodology == m.methodology && o.tier == m.modelTier },
+		func(o quickStyleOption) bool { return o.preset == domain.PresetSoloPower },
+	} {
+		if i := slices.IndexFunc(styles, same); i >= 0 {
+			return i
 		}
-
-		var labelStr string
-		if i == m.initCursor {
-			labelStr = activeStyle.Render(opt.label)
-		} else {
-			labelStr = opt.label
-		}
-
-		content.WriteString(fmt.Sprintf("  %s %s\n", checkStr, labelStr))
-		content.WriteString(mutedStyle.Render("      "+opt.desc) + "\n\n")
 	}
-
-	var b strings.Builder
-	b.WriteString(m.renderPanel(strings.TrimRight(content.String(), "\n")))
-	b.WriteString("\n\n")
-	b.WriteString(mutedStyle.Render("space: toggle   enter: continue   esc: back"))
-	return b.String()
+	return 0
 }
 
-// viewQuickSummary renders Q4: ready to set up.
-func (m Model) viewQuickSummary() string {
-	var content strings.Builder
-	content.WriteString(headingStyle.Render("Ready to set up") + "\n\n")
+func countSelected(sel map[string]bool) int { return len(selectedKeys(sel)) }
 
-	// Tools line.
-	var tools []string
-	for _, agentID := range allCanonicalAgents {
-		if m.agentSelections != nil && m.agentSelections[string(agentID)] {
-			tools = append(tools, agentDisplayName(agentID))
+func (m Model) quickOptions() []option {
+	var out []option
+	switch m.screen {
+	case screenQuickAgents:
+		return m.agentOptions()
+	case screenQuickStyle:
+		for _, o := range m.quickStyles() {
+			out = append(out, option{label: o.label, desc: o.desc})
+		}
+	case screenQuickExtras:
+		for _, o := range quickExtraOptions {
+			out = append(out, option{mark: checkMark(m.quickExtras[o.key]), label: o.label, desc: o.desc})
 		}
 	}
-	toolsLine := "(none selected)"
-	if len(tools) > 0 {
-		toolsLine = strings.Join(tools, ", ")
+	return out
+}
+
+func (m Model) quickPage() page {
+	width := m.canvas().inner()
+	p := page{
+		title: "Set up", side: fmt.Sprintf("step %d of %d", m.quickIndex()+1, len(quickSteps)),
+		keys: []keyHint{{"↑↓", "move"}, {"space", "on or off"}, {"enter", "continue"}, {"esc", "back"}},
 	}
-	content.WriteString(fmt.Sprintf("  %-8s %s\n", "Tools", toolsLine))
+	switch m.screen {
+	case screenQuickAgents:
+		if m.before == nil {
+			p.header = m.banner()
+		}
+		p.add(headingStyle.Render("Which AI coding tools do you use?"), m.agentsNote())
+		p.keys[3].does = "menu"
+	case screenQuickStyle:
+		p.add(headingStyle.Render("How do you like to work?"))
+		p.keys = []keyHint{{"↑↓", "move"}, {"enter", "choose"}, {"esc", "back"}}
+	case screenQuickExtras:
+		p.add(headingStyle.Render("Anything extra?"), mutedStyle.Render("You can change these at any time."))
+	case screenQuickSummary:
+		return m.quickSummary(p, width)
+	}
+	p.add("")
+	p.list(optionList(m.quickOptions(), m.listCursor, width))
+	return p
+}
 
-	// Style line.
-	style := quickStyleOptions[quickStyleIndex(m.setupPreset)]
-	content.WriteString(fmt.Sprintf("  %-8s %s\n", "Style", strings.TrimSpace(strings.Split(style.label, "  ")[0])))
-
-	// Extras line.
+func (m Model) quickSummary(p page, width int) page {
 	var extras []string
-	for _, opt := range quickExtraOptions {
-		if m.quickExtras[opt.key] {
-			extras = append(extras, opt.label)
+	for _, o := range quickExtraOptions {
+		if m.quickExtras[o.key] {
+			extras = append(extras, o.label)
 		}
 	}
-	extrasLine := "none"
-	if len(extras) > 0 {
-		extrasLine = strings.Join(extras, ", ")
+	p.add(headingStyle.Render("Ready to set up"), "")
+	p.add(facts(width,
+		[2]string{"Tools", joinOr(agentNames(m.agentSelections), "none")},
+		[2]string{"Style", m.styleName()},
+		[2]string{"Extras", joinOr(extras, "none")},
+	)...)
+	p.add("")
+	if note := m.startAgentNote(); note != "" {
+		p.add(wrap(note, width)...)
 	}
-	content.WriteString(fmt.Sprintf("  %-8s %s\n", "Extras", extrasLine))
-
-	if m.agentSelections != nil && m.agentSelections[string(domain.AgentClaudeCode)] {
-		content.WriteString("\n")
-		content.WriteString("Claude Code will start with the SquadAI coordinator by default.\n")
-	}
-
-	content.WriteString("\n")
-	content.WriteString(mutedStyle.Render(`This writes config files into this project. A backup is taken first, and "Remove SquadAI Config" undoes everything.`) + "\n")
-
-	var b strings.Builder
-	b.WriteString(m.renderPanel(strings.TrimRight(content.String(), "\n")))
-	b.WriteString("\n\n")
-	b.WriteString(mutedStyle.Render("enter: set everything up   c: customize (advanced)   esc: back"))
-	return b.String()
+	p.add(m.afterSetup(width)...)
+	p.scrolls = true
+	p.keys = []keyHint{{"enter", "see the changes"}, {"c", "choose more yourself"}, {"esc", "back"}}
+	return p
 }
 
-// viewQuickDone renders the post-apply success screen for the quick track.
-func (m Model) viewQuickDone() string {
-	var content strings.Builder
-	content.WriteString(successStyle.Render("✓ You're all set. Open your AI tool in this folder and start working.") + "\n")
-
-	// Show post-install auth guidance when any selected MCPs require credentials.
-	if panel := renderPostInstallAuthPanel(m.mcpSelections); panel != "" {
-		content.WriteString("\n")
-		content.WriteString(panel)
-		content.WriteString("\n")
+// styleName names the chosen way of working. One without a name of its own is
+// described.
+func (m Model) styleName() string {
+	style := m.quickStyles()[m.quickStyleIndex()]
+	if style.label == "As it is now" {
+		return strings.TrimSuffix(style.desc, ".")
 	}
+	return style.label
+}
 
-	var b strings.Builder
-	b.WriteString(m.renderPanel(strings.TrimRight(content.String(), "\n")))
-	b.WriteString("\n\n")
-	b.WriteString(mutedStyle.Render("Press any key to go to the menu."))
-	return b.String()
+func (m Model) quickDonePage() page {
+	width := m.canvas().inner()
+	p := page{title: "Setup done", side: projectName(), scrolls: true, keys: []keyHint{{"enter", "menu"}}}
+	p.add(successStyle.Bold(true).Render("✓ You're all set"))
+	p.add(wrap("Open your AI tool in this folder and start working. SquadAI made "+count(m.writes, "change", "changes")+" and a backup.", width)...)
+	if done := m.applyBranches(); len(done) > 0 {
+		p.add("")
+		p.add(treeLines(done, width)...)
+	}
+	if notes := authNotes(m.mcpSelections, width); len(notes) > 0 {
+		p.add("")
+		p.add(notes...)
+	}
+	return p
+}
+
+// banner is the squad drawing for the first screen, or nil when the terminal
+// is too small to hold it and the question.
+func (m Model) banner() []string {
+	const drawingWidth, robotFrom, nameFrom = 56, 24, 31
+	if m.canvas().inner() < drawingWidth || m.height > 0 && m.height < 24 {
+		return nil
+	}
+	art, err := assets.Read("brand/banner-squadai.txt")
+	if err != nil {
+		return nil
+	}
+	var lines []string
+	for _, l := range strings.Split(strings.Trim(art, "\n"), "\n") {
+		runes := []rune(pad(l, drawingWidth))
+		lines = append(lines, brandStyle.Render(string(runes[:robotFrom]))+
+			aquaStyle.Render(string(runes[robotFrom:nameFrom]))+
+			headingStyle.Render(string(runes[nameFrom:])))
+	}
+	return lines
 }

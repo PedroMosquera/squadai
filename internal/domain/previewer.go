@@ -33,6 +33,9 @@ type Conflict struct {
 	Key           string `json:"key"`
 	UserValue     string `json:"user_value"`
 	IncomingValue string `json:"incoming_value"`
+
+	// Overwrite is the answer that the review starts with.
+	Overwrite bool `json:"-"`
 }
 
 // truncate returns s shortened to at most n runes, appending "…" when it had

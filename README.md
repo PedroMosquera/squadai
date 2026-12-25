@@ -64,14 +64,37 @@ Linux `.deb` and `.rpm` packages are published on every [release](https://github
 
 ## Quick start
 
-The fastest path is the interactive TUI wizard:
+The fastest path is the terminal UI:
 
 ```sh
 cd your-project
 squadai
 ```
 
-Running `squadai` with no arguments opens a terminal UI that walks you through choosing a methodology, enabling MCP servers, and selecting plugins. At the end it asks to apply the config.
+In a new project it asks which AI tools you use and how you like to work, then shows every file it is about to write. After that the same command opens the home screen, which tells you whether your tools still match your setup:
+
+```text
+  ▞▚ SquadAI  demo-app                                                 v0.10.0
+  ────────────────────────────────────────────────────────────────────────────
+
+  ! 1 file changed since the last apply
+  .mcp.json: file deleted.
+
+  Your setup                                         What next
+  ├─ OpenCode             ✓ 10 files               › 1  Apply
+  ├─ Claude Code          ! 35 files, 1 missing      2  Check
+  ├─ Grok Build (Cursor)  ✓ 7 files                  3  Change setup
+  ├─ Codex                ✓ 1 file                   4  Skills
+  └─ Shared files         ✓ 13 files                 5  History
+                                                     6  Commands
+                                                     7  Remove SquadAI
+
+  Put back .mcp.json. You see every change before it is written.
+  ────────────────────────────────────────────────────────────────────────────
+  ↑↓ move   enter open   1-7 open   q quit   ? help
+```
+
+The [terminal UI guide](docs/commands.md#terminal-ui) describes every screen.
 
 To script it:
 
@@ -296,7 +319,7 @@ squadai token-budget        # per-session token cost of the current install
 Setup and daily use:
 
 ```sh
-squadai                     # interactive TUI wizard (first-time setup or re-configure)
+squadai                     # terminal UI: first setup, then status and all everyday actions
 squadai init                # initialize or re-initialize project.json
 squadai apply               # write agent files (idempotent, safe to re-run)
 squadai plan                # show the action plan without applying
@@ -312,7 +335,7 @@ Maintenance:
 squadai update              # self-update (--check, --enable-checks, or download the latest)
 squadai backup create       # snapshot managed files manually
 squadai restore <id>        # restore from a backup
-squadai remove --force      # remove all managed files
+squadai remove --force      # remove everything SquadAI wrote, keep what is yours
 ```
 
 For any command: `squadai <command> --help`.
