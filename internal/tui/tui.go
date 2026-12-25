@@ -2173,14 +2173,14 @@ func (m Model) viewSkillInstallConfirm() string {
 	return b.String()
 }
 
-// runShellCommand executes a shell command line and returns the combined
-// output as a commandResult, suitable for dispatch into the result screen.
+// runShellCommand runs a skill-install command from the embedded catalog and
+// refuses any other command line.
 func runShellCommand(cmdLine string) commandResult {
-	parts := strings.Fields(cmdLine)
-	if len(parts) == 0 {
-		return commandResult{err: fmt.Errorf("empty command")}
+	parts, err := validateSkillInstallCmd(cmdLine)
+	if err != nil {
+		return commandResult{err: err}
 	}
-	cmd := exec.Command(parts[0], parts[1:]...) //nolint:gosec // command is built from a curated catalog + skill name
+	cmd := exec.Command(parts[0], parts[1:]...) //nolint:gosec // parts passed validateSkillInstallCmd
 	out, err := cmd.CombinedOutput()
 	return commandResult{output: string(out), err: err}
 }
