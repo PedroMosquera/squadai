@@ -117,11 +117,18 @@ func RunPlan(args []string, stdout io.Writer) error {
 
 // RunApply executes the plan with backup safety and step-level reporting.
 func RunApply(args []string, stdout io.Writer) error {
-	return runApplyImpl(args, stdout, nil)
+	err := runApplyImpl(args, stdout, nil)
+	if errors.Is(err, ErrApplyCanceled) {
+		return nil
+	}
+	return err
 }
 
-// RunApplyWithProgress is like RunApply but forwards pipeline events to sink.
-// When sink is nil it behaves identically to RunApply.
+// ErrApplyCanceled reports that the user declined the review and nothing was written.
+var ErrApplyCanceled = errors.New("apply canceled")
+
+// RunApplyWithProgress is like RunApply but forwards pipeline events to sink,
+// which may be nil, and returns ErrApplyCanceled when the review is declined.
 func RunApplyWithProgress(args []string, stdout io.Writer, sink pipeline.EventSink) error {
 	return runApplyImpl(args, stdout, sink)
 }
@@ -367,7 +374,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			}
 			if !decision.Confirmed {
 				fmt.Fprintln(stdout, "Apply canceled.")
-				return nil
+				return ErrApplyCanceled
 			}
 			applyPolicy = decision.Policy
 		}

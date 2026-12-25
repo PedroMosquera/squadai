@@ -473,7 +473,6 @@ func TestInitMethodology_EscReturnsToAdapters(t *testing.T) {
 func TestTeamStatus_ShowsNoMethodology(t *testing.T) {
 	m := NewModel("1.0.0", domain.ModeTeam, nil, "/tmp/home")
 	m.screen = screenTeamStatus
-	m.methodology = "" // no methodology set
 
 	view := m.View()
 	if !strings.Contains(view, "No methodology") {
@@ -484,7 +483,7 @@ func TestTeamStatus_ShowsNoMethodology(t *testing.T) {
 func TestTeamStatus_ShowsTDDTeam(t *testing.T) {
 	m := NewModel("1.0.0", domain.ModeTeam, nil, "/tmp/home")
 	m.screen = screenTeamStatus
-	m.methodology = domain.MethodologyTDD
+	m.savedConfig = &domain.MergedConfig{Methodology: domain.MethodologyTDD}
 
 	view := m.View()
 	if !strings.Contains(view, "orchestrator") {
@@ -756,8 +755,7 @@ func TestInitPlugins_TDDBlockMessage(t *testing.T) {
 func TestTeamStatus_ShowsMCPSection(t *testing.T) {
 	m := NewModel("1.0.0", domain.ModeTeam, nil, "/tmp/home")
 	m.screen = screenTeamStatus
-	m.methodology = domain.MethodologyTDD
-	m.mcpSelections = map[string]bool{"context7": true}
+	m.savedConfig = &domain.MergedConfig{Methodology: domain.MethodologyTDD, MCP: map[string]domain.MCPServerDef{"context7": {Enabled: true}}}
 
 	view := m.View()
 	if !strings.Contains(view, "MCP Servers") {
@@ -768,7 +766,7 @@ func TestTeamStatus_ShowsMCPSection(t *testing.T) {
 func TestTeamStatus_ShowsPluginsSection(t *testing.T) {
 	m := NewModel("1.0.0", domain.ModeTeam, nil, "/tmp/home")
 	m.screen = screenTeamStatus
-	m.methodology = domain.MethodologyTDD
+	m.savedConfig = &domain.MergedConfig{Methodology: domain.MethodologyTDD}
 
 	view := m.View()
 	if !strings.Contains(view, "Plugins") {
@@ -779,8 +777,7 @@ func TestTeamStatus_ShowsPluginsSection(t *testing.T) {
 func TestTeamStatus_MCPActiveWhenSelected(t *testing.T) {
 	m := NewModel("1.0.0", domain.ModeTeam, nil, "/tmp/home")
 	m.screen = screenTeamStatus
-	m.methodology = domain.MethodologyTDD
-	m.mcpSelections = map[string]bool{"context7": true}
+	m.savedConfig = &domain.MergedConfig{Methodology: domain.MethodologyTDD, MCP: map[string]domain.MCPServerDef{"context7": {Enabled: true}}}
 
 	view := m.View()
 	if !strings.Contains(view, "context7") {
@@ -791,12 +788,11 @@ func TestTeamStatus_MCPActiveWhenSelected(t *testing.T) {
 func TestTeamStatus_NotConfiguredWhenNil(t *testing.T) {
 	m := NewModel("1.0.0", domain.ModeTeam, nil, "/tmp/home")
 	m.screen = screenTeamStatus
-	m.methodology = domain.MethodologyTDD
-	m.mcpSelections = nil // nil selections
+	m.savedConfig = &domain.MergedConfig{Methodology: domain.MethodologyTDD}
 
 	view := m.View()
 	if !strings.Contains(view, "not configured") {
-		t.Errorf("team status with nil mcpSelections should show 'not configured', got:\n%s", view)
+		t.Errorf("team status without MCP servers should show 'not configured', got:\n%s", view)
 	}
 }
 
@@ -1987,7 +1983,7 @@ func TestRemoveConfirm_ViewContainsExpectedText(t *testing.T) {
 	if !strings.Contains(view, "AGENTS.md") {
 		t.Error("confirmation screen should show preview content")
 	}
-	if !strings.Contains(view, "y/Enter") {
+	if !strings.Contains(view, "y: remove") {
 		t.Error("confirmation screen should show key hints")
 	}
 }
