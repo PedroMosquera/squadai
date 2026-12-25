@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -67,6 +68,7 @@ const (
 	screenQuickExtras         // quick track Q3: optional extras
 	screenQuickSummary        // quick track Q4: ready to set up
 	screenQuickDone           // quick track: post-apply success screen
+	screenApplyCanceled       // the review was declined, nothing was written
 )
 
 // skillEntry is a single skill in the curated catalog.
@@ -162,6 +164,10 @@ type Model struct {
 	// Claude default agent prompt state.
 	setClaudeDefaultAgent bool // whether to write .claude/settings.json "agent" field
 
+	// savedConfig is the project's configuration on disk, shown on Team Status.
+	savedConfig    *domain.MergedConfig
+	savedConfigErr error
+
 	// Remove confirmation state.
 	removePreview string // dry-run output shown on confirmation screen
 
@@ -176,10 +182,11 @@ type Model struct {
 
 	// Drift badge shown on the menu screen.
 	driftBadgeReady bool
-	driftBadgeCount int // number of drifted files; 0 + ready = clean
+	driftBadge      driftBadgeMsg
 
 	// Watch screen state.
 	watchResults  []governance.DriftResult
+	watchErr      error
 	watchChecking bool
 	watchLastAt   time.Time
 
@@ -247,14 +254,16 @@ type pipelineEventMsg struct {
 
 // driftBadgeMsg carries the result of the background drift check for the menu badge.
 type driftBadgeMsg struct {
-	count int
-	err   error
+	tracked int
+	count   int // drifted files among the tracked ones
+	err     error
 }
 
 // watchDriftMsg carries a fresh drift check result for the watch screen.
 type watchDriftMsg struct {
 	results []governance.DriftResult
 	at      time.Time
+	err     error
 }
 
 // watchTickMsg triggers the next drift poll on the watch screen.
@@ -310,6 +319,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case commandResult:
 		m.output = msg.output
 		m.err = msg.err
+		if errors.Is(msg.err, cli.ErrApplyCanceled) {
+			m.screen = screenApplyCanceled
+			return m, nil
+		}
 		if m.quickFlow {
 			// Apply finished as part of the quick setup chain.
 			m.quickFlow = false
@@ -352,11 +365,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case driftBadgeMsg:
 		m.driftBadgeReady = true
-		m.driftBadgeCount = msg.count
+		m.driftBadge = msg
 		return m, nil
 	case watchDriftMsg:
 		if m.screen == screenWatch {
 			m.watchResults = msg.results
+			m.watchErr = msg.err
 			m.watchChecking = false
 			m.watchLastAt = msg.at
 			return m, tea.Tick(3*time.Second, func(time.Time) tea.Msg { return watchTickMsg{} })
@@ -370,6 +384,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case auditLoadedMsg:
 		m.auditEvents = msg.events
+		if m.auditEvents == nil {
+			m.auditEvents = []governance.Event{}
+		}
 		m.auditErr = msg.err
 		m.auditScroll = 0
 		return m, nil
@@ -417,6 +434,18 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case screenQuickDone:
 		// Any key returns to the menu.
 		return m.toMenu()
+
+	case screenApplyCanceled:
+		switch key {
+		case "enter":
+			m.screen = screenRunning
+			m.output = ""
+			m.err = nil
+			return m, m.runApplyWithProgress()
+		case "esc", "q":
+			m.quickFlow = false
+			return m.toMenu()
+		}
 
 	case screenResult:
 		// Any key returns to menu.
@@ -811,7 +840,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case screenSkillInstallConfirm:
 		switch key {
-		case "y", "Y", "enter":
+		case "y", "Y":
 			cmdStr := m.pendingSkillCmd
 			m.screen = screenRunning
 			m.output = ""
@@ -828,7 +857,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case screenRemoveConfirm:
 		switch key {
-		case "y", "enter":
+		case "y":
 			m.screen = screenRunning
 			m.output = ""
 			m.err = nil
@@ -1088,6 +1117,8 @@ func (m Model) viewBody() string {
 		return m.viewQuickSummary()
 	case screenQuickDone:
 		return m.viewQuickDone()
+	case screenApplyCanceled:
+		return m.viewApplyCanceled()
 	case screenTeamStatus:
 		return m.viewTeamStatus()
 	case screenInitMCP:
@@ -1219,6 +1250,22 @@ func (m Model) viewResult() string {
 	return b.String()
 }
 
+func (m Model) viewApplyCanceled() string {
+	var content strings.Builder
+	content.WriteString(headingStyle.Render("Nothing was applied") + "\n\n")
+	content.WriteString("You canceled the review, so your AI tools have not changed.\n")
+	content.WriteString("Your setup is saved in .squadai/project.json.\n")
+	if m.setClaudeDefaultAgent {
+		content.WriteString("\nThe coordinator for Claude Code is not part of that file. Review again\nfrom here to set it.\n")
+	}
+
+	var b strings.Builder
+	b.WriteString(m.renderPanel(strings.TrimRight(content.String(), "\n")))
+	b.WriteString("\n\n")
+	b.WriteString(mutedStyle.Render("enter: review again   esc: menu"))
+	return b.String()
+}
+
 // viewInitMethodology renders the methodology selection screen.
 func (m Model) viewInitMethodology() string {
 	methodologies := []struct {
@@ -1257,22 +1304,32 @@ func (m Model) viewInitMethodology() string {
 	return b.String()
 }
 
-// viewTeamStatus renders the team status screen showing the configured team composition.
+// loadSavedConfig reads the project's configuration for Team Status. It stays
+// apart from the wizard state, which buildInitArgs turns into a new setup.
+func (m Model) loadSavedConfig() Model {
+	m.savedConfig, m.savedConfigErr = cli.LoadAndMerge(m.homeDir, "")
+	return m
+}
+
 func (m Model) viewTeamStatus() string {
 	var content strings.Builder
 	content.WriteString(headingStyle.Render("Team Status") + "\n\n")
 
-	if m.methodology == "" {
-		content.WriteString("No methodology selected.\nRun Init to configure your team.\n")
-	} else {
-		content.WriteString("Methodology: ")
-		content.WriteString(methodologyBadgeStyle.Render(string(m.methodology)))
-		content.WriteString("\n\n")
+	cfg := m.savedConfig
+	switch {
+	case m.savedConfigErr != nil:
+		content.WriteString(errorStyle.Render("Could not read the configuration: "+m.savedConfigErr.Error()) + "\n")
+	case cfg == nil || cfg.Methodology == "":
+		content.WriteString("No methodology is set for this project.\nChoose Quick Setup in the menu to pick one.\n")
+	default:
+		content.WriteString("Methodology: " + methodologyBadgeStyle.Render(string(cfg.Methodology)) + "\n\n")
 
 		content.WriteString(headingStyle.Render("Team Roles") + "\n")
-		team := domain.DefaultTeam(m.methodology)
-		names := sortedKeys(team)
-		for _, name := range names {
+		team := cfg.Team
+		if len(team) == 0 {
+			team = domain.DefaultTeam(cfg.Methodology)
+		}
+		for _, name := range sortedKeys(team) {
 			role := team[name]
 			tier := role.Model
 			if tier == "" {
@@ -1283,53 +1340,36 @@ func (m Model) viewTeamStatus() string {
 				mutedStyle.Render("· "+tier)))
 		}
 
-		// MCP Servers section
-		content.WriteString("\n")
-		content.WriteString(headingStyle.Render("MCP Servers") + "\n")
-		if len(m.mcpSelections) == 0 {
-			content.WriteString(mutedStyle.Render("  (not configured)") + "\n")
-		} else {
-			for _, name := range sortedKeys(m.mcpSelections) {
-				if m.mcpSelections[name] {
-					content.WriteString("  " + badgeActiveStyle.Render("●") + " " + name + "  " + badgeActiveStyle.Render("active") + "\n")
-				}
-			}
-			allInactive := true
-			for _, v := range m.mcpSelections {
-				if v {
-					allInactive = false
-					break
-				}
-			}
-			if allInactive {
-				content.WriteString(mutedStyle.Render("  (not configured)") + "\n")
+		var servers, plugins []string
+		for _, name := range sortedKeys(cfg.MCP) {
+			if cfg.MCP[name].Enabled {
+				servers = append(servers, name)
 			}
 		}
-
-		// Plugins section
-		content.WriteString("\n")
-		content.WriteString(headingStyle.Render("Plugins") + "\n")
-		if len(m.pluginSelections) == 0 {
-			content.WriteString(mutedStyle.Render("  (none enabled)") + "\n")
-		} else {
-			hasEnabled := false
-			for _, name := range sortedKeys(m.pluginSelections) {
-				if m.pluginSelections[name] {
-					content.WriteString("  " + badgeActiveStyle.Render(name) + "\n")
-					hasEnabled = true
-				}
-			}
-			if !hasEnabled {
-				content.WriteString(mutedStyle.Render("  (none enabled)") + "\n")
+		for _, name := range sortedKeys(cfg.Plugins) {
+			if cfg.Plugins[name].Enabled {
+				plugins = append(plugins, name)
 			}
 		}
+		writeNames(&content, "MCP Servers", servers, "(not configured)")
+		writeNames(&content, "Plugins", plugins, "(none enabled)")
 	}
 
 	var b strings.Builder
 	b.WriteString(m.renderPanel(strings.TrimRight(content.String(), "\n")))
 	b.WriteString("\n\n")
-	b.WriteString(mutedStyle.Render("Press any key to return to menu."))
+	b.WriteString(mutedStyle.Render("esc: back to menu"))
 	return b.String()
+}
+
+func writeNames(b *strings.Builder, title string, names []string, none string) {
+	b.WriteString("\n" + headingStyle.Render(title) + "\n")
+	if len(names) == 0 {
+		b.WriteString(mutedStyle.Render("  "+none) + "\n")
+	}
+	for _, name := range names {
+		b.WriteString("  " + badgeActiveStyle.Render("●") + " " + name + "\n")
+	}
 }
 
 // sortedKeys returns the sorted keys of any map[string]V.
@@ -1886,44 +1926,40 @@ func Run(version string) error {
 	return err
 }
 
-// buildRemovePreview runs a dry-run of Remove and returns a human-readable
-// summary to show on the confirmation screen.
-func buildRemovePreview(homeDir string) string {
+// buildRemovePreview lists what `squadai remove --force` would do here, taken
+// from that command's own dry run.
+func buildRemovePreview() string {
 	projectDir, err := os.Getwd()
 	if err != nil {
 		return "Could not determine project directory."
 	}
-
-	report, err := cli.Remove(cli.RemoveOptions{DryRun: true, ProjectDir: projectDir})
-	if err != nil {
+	var out bytes.Buffer
+	if err := cli.RunRemove([]string{"--dry-run", "--json"}, &out); err != nil {
 		return fmt.Sprintf("Preview unavailable: %v", err)
 	}
-
-	if len(report.RemovedFiles) == 0 && len(report.CleanedFiles) == 0 {
+	var plan struct{ Deleted, Stripped []string }
+	if err := json.Unmarshal(out.Bytes(), &plan); err != nil {
+		return fmt.Sprintf("Preview unavailable: %v", err)
+	}
+	if len(plan.Deleted) == 0 && len(plan.Stripped) == 0 {
 		return "No SquadAI-managed files found in this project."
 	}
 
 	var b strings.Builder
-	if len(report.RemovedFiles) > 0 {
-		b.WriteString(fmt.Sprintf("Files to delete (%d):\n", len(report.RemovedFiles)))
-		for _, f := range report.RemovedFiles {
-			rel, relErr := filepath.Rel(projectDir, f)
-			if relErr != nil {
-				rel = f
+	list := func(title string, paths []string, note string) {
+		if len(paths) == 0 {
+			return
+		}
+		fmt.Fprintf(&b, "%s (%d):\n", title, len(paths))
+		for _, path := range paths {
+			if rel, relErr := filepath.Rel(projectDir, path); relErr == nil {
+				path = rel
 			}
-			b.WriteString("  " + rel + "\n")
+			b.WriteString("  " + path + note + "\n")
 		}
 	}
-	if len(report.CleanedFiles) > 0 {
-		b.WriteString(fmt.Sprintf("Files to strip markers from (%d):\n", len(report.CleanedFiles)))
-		for _, f := range report.CleanedFiles {
-			rel, relErr := filepath.Rel(projectDir, f)
-			if relErr != nil {
-				rel = f
-			}
-			b.WriteString("  " + rel + " (user content preserved)\n")
-		}
-	}
+	list("To delete", plan.Deleted, "")
+	list("Files to strip markers from", plan.Stripped, " (user content preserved)")
 	return strings.TrimRight(b.String(), "\n")
 }
 
@@ -1937,13 +1973,13 @@ func (m Model) viewRemoveConfirm() string {
 		content.WriteString(m.removePreview + "\n\n")
 	}
 
-	content.WriteString(errorStyle.Render("⚠ This action cannot be undone (a backup is created automatically).") + "\n\n")
+	content.WriteString(errorStyle.Render("⚠ This changes the files above. A backup of them is created first.") + "\n\n")
 	content.WriteString("Confirm removal? [y/n]\n")
 
 	var b strings.Builder
 	b.WriteString(m.renderPanel(strings.TrimRight(content.String(), "\n")))
 	b.WriteString("\n\n")
-	b.WriteString(mutedStyle.Render("y/Enter: confirm   n/Esc: cancel"))
+	b.WriteString(mutedStyle.Render("y: remove   n/esc: cancel"))
 	return b.String()
 }
 
@@ -2168,7 +2204,7 @@ func (m Model) runDriftBadgeCmd() tea.Cmd {
 				count++
 			}
 		}
-		return driftBadgeMsg{count: count}
+		return driftBadgeMsg{tracked: len(results), count: count}
 	}
 }
 
@@ -2177,10 +2213,10 @@ func (m Model) runWatchDriftCmd() tea.Cmd {
 	return func() tea.Msg {
 		projectDir, err := os.Getwd()
 		if err != nil {
-			return watchDriftMsg{at: time.Now()}
+			return watchDriftMsg{at: time.Now(), err: err}
 		}
-		results, _ := governance.CheckDrift(projectDir)
-		return watchDriftMsg{results: results, at: time.Now()}
+		results, err := governance.CheckDrift(projectDir)
+		return watchDriftMsg{results: results, at: time.Now(), err: err}
 	}
 }
 
@@ -2203,11 +2239,13 @@ func (m Model) viewWatch() string {
 	var content strings.Builder
 	content.WriteString(headingStyle.Render("Drift Monitor") + "\n\n")
 
-	if len(m.watchResults) == 0 {
+	if m.watchErr != nil {
+		content.WriteString(errorStyle.Render("Could not check the files: "+m.watchErr.Error()) + "\n")
+	} else if len(m.watchResults) == 0 {
 		if m.watchChecking {
 			content.WriteString(mutedStyle.Render("Checking managed files…") + "\n")
 		} else {
-			content.WriteString(successStyle.Render("✓ All managed files are intact.") + "\n")
+			content.WriteString("SquadAI is not tracking any files in this project.\n")
 		}
 	} else {
 		var drifted, intact int
@@ -2245,7 +2283,7 @@ func (m Model) viewWatch() string {
 		}
 		content.WriteString("\n" + mutedStyle.Render(fmt.Sprintf("Last check: %s  %s", ts, indicator)) + "\n")
 	}
-	content.WriteString(mutedStyle.Render("Refreshes every 3 s. Events are written to .squadai/audit.log.") + "\n")
+	content.WriteString(mutedStyle.Render("Refreshes every 3 s.") + "\n")
 
 	var b strings.Builder
 	b.WriteString(m.renderPanel(strings.TrimRight(content.String(), "\n")))
@@ -2266,7 +2304,7 @@ func (m Model) viewAudit() string {
 		content.WriteString(mutedStyle.Render("Loading…") + "\n")
 	} else if len(m.auditEvents) == 0 {
 		content.WriteString(mutedStyle.Render("No events recorded yet.") + "\n")
-		content.WriteString(mutedStyle.Render("Run 'squadai watch' or 'squadai apply' to generate events.") + "\n")
+		content.WriteString(mutedStyle.Render("Run 'squadai watch' in a terminal to record changes to managed files.") + "\n")
 	} else {
 		visible := m.auditEvents
 		if m.auditScroll < len(visible) {

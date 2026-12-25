@@ -146,6 +146,7 @@ func (m Model) handleMenuKey(key string) (tea.Model, tea.Cmd) {
 			m.initCursor = 0
 			return m, nil
 		case "team-status":
+			m = m.loadSavedConfig()
 			m.screen = screenTeamStatus
 			return m, nil
 		case "doctor":
@@ -172,11 +173,12 @@ func (m Model) handleMenuKey(key string) (tea.Model, tea.Cmd) {
 			return m, nil
 		case "remove":
 			// Build a dry-run preview to show on the confirmation screen.
-			m.removePreview = buildRemovePreview(m.homeDir)
+			m.removePreview = buildRemovePreview()
 			m.screen = screenRemoveConfirm
 			return m, nil
 		case "watch":
 			m.watchResults = nil
+			m.watchErr = nil
 			m.watchChecking = true
 			m.watchLastAt = time.Time{}
 			m.screen = screenWatch
@@ -250,8 +252,13 @@ func (m Model) renderDriftBadge() string {
 	if !m.driftBadgeReady {
 		return mutedStyle.Render("  drift: checking…")
 	}
-	if m.driftBadgeCount == 0 {
-		return successStyle.Render("  ✓ no drift")
+	switch {
+	case m.driftBadge.err != nil:
+		return errorStyle.Render("  ✗ could not check for drift: " + m.driftBadge.err.Error())
+	case m.driftBadge.tracked == 0:
+		return mutedStyle.Render("  no tracked files")
+	case m.driftBadge.count == 0:
+		return successStyle.Render("  ✓ no tracked file or setting is missing")
 	}
-	return authBadgeStyle.Render(fmt.Sprintf("  ⚠ %d file(s) drifted — run verify --strict or doctor", m.driftBadgeCount))
+	return authBadgeStyle.Render(fmt.Sprintf("  ⚠ %d file(s) drifted: Watch shows which", m.driftBadge.count))
 }
