@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/planner"
 )
 
@@ -106,4 +107,63 @@ func readFileString(t *testing.T, path, marker string) string {
 		return s[idx:]
 	}
 	return ""
+}
+
+// A tool can be installed here and switched off in the setup, and so can a
+// component. Apply writes nothing for them, so the review must not list them.
+func TestReviewEntries_ListOnlyWhatThePlanHolds(t *testing.T) {
+	home, project := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Chdir(project)
+	for _, dir := range []string{".claude", ".cursor", ".config/opencode"} {
+		if err := os.MkdirAll(filepath.Join(home, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := RunInit([]string{"--preset=solo-power", "--agents=opencode,claude-code", "--no-permissions"}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	merged, err := loadAndMerge(home, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapters := DetectAdapters(home)
+	p := planner.New(planner.Options{})
+	actions, err := p.Plan(merged, adapters, home, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := reviewEntries(p, actions, adapters, home, project)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	listed, seen := make(map[string]bool), make(map[string]bool)
+	for _, e := range entries {
+		if change := string(e.Component) + " " + e.TargetPath; seen[change] {
+			t.Errorf("the review lists %s twice", change)
+		} else {
+			seen[change] = true
+		}
+		if e.Action != domain.ActionSkip {
+			listed[e.TargetPath] = true
+		}
+	}
+	planned := make(map[string]bool)
+	for _, a := range actions {
+		if a.Action != domain.ActionSkip {
+			planned[a.TargetPath] = true
+			if !listed[a.TargetPath] {
+				t.Errorf("apply writes %s, but the review does not list it", a.TargetPath)
+			}
+		}
+	}
+	for path := range listed {
+		if !planned[path] {
+			t.Errorf("the review lists %s, but apply does not write it", path)
+		}
+	}
+	if !listed[filepath.Join(project, ".mcp.json")] {
+		t.Error("the review must list the server file of a tool that is on")
+	}
 }
