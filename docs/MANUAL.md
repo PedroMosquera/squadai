@@ -18,21 +18,11 @@ squadai version
 
 ---
 
-## Interactive TUI Wizard
+## Terminal UI
 
-Run `squadai` with no arguments to launch the guided wizard. It walks you through setup in a few keystrokes:
+Run `squadai` with no arguments. In a new project it asks which tools you use, how you like to work and which extras you want. In any other project it opens a home screen that shows whether your tools match your setup, with seven actions: Apply, Check, Change setup, Skills, History, Commands and Remove SquadAI. The [terminal UI guide](commands.md#terminal-ui) describes them.
 
-### Welcome / Intro screen
-
-Shows the tool version, the detected operational mode (`team` or `personal`), and a summary of AI agents detected on your machine along with their delegation strategy (native, prompt, or solo).
-
-### Menu screen
-
-The main menu offers: **Init/Setup**, **Plan** (dry-run), **Apply**, **Sync**, **Team Status**, **Verify**, **Restore backup**, and **Quit**.
-
-### Methodology screen
-
-Select a development methodology. Three options are available:
+### Ways of working
 
 | Methodology | Team size | Best for |
 |-------------|-----------|----------|
@@ -40,23 +30,9 @@ Select a development methodology. Three options are available:
 | SDD | 8 roles | Complex systems that need formal spec before code |
 | Conventional | 4 roles | Lightweight structure without a formal pipeline |
 
-Each option shows the role pipeline it will generate.
-
-### Agents / Team Status screen
-
-Displays the current methodology, team roles, active MCP servers, and enabled plugins. Available from the main menu as **Team Status**.
-
 ### Daily status
 
 Use `squadai status --daily` for a compact daily-driver view: active repo, preset, context profile, memory backend, usage budgets, MCP servers, drift/refinement state, backup state, and health summary.
-
-### MCP configuration screen
-
-Toggle which MCP servers to enable. Context7 (live documentation lookup) is pre-selected by default. MCP servers are written to each agent's native config format.
-
-### Review / Apply (Init Summary screen)
-
-Shows all selections — methodology, MCP servers, plugins — before confirming. Confirm to run `apply`, which creates a backup and writes all managed files.
 
 ---
 
