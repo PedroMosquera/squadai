@@ -124,7 +124,8 @@ func RunApply(args []string, stdout io.Writer) error {
 	return err
 }
 
-// ErrApplyCanceled reports that the user declined the review and nothing was written.
+// ErrApplyCanceled reports that the user declined the review, so none of the
+// listed changes was written.
 var ErrApplyCanceled = errors.New("apply canceled")
 
 // RunApplyWithProgress is like RunApply but forwards pipeline events to sink,
