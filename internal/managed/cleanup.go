@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/PedroMosquera/squadai/internal/codexconfig"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/marker"
 )
@@ -26,9 +27,11 @@ type StaleContent struct {
 	Created bool
 	// Kept reports whether a section the caller asked to keep is still there.
 	Kept bool
-	// Unreadable reports whether SquadAI has entries on record in a JSON file
-	// that is not a plain JSON object, so they cannot be taken out.
+	// Unreadable reports whether SquadAI has entries in a JSON file that is not
+	// a plain JSON object, or in a TOML file that cannot be edited safely, so
+	// they cannot be taken out. Problem says more about a TOML file.
 	Unreadable bool
+	Problem    error
 }
 
 // Deletable reports whether the whole file may be removed. Creation alone is
@@ -95,6 +98,19 @@ func inspectStale(projectRoot, path string, only, keep []string) (stale StaleCon
 		if stale.Created && len(only) == 0 && err == nil && len(obj) == 0 {
 			stale.Found, stale.OnlySquadAI = true, true
 		}
+		return stale, true, nil
+	}
+
+	if strings.EqualFold(filepath.Ext(path), ".toml") {
+		p, err := codexconfig.PlanFor(path, projectRoot, nil)
+		if err != nil {
+			return StaleContent{}, true, err
+		}
+		stale.Stripped = []byte(p.Next)
+		stale.Found = p.Next != p.Now
+		stale.OnlySquadAI = strings.TrimSpace(p.Next) == ""
+		stale.Problem = p.Problem
+		stale.Unreadable = p.Problem != nil && codexconfig.HasBlock(p.Now)
 		return stale, true, nil
 	}
 
@@ -302,8 +318,11 @@ func ForgetKeys(projectRoot, path string, keys ...string) error {
 	return writeDoc(file, doc)
 }
 
-// ForgetFile drops every sidecar record for the file at path.
+// ForgetFile drops every record of this project for the file at path.
 func ForgetFile(projectRoot, path string) error {
+	if codexconfig.IsConfig(path) {
+		return codexconfig.Release(path, projectRoot)
+	}
 	mu.Lock()
 	defer mu.Unlock()
 

@@ -14,6 +14,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/backup"
 	"github.com/PedroMosquera/squadai/internal/components/hooks"
 	"github.com/PedroMosquera/squadai/internal/components/legacyinstructions"
+	"github.com/PedroMosquera/squadai/internal/components/mcp"
 	"github.com/PedroMosquera/squadai/internal/components/plugins"
 	"github.com/PedroMosquera/squadai/internal/config"
 	"github.com/PedroMosquera/squadai/internal/domain"
@@ -481,6 +482,11 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	if note := claudePluginInstallNote(p.ComponentInstallers()); note != "" {
 		fmt.Fprintln(stdout, note)
 	}
+	if servers, ok := p.ComponentInstallers()[domain.ComponentMCP].(*mcp.Installer); ok {
+		for _, note := range servers.Notes() {
+			fmt.Fprintln(stdout, "Note: "+note)
+		}
+	}
 
 	// Repeats on every apply until hooks are installed. Detection errors are
 	// swallowed so the nudge never fails apply or shows outside a git repo.
@@ -509,7 +515,7 @@ func keptNote(report *domain.ApplyReport) string {
 		return ""
 	}
 	return "Note: some files stay although the setup no longer uses them. " +
-		"Delete them yourself if you do not need them:" + strings.Join(files, "")
+		"Delete one yourself only if you need nothing in it:" + strings.Join(files, "")
 }
 
 // agentsMDMigrationNote returns the one-time notice for an apply that moved

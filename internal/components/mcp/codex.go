@@ -1,0 +1,138 @@
+package mcp
+
+import (
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/PedroMosquera/squadai/internal/codexconfig"
+	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/fileutil"
+)
+
+const tomlPrefix = "mcp:toml:"
+
+// UserConfigPath returns the file in the home folder where tool looks for MCP
+// servers, or "" when it reads them from the project.
+func UserConfigPath(tool domain.Adapter, homeDir string) string {
+	if t, ok := tool.(tomlMCPConfigurer); ok {
+		return t.MCPTOMLConfigPath(homeDir)
+	}
+	return ""
+}
+
+// tomlPlan returns what the TOML config at path should be, and what the user
+// should know about servers that are not there as the setup has them.
+func (i *Installer) tomlPlan(agent domain.AgentID, path string) (codexconfig.Plan, []string, error) {
+	tables := map[string]string{}
+	var notes []string
+	for _, name := range slices.Sorted(maps.Keys(i.servers)) {
+		def := i.servers[name]
+		if def.URL == "" && len(def.Command) == 0 {
+			notes = append(notes, fmt.Sprintf("Codex does not get the %s server: the setup gives neither a command nor a URL for it.", name))
+			continue
+		}
+		if def.URL != "" && len(def.Environment)+len(def.ForwardEnv) > 0 {
+			notes = append(notes, fmt.Sprintf("Codex gets the %s server without its environment variables: it takes none for a remote server.", name))
+		}
+		tables[name] = renderTOMLServers(i.rootKeyForAgent(agent), map[string]domain.MCPServerDef{name: def})
+	}
+	p, err := codexconfig.PlanFor(path, i.agentConfigs[agent].projectDir, tables)
+	for _, name := range p.Kept {
+		notes = append(notes, fmt.Sprintf("Codex keeps your own %s server from %s, so SquadAI left its own out.", name, path))
+	}
+	for _, name := range slices.Sorted(maps.Keys(p.Replaced)) {
+		notes = append(notes, fmt.Sprintf("Codex has one %s server for all projects: SquadAI's own one replaces the one that %s set up. Settings that you add to it in %s stay.", name, p.Replaced[name], path))
+	}
+	return p, notes, err
+}
+
+func (i *Installer) planTOMLConfigFile(adapter domain.Adapter, targetPath string) ([]domain.PlannedAction, error) {
+	p, notes, err := i.tomlPlan(adapter.ID(), targetPath)
+	if err != nil {
+		return nil, err
+	}
+	i.notes = nil
+	for _, name := range slices.Sorted(maps.Keys(p.Shared)) {
+		i.notes = append(i.notes, fmt.Sprintf("Codex has one %s server for all projects, and keeps the one that %s set up. To change it, change the setup of both projects and run 'squadai apply' in each. Settings that you add to it in %s stay.", name, p.Shared[name], targetPath))
+	}
+	action := domain.PlannedAction{
+		ID:         fmt.Sprintf("%s-mcp", adapter.ID()),
+		Agent:      adapter.ID(),
+		Component:  domain.ComponentMCP,
+		Action:     domain.ActionUpdate,
+		TargetPath: targetPath,
+	}
+	var without string
+	if len(p.Kept) > 0 {
+		without = ", without " + strings.Join(p.Kept, " and ") + " (you have your own)"
+	}
+	switch {
+	case p.Problem != nil:
+		action.Action = domain.ActionSkip
+		action.Description = tomlPrefix + "MCP server configuration left as it is: " + p.Problem.Error()
+		i.notes = []string{fmt.Sprintf("Codex's MCP servers were not changed, because of a problem in %s: %v. Fix it and run 'squadai apply' again.", targetPath, p.Problem)}
+		return []domain.PlannedAction{action}, nil
+	case p.Next == p.Now && p.OnRecord():
+		if len(i.servers) == 0 {
+			return nil, nil
+		}
+		action.Action = domain.ActionSkip
+		action.Description = tomlPrefix + "MCP server configuration already up to date" + without
+		return []domain.PlannedAction{action}, nil
+	case p.Next == p.Now:
+		action.Description = tomlPrefix + "record the MCP servers that this project needs"
+	case p.Now == "":
+		action.Action = domain.ActionCreate
+		fallthrough
+	default:
+		action.Description = tomlPrefix + "write the MCP server block" + without
+	}
+	i.notes = append(i.notes, notes...)
+	return []domain.PlannedAction{action}, nil
+}
+
+func (i *Installer) applyTOMLConfigFile(action domain.PlannedAction) error {
+	p, _, err := i.tomlPlan(action.Agent, action.TargetPath)
+	if err != nil {
+		return err
+	}
+	if p.Problem != nil {
+		return fmt.Errorf("change %s: %w", action.TargetPath, p.Problem)
+	}
+	if p.Next != p.Now {
+		if err := os.MkdirAll(filepath.Dir(action.TargetPath), 0755); err != nil {
+			return fmt.Errorf("create config dir: %w", err)
+		}
+		if _, err := fileutil.WriteAtomic(action.TargetPath, []byte(p.Next), 0644); err != nil {
+			return fmt.Errorf("write MCP TOML config: %w", err)
+		}
+	}
+	return p.Record()
+}
+
+func (i *Installer) verifyTOMLConfigFile(adapter domain.Adapter, targetPath string) ([]domain.VerifyResult, error) {
+	p, _, err := i.tomlPlan(adapter.ID(), targetPath)
+	if err != nil || len(i.servers) == 0 && p.Problem == nil && p.Current() {
+		return nil, err
+	}
+	exists := domain.VerifyResult{Check: "mcp-toml-exists", Passed: p.Exists, Severity: domain.SeverityInfo, Component: "mcp"}
+	if !p.Exists {
+		exists.Severity, exists.Message = domain.SeverityError, "MCP TOML config not found: "+targetPath
+		return []domain.VerifyResult{exists}, nil
+	}
+	current := domain.VerifyResult{Check: "mcp-toml-servers-current", Passed: true, Severity: domain.SeverityInfo, Component: "mcp"}
+	switch {
+	case p.Problem != nil:
+		current.Message = fmt.Sprintf("Codex may not start, or lacks MCP servers, because of a problem in %s: %v", targetPath, p.Problem)
+	case !p.Current():
+		current.Message = "MCP server block does not match expected state: " + targetPath
+	}
+	if current.Message != "" {
+		current.Passed, current.Severity = false, domain.SeverityError
+	}
+	return []domain.VerifyResult{exists, current}, nil
+}
