@@ -827,16 +827,9 @@ Restore files from a backup snapshot.
 squadai restore <backup-id> [--dry-run] [--json]
 ```
 
-### Interactive TUI
+### Terminal UI
 
-Run `squadai` with no arguments for a guided wizard:
-
-1. Intro screen with detected agents and mode
-2. Methodology selection (TDD / SDD / Conventional)
-3. MCP server configuration
-4. Plugin selection (filtered by methodology and detected agents)
-5. Summary and confirmation
-6. Menu: Plan, Apply, Sync, Verify, Restore, Quit
+Run `squadai` with no arguments. It asks a few questions in a new project and opens a home screen in any other. See the [terminal UI guide](commands.md#terminal-ui).
 
 ---
 

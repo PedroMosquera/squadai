@@ -1,0 +1,87 @@
+package tui
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/PedroMosquera/squadai/internal/backup"
+	"github.com/PedroMosquera/squadai/internal/governance"
+)
+
+func (a *app) openHistory() {
+	a.t.Helper()
+	a.press("5")
+	a.wait("the history", func(m Model) bool { return m.history != nil })
+}
+
+func TestHistory_AC_5_RestoresTheBackupOfThisProject(t *testing.T) {
+	a := newAppliedApp(t)
+	path := filepath.Join(a.project, "AGENTS.md")
+	if err := os.WriteFile(path, []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.openMenu()
+	a.applyAll()
+	other := filepath.Join(t.TempDir(), "other.md")
+	if err := os.WriteFile(other, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := backup.NewStore(filepath.Join(a.home, ".squadai", "backups")).SnapshotFiles([]string{other}, "apply"); err != nil {
+		t.Fatal(err)
+	}
+
+	a.press("enter")
+	a.openHistory()
+	if n := len(a.m.history.backups); n != 2 {
+		t.Fatalf("want the two backups of this project and not the other one, got %d", n)
+	}
+	a.shows("just now", "before apply. Restoring writes")
+	a.press("enter")
+	a.shows("Written back", "AGENTS.md")
+	a.press("y")
+	a.wait("the restore", on(screenResult))
+	a.shows("Backup restored")
+	if data, _ := os.ReadFile(path); string(data) != "mine\n" {
+		t.Errorf("the newest backup holds the edited file, got %q", data)
+	}
+}
+
+func TestHistory_EmptyAndUnreadable(t *testing.T) {
+	a := newSetUpApp(t)
+	a.press("5")
+	a.shows("Reading the history")
+	a.wait("the history", func(m Model) bool { return m.history != nil })
+	a.shows("No backups for this project yet.")
+	a.press("enter")
+	if a.m.screen != screenHistory {
+		t.Error("there is no backup to open")
+	}
+	a.press("tab")
+	a.shows("No events recorded yet.")
+
+	a.m.history = &historyMsg{backupsErr: errors.New("bad backups"), eventsErr: errors.New("bad events")}
+	a.shows("bad events")
+	a.press("tab")
+	a.shows("bad backups")
+}
+
+func TestHistory_EventsAreReadableOnNarrowTerminals(t *testing.T) {
+	a := newSetUpApp(t)
+	a.openHistory()
+	a.press("tab")
+	at := time.Date(2026, 12, 25, 10, 30, 0, 0, time.Local)
+	a.m.history.events = []governance.Event{{Timestamp: at, Kind: governance.KindDriftDeleted, Path: ".claude/agents/squadai-manager.md", Detail: "file deleted"}}
+	for _, width := range []int{120, 80, 44} {
+		a.m.width = width
+		joined := strings.Join(strings.Fields(a.view()), "")
+		for _, want := range []string{"25Dec10:30", "drift:deleted", ".claude/agents/squadai-manager.md", "filedeleted"} {
+			if !strings.Contains(joined, want) {
+				t.Errorf("%d columns: missing %q in:\n%s", width, want, a.view())
+			}
+		}
+	}
+}

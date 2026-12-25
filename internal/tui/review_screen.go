@@ -1,11 +1,16 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
+	"os"
+	"slices"
+	"sort"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/PedroMosquera/squadai/internal/cli"
 	"github.com/PedroMosquera/squadai/internal/domain"
@@ -20,255 +25,483 @@ const (
 	reviewCanceled
 )
 
-// reviewPane tracks whether the user is on the entry list or drilled into a
-// single entry's diff + conflicts.
-type reviewPane int
+// reviewGroup holds the changes to the files of one tool. It may be empty.
+type reviewGroup struct {
+	branch  branch
+	entries []int // indexes into reviewModel.shown
+}
 
-const (
-	reviewPaneList reviewPane = iota
-	reviewPaneDetail
-)
-
-// reviewModel renders a two-pane pre-apply review over a set of PreviewEntries.
-// It never mutates state — its only output is a confirmed/canceled decision
-// plus the per-conflict overwrite decisions captured while drilling down.
+// reviewModel lets the user read every change before an apply. It writes
+// nothing: its result is a decision and the settings the user agreed to
+// overwrite. It runs as a program of its own for `squadai apply` and as a
+// screen inside the TUI.
 type reviewModel struct {
 	entries     []domain.PreviewEntry
-	pane        reviewPane
-	cursor      int
+	shown       []domain.PreviewEntry // entries that change something
+	groups      []reviewGroup
+	group       int  // the branch under the cursor
+	inFiles     bool // the cursor is in that branch's list of files
+	file        int  // index into the group's entries
+	detail      bool
 	conflictIdx int
 	scroll      int
+	help        bool
 	decision    reviewDecision
 	width       int
 	height      int
+	projectDir  string
+	homeDir     string
 
-	// overrides records per-conflict user consent to overwrite. Key format:
-	// "<targetPath>::<conflictKey>". Absence == keep (the default).
+	// overrides records the user's own settings to overwrite. A setting that
+	// is not in it is kept.
 	overrides map[string]bool
-
-	selection []cli.AdapterSelection
 }
 
 func newReviewModel(entries []domain.PreviewEntry) reviewModel {
-	return reviewModel{
-		entries:   entries,
-		width:     80,
-		height:    24,
-		decision:  reviewPending,
-		overrides: make(map[string]bool),
+	home, _ := os.UserHomeDir()
+	m := reviewModel{
+		entries:    entries,
+		overrides:  make(map[string]bool),
+		projectDir: workingDir(),
+		homeDir:    home,
 	}
+	for _, e := range entries {
+		if e.Action != domain.ActionSkip || len(e.Conflicts) > 0 {
+			m.shown = append(m.shown, e)
+		}
+		for _, c := range e.Conflicts {
+			if c.Overwrite {
+				m.overrides[overrideKey(e.TargetPath, c.Key)] = true
+			}
+		}
+	}
+	sort.SliceStable(m.shown, func(i, j int) bool {
+		a, b := m.shown[i], m.shown[j]
+		if (len(a.Conflicts) > 0) != (len(b.Conflicts) > 0) {
+			return len(a.Conflicts) > 0
+		}
+		return a.TargetPath < b.TargetPath
+	})
+	return m.WithSelection(nil)
 }
 
+// WithSelection sets which tools the apply covers and builds the tree: every
+// tool it covers, each tool it leaves out although it is here, and every place
+// that changes.
 func (m reviewModel) WithSelection(sel []cli.AdapterSelection) reviewModel {
-	m.selection = sel
+	tools := make(map[domain.AgentID]cli.AdapterSelection)
+	ids := owners()
+	for _, s := range sel {
+		id := domain.AgentID(s.Agent)
+		tools[id] = s
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	same := make(map[domain.AgentID]int)
+	for _, e := range m.entries {
+		if e.Action == domain.ActionSkip && len(e.Conflicts) == 0 {
+			same[ownerOf(m.path(e))]++
+		}
+	}
+	m.groups, m.group = nil, -1
+	for _, id := range ids {
+		tool, known := tools[id]
+		g := reviewGroup{branch: branch{owner: id, name: visible(ownerName(id))}}
+		conflicts := false
+		for i, e := range m.shown {
+			if ownerOf(m.path(e)) == id {
+				g.entries = append(g.entries, i)
+				conflicts = conflicts || len(e.Conflicts) > 0
+			}
+		}
+		if len(g.entries)+same[id] == 0 && (!known || !tool.Enabled && !tool.Detected && !tool.Requested) {
+			continue
+		}
+		g.branch.mark, g.branch.state = m.groupState(g, same[id], tool)
+		if m.group < 0 && len(g.entries) > 0 {
+			m.group = len(m.groups)
+		}
+		m.groups = append(m.groups, g)
+	}
+	m.group = max(0, m.group)
+	if all := m.conflicts(); len(all) > 0 {
+		m.group = all[0].group
+	}
 	return m
 }
 
-// overrideKey computes the stable map key for a given (targetPath, conflictKey)
-// pair. Format matches what runApplyImpl will feed into ApplyPolicy.Overrides.
+// groupState says what happens on one branch, or why nothing does.
+func (m reviewModel) groupState(g reviewGroup, same int, tool cli.AdapterSelection) (mark, string) {
+	counts := make(map[domain.ActionType]int)
+	yours := 0
+	for _, i := range g.entries {
+		counts[m.shown[i].Action]++
+		yours += len(m.shown[i].Conflicts)
+	}
+	var parts []string
+	for _, a := range []struct {
+		action domain.ActionType
+		name   string
+	}{{domain.ActionCreate, "new"}, {domain.ActionUpdate, "changed"}, {domain.ActionDelete, "deleted"}} {
+		if counts[a.action] > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", counts[a.action], a.name))
+		}
+	}
+	if same > 0 {
+		parts = append(parts, fmt.Sprintf("%d already right", same))
+	}
+	state := strings.Join(parts, ", ")
+	switch {
+	case yours > 0:
+		return markWarn, strings.TrimPrefix(state+", "+count(yours, "setting", "settings")+" of yours", ", ")
+	case len(g.entries) > 0:
+		return markNone, state
+	case tool.Unavailable:
+		return markWarn, "not found on this machine"
+	case tool.Skipped:
+		return markWaiting, "left out by --agent"
+	case tool.Agent != "" && !tool.Enabled && !tool.AutoIncluded:
+		return markWaiting, "switched off in your setup"
+	case same > 0:
+		return markGood, state
+	}
+	return markGood, "reads the shared files"
+}
+
+func (m reviewModel) path(e domain.PreviewEntry) string {
+	return visible(showPath(e.TargetPath, m.projectDir, m.homeDir))
+}
+
+// current returns the change under the cursor.
+func (m reviewModel) current() (domain.PreviewEntry, bool) {
+	if !m.inFiles || m.group >= len(m.groups) || m.file >= len(m.groups[m.group].entries) {
+		return domain.PreviewEntry{}, false
+	}
+	return m.shown[m.groups[m.group].entries[m.file]], true
+}
+
+// conflictAt is the place of one of the user's own settings.
+type conflictAt struct{ group, file, conflict int }
+
+func (m reviewModel) conflicts() []conflictAt {
+	var all []conflictAt
+	for g, group := range m.groups {
+		for f, i := range group.entries {
+			for c := range m.shown[i].Conflicts {
+				all = append(all, conflictAt{g, f, c})
+			}
+		}
+	}
+	return all
+}
+
+// nextConflict opens the next of the user's own settings, or the one before
+// when by is -1, going around at the end.
+func (m reviewModel) nextConflict(by int) reviewModel {
+	all := m.conflicts()
+	if len(all) == 0 {
+		return m
+	}
+	here := conflictAt{m.group, -1, -1}
+	if m.inFiles {
+		here.file = m.file
+	}
+	if m.detail {
+		here.conflict = m.conflictIdx
+	}
+	at, found := slices.BinarySearchFunc(all, here, func(a, b conflictAt) int {
+		return cmp.Or(a.group-b.group, a.file-b.file, a.conflict-b.conflict)
+	})
+	if by < 0 || found {
+		at += by
+	}
+	next := all[(at+len(all))%len(all)]
+	m.group, m.file, m.conflictIdx = next.group, next.file, next.conflict
+	m.inFiles, m.detail = true, true
+	entry, _ := m.current()
+	_, line := m.conflictLines(entry, m.canvas().inner())
+	m.scroll = min(line, m.canvas().maxScroll(m.page()))
+	return m
+}
+
 func overrideKey(targetPath, conflictKey string) string {
 	return targetPath + "::" + conflictKey
 }
 
-// currentEntry returns the entry the cursor points at, or the zero value if
-// the cursor is out of bounds (defensive — render paths already guard).
-func (m reviewModel) currentEntry() domain.PreviewEntry {
-	if m.cursor < 0 || m.cursor >= len(m.entries) {
-		return domain.PreviewEntry{}
-	}
-	return m.entries[m.cursor]
-}
-
-// Policy materializes the user's per-conflict decisions into a domain.ApplyPolicy
-// that the caller can hand to the pipeline executor.
+// Policy turns the settings to overwrite into what the pipeline expects.
 func (m reviewModel) Policy() domain.ApplyPolicy {
 	out := make(map[string]map[string]bool)
 	for _, e := range m.entries {
 		for _, c := range e.Conflicts {
-			if m.overrides[overrideKey(e.TargetPath, c.Key)] {
-				inner, ok := out[e.TargetPath]
-				if !ok {
-					inner = make(map[string]bool)
-					out[e.TargetPath] = inner
-				}
-				inner[c.Key] = true
+			if !m.overrides[overrideKey(e.TargetPath, c.Key)] {
+				continue
 			}
+			if out[e.TargetPath] == nil {
+				out[e.TargetPath] = make(map[string]bool)
+			}
+			out[e.TargetPath][c.Key] = true
 		}
 	}
 	return domain.ApplyPolicy{Overrides: out}
 }
+
+func (m reviewModel) outcome() domain.ReviewDecision {
+	return domain.ReviewDecision{Confirmed: m.decision == reviewConfirmed, Policy: m.Policy()}
+}
+
+func (m reviewModel) canvas() canvas { return canvas{width: m.width, height: m.height} }
 
 func (m reviewModel) Init() tea.Cmd { return nil }
 
 func (m reviewModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.width = msg.Width
-		m.height = msg.Height
-		return m, nil
-
+		m.width, m.height = msg.Width, msg.Height
 	case tea.KeyMsg:
-		switch m.pane {
-		case reviewPaneList:
-			return m.updateList(msg)
-		case reviewPaneDetail:
-			return m.updateDetail(msg)
+		m = m.handleKey(msg.String())
+		if m.decision != reviewPending {
+			return m, tea.Quit
 		}
 	}
 	return m, nil
 }
 
-func (m reviewModel) updateList(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
-	case "ctrl+c", "q", "n", "esc":
+func (m reviewModel) View() string { return m.canvas().render(m.page(), m.scroll) }
+
+func (m reviewModel) handleKey(key string) reviewModel {
+	if key == "ctrl+c" {
 		m.decision = reviewCanceled
-		return m, tea.Quit
-	case "up", "k":
-		if m.cursor > 0 {
-			m.cursor--
-		}
-	case "down", "j":
-		if m.cursor < len(m.entries)-1 {
-			m.cursor++
-		}
-	case "home", "g":
-		m.cursor = 0
-	case "end", "G":
-		m.cursor = len(m.entries) - 1
-	case "enter", "right", "l":
-		if len(m.entries) > 0 {
-			m.pane = reviewPaneDetail
-			m.scroll = 0
-			m.conflictIdx = 0
-		}
-	case "y", "a":
-		m.decision = reviewConfirmed
-		return m, tea.Quit
+		return m
 	}
-	return m, nil
-}
-
-func (m reviewModel) updateDetail(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	entry := m.currentEntry()
-	hasConflicts := len(entry.Conflicts) > 0
-
-	switch msg.String() {
-	case "ctrl+c":
-		m.decision = reviewCanceled
-		return m, tea.Quit
-	case "esc", "backspace", "left", "h":
-		m.pane = reviewPaneList
-	case "tab":
-		if hasConflicts {
-			m.conflictIdx = (m.conflictIdx + 1) % len(entry.Conflicts)
-		}
-	case "shift+tab":
-		if hasConflicts {
-			m.conflictIdx = (m.conflictIdx - 1 + len(entry.Conflicts)) % len(entry.Conflicts)
-		}
-	case "up":
-		if m.scroll > 0 {
-			m.scroll--
-		}
-	case "down":
-		m.scroll++
-	case "pgup":
-		m.scroll -= 10
-		if m.scroll < 0 {
-			m.scroll = 0
-		}
-	case "pgdown":
-		m.scroll += 10
-	case "o":
-		if hasConflicts && m.conflictIdx < len(entry.Conflicts) {
-			c := entry.Conflicts[m.conflictIdx]
-			key := overrideKey(entry.TargetPath, c.Key)
-			m.overrides[key] = !m.overrides[key]
-			if !m.overrides[key] {
-				delete(m.overrides, key)
-			}
-		}
-	case "y", "a":
+	if m.help {
+		m.help = false
+		return m
+	}
+	switch key {
+	case "?":
+		m.help = true
+		return m
+	case "y":
 		m.decision = reviewConfirmed
-		return m, tea.Quit
+		return m
 	case "n", "q":
 		m.decision = reviewCanceled
-		return m, tea.Quit
+		return m
+	case "]", "tab":
+		return m.nextConflict(1)
+	case "[", "shift+tab":
+		return m.nextConflict(-1)
 	}
-	return m, nil
+	if m.detail {
+		return m.handleDetailKey(key)
+	}
+	return m.handleListKey(key)
 }
 
-func (m reviewModel) View() string {
-	if m.pane == reviewPaneDetail {
-		return m.renderDetail()
+func (m reviewModel) handleListKey(key string) reviewModel {
+	if len(m.shown) == 0 {
+		switch key {
+		case "enter":
+			m.decision = reviewConfirmed
+		case "esc":
+			m.decision = reviewCanceled
+		}
+		return m
 	}
-	return m.renderList()
+	files := len(m.groups[m.group].entries)
+	if !m.inFiles {
+		if next, ok := moveCursor(key, m.group, len(m.groups)); ok {
+			m.group = next
+			return m
+		}
+		switch key {
+		case "enter", "right", "l", " ":
+			m.inFiles, m.file = files > 0, 0
+		case "esc":
+			m.decision = reviewCanceled
+		}
+		return m
+	}
+	if next, ok := moveCursor(key, m.file, files); ok {
+		m.file = next
+		return m
+	}
+	switch key {
+	case "enter", "right", "l", " ":
+		m.detail, m.scroll, m.conflictIdx = true, 0, 0
+	case "esc", "left", "h", "backspace":
+		m.inFiles = false
+	}
+	return m
 }
 
-func (m reviewModel) renderList() string {
-	var sb strings.Builder
-
-	title := headingStyle.Render("Review planned changes")
-	sb.WriteString(title)
-	sb.WriteString("\n")
-	sb.WriteString(mutedStyle.Render(fmt.Sprintf("%d entr%s to review", len(m.entries), plural(len(m.entries), "y", "ies"))))
-	sb.WriteString("\n\n")
-
-	if len(m.selection) > 0 {
-		sb.WriteString(headingStyle.Render("Agent selection"))
-		sb.WriteString("\n")
-		for _, a := range m.selection {
-			line := fmt.Sprintf("  %-15s %s", a.Agent, cli.SelectionLabel(a))
-			if a.Unavailable {
-				sb.WriteString(errorStyle.Render(line))
-			} else {
-				sb.WriteString(mutedStyle.Render(line))
+func (m reviewModel) handleDetailKey(key string) reviewModel {
+	c, p := m.canvas(), m.page()
+	if next, ok := moveScroll(key, m.scroll, c.room(p), c.maxScroll(p)); ok {
+		m.scroll = next
+		return m
+	}
+	entry, _ := m.current()
+	switch key {
+	case "esc", "backspace", "left", "h":
+		m.detail = false
+		m.scroll = 0
+	case "o":
+		if m.conflictIdx < len(entry.Conflicts) {
+			overrides := make(map[string]bool, len(m.overrides)+1)
+			for k := range m.overrides {
+				overrides[k] = true
 			}
-			sb.WriteString("\n")
-		}
-		sb.WriteString("\n")
-	}
-
-	if len(m.entries) == 0 {
-		sb.WriteString(mutedStyle.Render("(nothing to apply)"))
-		sb.WriteString("\n\n")
-		sb.WriteString(mutedStyle.Render("  y/a: confirm   n/esc/q: cancel"))
-		return panelStyle.Render(sb.String())
-	}
-
-	for i, e := range m.entries {
-		cursor := "  "
-		style := lipgloss.NewStyle()
-		if i == m.cursor {
-			cursor = "▸ "
-			style = activeStyle
-		}
-		marker := actionMarker(e.Action)
-		conflicts := ""
-		if n := len(e.Conflicts); n > 0 {
-			overridden := m.overriddenCount(e)
-			if overridden == n {
-				conflicts = successStyle.Render(fmt.Sprintf("  [%d conflict%s: all overwrite]", n, plural(n, "", "s")))
-			} else if overridden > 0 {
-				conflicts = errorStyle.Render(fmt.Sprintf("  [%d conflict%s: %d overwrite]", n, plural(n, "", "s"), overridden))
+			k := overrideKey(entry.TargetPath, entry.Conflicts[m.conflictIdx].Key)
+			if overrides[k] {
+				delete(overrides, k)
 			} else {
-				conflicts = errorStyle.Render(fmt.Sprintf("  [%d conflict%s]", n, plural(n, "", "s")))
+				overrides[k] = true
 			}
+			m.overrides = overrides
 		}
-		line := fmt.Sprintf("%s%s %s · %s%s", cursor, marker, e.Component, e.TargetPath, conflicts)
-		sb.WriteString(style.Render(line))
-		sb.WriteString("\n")
 	}
-
-	sb.WriteString("\n")
-	sb.WriteString(mutedStyle.Render("  ↑/↓ move   enter: view diff   y/a: apply all   n/esc: cancel"))
-
-	return panelStyle.Render(sb.String())
+	return m
 }
 
-// overriddenCount counts how many of entry's conflicts the user has toggled
-// to overwrite.
-func (m reviewModel) overriddenCount(e domain.PreviewEntry) int {
+func (m reviewModel) page() page {
+	p := m.listPage()
+	if m.detail {
+		p = m.detailPage()
+	}
+	p.keys = append(p.keys, helpKey)
+	if m.help {
+		return helpPage(p)
+	}
+	return p
+}
+
+func (m reviewModel) listPage() page {
+	width := m.canvas().inner()
+	p := page{title: "Review changes", side: count(len(m.shown), "change", "changes")}
+	if len(m.shown) == 0 {
+		p.add(successStyle.Bold(true).Render("✓ Nothing to change"))
+		p.add(mutedStyle.Render("Your files already match your setup."))
+		if len(m.groups) > 0 {
+			p.add("")
+			p.add(treeLines(m.branches(), width)...)
+		}
+		p.scrolls = true
+		p.keys = []keyHint{{"enter", "finish"}, {"esc", "cancel"}}
+		return p
+	}
+
+	p.add(headingStyle.Render("Nothing is written until you press y."))
+	kept := 0
+	for _, e := range m.shown {
+		kept += len(e.Conflicts) - m.overridden(e)
+	}
+	if all := len(m.conflicts()); all > 0 {
+		text := fmt.Sprintf("! %s of yours: %d kept, %d overwritten. Press ] to go through them.", count(all, "setting", "settings"), kept, all-kept)
+		p.add(styled(warnStyle, wrap(text, width))...)
+	}
+	p.add("")
+
+	const leastFiles = 5
+	tree, group := m.tree(width), m.groups[m.group]
+	p.keys = []keyHint{{"y", "apply all"}, {"↑↓", "move"}, {"enter", "files"}, {"esc", "cancel"}}
+	if m.inFiles {
+		p.keys = []keyHint{{"y", "apply all"}, {"↑↓", "move"}, {"enter", "compare"}, {"esc", "tools"}}
+	}
+	if kept > 0 {
+		p.keys = append(p.keys, keyHint{"]", "next setting of yours"})
+	}
+	withHelp := p
+	withHelp.keys = append(slices.Clone(p.keys), helpKey)
+	room := m.canvas().room(withHelp)
+	left := room - len(p.body) - len(tree) - 2
+	switch {
+	case room == 0:
+		left = max(len(group.entries), 1)
+	case left < leastFiles && !m.inFiles:
+		p.list(tree, focus{from: m.group + 1, to: m.group + 1, first: m.group == 0, last: m.group == len(m.groups)-1})
+		return p
+	case left < leastFiles:
+		tree = nil
+		left = max(1, room-len(p.body)-1)
+	}
+	if tree != nil {
+		p.add(tree...)
+		p.add("")
+	}
+	p.add(m.fileLines(group, left, width)...)
+	return p
+}
+
+func (m reviewModel) branches() []branch {
+	out := make([]branch, len(m.groups))
+	for i, g := range m.groups {
+		out[i] = g.branch
+	}
+	return out
+}
+
+func (m reviewModel) tree(width int) []string {
+	if m.inFiles {
+		return indent(treeOpenAt(m.branches(), m.group, width-2), "  ")
+	}
+	return treeList(m.branches(), m.group, width)
+}
+
+// fileLines lists the files of a group in room lines under a heading.
+func (m reviewModel) fileLines(g reviewGroup, room, width int) []string {
+	if len(g.entries) == 0 {
+		return []string{"  " + headingStyle.Render(g.branch.name), "  " + mutedStyle.Render("Nothing changes here.")}
+	}
+	first := 0
+	if m.inFiles {
+		first = max(0, min(m.file-room/2, len(g.entries)-room))
+	}
+	last := min(len(g.entries), first+room)
+	heading := "  " + headingStyle.Render(g.branch.name)
+	if last-first < len(g.entries) {
+		heading += "  " + mutedStyle.Render(fmt.Sprintf("%d-%d of %d files", first+1, last, len(g.entries)))
+	}
+	lines := []string{heading}
+	pathWidth := 0
+	for _, i := range g.entries[first:last] {
+		pathWidth = max(pathWidth, lipgloss.Width(m.path(m.shown[i])))
+	}
+	pathWidth = min(pathWidth, max(20, width-24))
+	for f := first; f < last; f++ {
+		text := m.fileRow(m.shown[g.entries[f]], pathWidth, m.inFiles && f == m.file)
+		if m.inFiles && f == m.file {
+			text = selectedStyle.Render(pad(ansi.Truncate("› "+text, width, "…"), width))
+		} else {
+			text = "  " + text
+		}
+		lines = append(lines, text)
+	}
+	return lines
+}
+
+// fileRow renders one change, without colors when plain is set so that the
+// selection bar covers it evenly.
+func (m reviewModel) fileRow(e domain.PreviewEntry, pathWidth int, plain bool) string {
+	paint := func(style lipgloss.Style, s string) string {
+		if plain {
+			return s
+		}
+		return style.Render(s)
+	}
+	mark, style := actionMark(e.Action)
+	text := paint(style, mark) + " " + pad(m.path(e), pathWidth) + "  " + paint(mutedStyle, string(e.Component))
+	if n := len(e.Conflicts); n > 0 {
+		text += "  " + paint(warnStyle, fmt.Sprintf("! %d of yours", n))
+		if over := m.overridden(e); over > 0 {
+			text += paint(errorStyle, fmt.Sprintf(", %d to overwrite", over))
+		}
+	}
+	return text
+}
+
+func (m reviewModel) overridden(e domain.PreviewEntry) int {
 	n := 0
 	for _, c := range e.Conflicts {
 		if m.overrides[overrideKey(e.TargetPath, c.Key)] {
@@ -278,124 +511,112 @@ func (m reviewModel) overriddenCount(e domain.PreviewEntry) int {
 	return n
 }
 
-func (m reviewModel) renderDetail() string {
-	if m.cursor < 0 || m.cursor >= len(m.entries) {
-		return panelStyle.Render(errorStyle.Render("invalid selection"))
+// conflictLines renders the user's own settings that differ from SquadAI's,
+// and returns the line the selected one starts on.
+func (m reviewModel) conflictLines(e domain.PreviewEntry, width int) (lines []string, at int) {
+	if len(e.Conflicts) == 0 {
+		return nil, 0
 	}
-	e := m.entries[m.cursor]
-
-	var sb strings.Builder
-	sb.WriteString(headingStyle.Render(fmt.Sprintf("%s  %s", actionMarker(e.Action), e.TargetPath)))
-	sb.WriteString("\n")
-	sb.WriteString(mutedStyle.Render(fmt.Sprintf("%s · entry %d of %d", e.Component, m.cursor+1, len(m.entries))))
-	sb.WriteString("\n\n")
-
-	if len(e.Conflicts) > 0 {
-		sb.WriteString(errorStyle.Render(fmt.Sprintf("%d conflict%s — user-owned keys:", len(e.Conflicts), plural(len(e.Conflicts), "", "s"))))
-		sb.WriteString("\n")
-		for idx, c := range e.Conflicts {
-			sb.WriteString("  ")
-			if idx == m.conflictIdx {
-				sb.WriteString(activeStyle.Render("▸"))
-			} else {
-				sb.WriteString(" ")
-			}
-			sb.WriteString(" ")
-			badge := mutedStyle.Render("[KEEP]      ")
-			if m.overrides[overrideKey(e.TargetPath, c.Key)] {
-				badge = successStyle.Render("[OVERWRITE] ")
-			}
-			sb.WriteString(badge)
-			sb.WriteString(activeStyle.Render(c.Key))
-			sb.WriteString("\n")
-			sb.WriteString("         your value:     ")
-			sb.WriteString(c.UserValue)
-			sb.WriteString("\n")
-			sb.WriteString("         incoming value: ")
-			sb.WriteString(c.IncomingValue)
-			sb.WriteString("\n")
+	lines = append(lines, warnStyle.Render("! You changed "+count(len(e.Conflicts), "setting", "settings")+" here yourself"))
+	for i, c := range e.Conflicts {
+		choice := "keep mine"
+		if m.overrides[overrideKey(e.TargetPath, c.Key)] {
+			choice = "overwrite"
 		}
-		sb.WriteString("\n")
+		title := visible(c.Key) + "  [" + choice + "]"
+		if i == m.conflictIdx {
+			at = len(lines)
+			lines = append(lines, selectedStyle.Render("› "+title+" "))
+		} else {
+			lines = append(lines, "  "+title)
+		}
+		lines = append(lines, indent(facts(width-4,
+			[2]string{"yours", visible(c.UserValue)},
+			[2]string{"SquadAI's", visible(c.IncomingValue)},
+		), "    ")...)
 	}
-
-	diff := strings.TrimRight(e.Diff, "\n")
-	if diff == "" {
-		sb.WriteString(mutedStyle.Render("(no textual diff)"))
-		sb.WriteString("\n")
-	} else {
-		lines := strings.Split(diff, "\n")
-		visible := m.detailWindow()
-		if m.scroll > len(lines)-1 {
-			m.scroll = max(0, len(lines)-1)
-		}
-		end := m.scroll + visible
-		if end > len(lines) {
-			end = len(lines)
-		}
-		for _, line := range lines[m.scroll:end] {
-			sb.WriteString(styleDiffLine(line))
-			sb.WriteString("\n")
-		}
-		if len(lines) > visible {
-			sb.WriteString(mutedStyle.Render(fmt.Sprintf("  -- lines %d-%d of %d --", m.scroll+1, end, len(lines))))
-			sb.WriteString("\n")
-		}
-	}
-
-	sb.WriteString("\n")
-	if len(e.Conflicts) > 0 {
-		sb.WriteString(mutedStyle.Render("  tab: next conflict   o: toggle overwrite   ↑/↓ scroll diff   esc: back   y/a: apply   n: cancel"))
-	} else {
-		sb.WriteString(mutedStyle.Render("  ↑/↓ scroll   esc/h: back to list   y/a: apply all   n: cancel"))
-	}
-
-	return panelStyle.Render(sb.String())
+	return append(lines, ""), at
 }
 
-// detailWindow returns how many diff lines to show; floor of 8 keeps the view
-// usable when the terminal hasn't sent a WindowSizeMsg yet.
-func (m reviewModel) detailWindow() int {
-	const headerChrome = 10
-	window := m.height - headerChrome
-	if window < 8 {
-		return 8
+func (m reviewModel) detailPage() page {
+	width := m.canvas().inner()
+	e, ok := m.current()
+	p := page{title: "Review changes", scrolls: true}
+	if !ok {
+		return p
 	}
-	return window
-}
+	p.side = string(e.Component)
+	mark, style := actionMark(e.Action)
+	p.title = m.path(e)
+	p.keys = []keyHint{{"y", "apply all"}, {"↑↓", "scroll"}, {"esc", "files"}}
+	conflicts, _ := m.conflictLines(e, width)
+	if len(conflicts) > 0 {
+		p.keys = []keyHint{{"y", "apply all"}, {"o", "keep or overwrite"}, {"]", "next"}, {"↑↓", "scroll"}, {"esc", "files"}}
+	}
+	p.add(conflicts...)
 
-func styleDiffLine(line string) string {
+	diff := strings.TrimRight(visible(e.Diff), "\n")
 	switch {
-	case strings.HasPrefix(line, "+++") || strings.HasPrefix(line, "---"):
-		return mutedStyle.Render(line)
-	case strings.HasPrefix(line, "@@"):
-		return activeStyle.Render(line)
-	case strings.HasPrefix(line, "+"):
-		return successStyle.Render(line)
-	case strings.HasPrefix(line, "-"):
-		return errorStyle.Render(line)
-	default:
-		return line
+	case diff == "" && len(conflicts) > 0:
+		p.add(mutedStyle.Render("Nothing else changes in this file."))
+		return p
+	case diff == "":
+		p.add(style.Render(mark) + mutedStyle.Render(" No text to compare."))
+		return p
+	case len(conflicts) > 0:
+		p.add(mutedStyle.Render("Everything else in this file:"))
 	}
+	lines := strings.Split(diff, "\n")
+	if len(lines) > 1 && strings.HasPrefix(lines[0], "--- ") && strings.HasPrefix(lines[1], "+++ ") {
+		lines = lines[2:]
+	}
+	for _, line := range lines {
+		p.add(diffLines(line, width)...)
+	}
+	return p
 }
 
-func actionMarker(a domain.ActionType) string {
+// diffLines colors one line of a diff and breaks it when it is too long, with
+// the rest under the text and not under the + or - sign.
+func diffLines(line string, width int) []string {
+	style := lipgloss.NewStyle()
+	switch {
+	case strings.HasPrefix(line, "@@"):
+		style = mutedStyle
+	case strings.HasPrefix(line, "+"):
+		style = successStyle
+	case strings.HasPrefix(line, "-"):
+		style = errorStyle
+	}
+	var out []string
+	runes := []rune(line)
+	sign := " "
+	if len(runes) > 0 && strings.ContainsRune("+- ", runes[0]) {
+		sign, runes = string(runes[0]), runes[1:]
+	}
+	for first := true; first || len(runes) > 0; first = false {
+		n, w := 0, 0
+		for n < len(runes) && w+lipgloss.Width(string(runes[n])) <= width-2 {
+			w += lipgloss.Width(string(runes[n]))
+			n++
+		}
+		if n == 0 && len(runes) > 0 {
+			n = 1
+		}
+		out = append(out, style.Render(sign+" "+string(runes[:n])))
+		runes, sign = runes[n:], " "
+	}
+	return out
+}
+
+func actionMark(a domain.ActionType) (string, lipgloss.Style) {
 	switch a {
 	case domain.ActionCreate:
-		return successStyle.Render("+ create")
+		return "+", successStyle
 	case domain.ActionUpdate:
-		return activeStyle.Render("~ update")
+		return "~", brandStyle
 	case domain.ActionDelete:
-		return errorStyle.Render("- delete")
-	case domain.ActionSkip:
-		return mutedStyle.Render("· skip  ")
-	default:
-		return string(a)
+		return "-", errorStyle
 	}
-}
-
-func plural(n int, singular, pluralForm string) string {
-	if n == 1 {
-		return singular
-	}
-	return pluralForm
+	return "·", mutedStyle
 }

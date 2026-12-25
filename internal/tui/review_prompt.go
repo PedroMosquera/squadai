@@ -10,21 +10,15 @@ import (
 	"github.com/PedroMosquera/squadai/internal/domain"
 )
 
-// RunReviewPrompt launches a bubbletea program that shows the effective agent
-// selection and each PreviewEntry's diff + conflicts, and collects
-// per-conflict overwrite decisions. The returned ReviewDecision carries
-// Confirmed + the ApplyPolicy the caller should hand to the pipeline.
-//
-// It is self-contained: caller supplies the entries and receives a decision.
-// The caller is responsible for deciding whether to call this at all (e.g.,
-// skipping when --no-review is set or the process isn't attached to a TTY).
+// RunReviewPrompt shows the review as a program of its own and returns the
+// user's decision. The caller decides whether to ask at all, for example not
+// with --no-review or without a terminal.
 func RunReviewPrompt(entries []domain.PreviewEntry, selection []cli.AdapterSelection) (domain.ReviewDecision, error) {
 	model, show := reviewPromptModel(entries, selection)
 	if !show {
 		return domain.ReviewDecision{Confirmed: true}, nil
 	}
-	p := tea.NewProgram(model, tea.WithAltScreen())
-	final, err := p.Run()
+	final, err := tea.NewProgram(model, tea.WithAltScreen()).Run()
 	if err != nil {
 		return domain.ReviewDecision{}, fmt.Errorf("run review prompt: %w", err)
 	}
@@ -32,10 +26,7 @@ func RunReviewPrompt(entries []domain.PreviewEntry, selection []cli.AdapterSelec
 	if !ok {
 		return domain.ReviewDecision{}, nil
 	}
-	return domain.ReviewDecision{
-		Confirmed: m.decision == reviewConfirmed,
-		Policy:    m.Policy(),
-	}, nil
+	return m.outcome(), nil
 }
 
 // reviewPromptModel builds the review screen and reports whether there is
@@ -44,8 +35,32 @@ func reviewPromptModel(entries []domain.PreviewEntry, selection []cli.AdapterSel
 	return newReviewModel(entries).WithSelection(selection), len(entries) > 0 || len(selection) > 0
 }
 
+// reviewRequestMsg asks the running program to show a review. reply takes
+// exactly one decision and must not block.
+type reviewRequestMsg struct {
+	entries   []domain.PreviewEntry
+	selection []cli.AdapterSelection
+	reply     chan<- domain.ReviewDecision
+}
+
+// reviewInside returns a review hook that uses a screen of the running program.
+// A second program would compete with the first one for key presses. The apply
+// that calls the hook waits for the answer; closing quit answers no.
+func reviewInside(send func(tea.Msg), quit <-chan struct{}) func([]domain.PreviewEntry, []cli.AdapterSelection) (domain.ReviewDecision, error) {
+	return func(entries []domain.PreviewEntry, selection []cli.AdapterSelection) (domain.ReviewDecision, error) {
+		reply := make(chan domain.ReviewDecision, 1)
+		send(reviewRequestMsg{entries: entries, selection: selection, reply: reply})
+		select {
+		case d := <-reply:
+			return d, nil
+		case <-quit:
+			return domain.ReviewDecision{}, nil
+		}
+	}
+}
+
 // IsTTY reports whether stdout is attached to a terminal. The review prompt
-// is only useful in interactive sessions — callers should fall through to
+// is only useful in interactive sessions; callers should fall through to
 // the non-interactive path (e.g., `--json`, CI) when this returns false.
 func IsTTY() bool {
 	info, err := os.Stdout.Stat()

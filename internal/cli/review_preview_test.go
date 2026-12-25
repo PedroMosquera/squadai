@@ -254,3 +254,124 @@ func TestReviewEntries_ShowTheTextThatApplyWrites(t *testing.T) {
 		})
 	}
 }
+
+func TestReview_AC_4_WhatItShowsAndAnswersIsWhatApplyDoes(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		args      []string
+		overwrite func(domain.Conflict) bool
+	}{
+		{"keep", nil, func(domain.Conflict) bool { return false }},
+		{"start from overwrite", []string{"--overwrite-unmanaged"}, func(c domain.Conflict) bool { return c.Overwrite }},
+		{"start from overwrite, then keep", []string{"--overwrite-unmanaged"}, func(domain.Conflict) bool { return false }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, project := t.TempDir(), t.TempDir()
+			t.Setenv("HOME", home)
+			t.Chdir(project)
+			writeUserFile(t, filepath.Join(home, ".claude", "x"), "")
+			mine := map[string]string{
+				".mcp.json": `{
+  "mcpServers": {
+    "context7": {
+      "command": "my-own"
+    }
+  }
+}
+`,
+				".claude/settings.json": `{
+  "theme": "mine",
+  "enabledPlugins": {
+    "superpowers@claude-plugins-official": false
+  }
+}
+`,
+				"opencode.json": `{
+  "mcp": {
+    "context7": {
+      "type": "local",
+      "command": [
+        "my-own"
+      ]
+    }
+  }
+}
+`,
+			}
+			for file, content := range mine {
+				writeUserFile(t, filepath.Join(project, file), content)
+			}
+			if err := RunInit([]string{"--methodology=sdd", "--agents=opencode,claude-code", "--mcp=context7", "--plugins=superpowers"}, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := config.LoadProject(project)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.Adapters["claude-code"] = domain.AdapterConfig{Enabled: true, Settings: map[string]any{"theme": "ours", "extra": "ours"}}
+			cfg.Components["settings"] = domain.ComponentConfig{Enabled: true}
+			if err := config.SaveProject(project, cfg); err != nil {
+				t.Fatal(err)
+			}
+
+			origHook, origTTY := ReviewPromptHook, IsTTYHook
+			t.Cleanup(func() { ReviewPromptHook, IsTTYHook = origHook, origTTY })
+			IsTTYHook = func() bool { return true }
+			var shown []domain.PreviewEntry
+			ReviewPromptHook = func(entries []domain.PreviewEntry, _ []AdapterSelection) (domain.ReviewDecision, error) {
+				shown = entries
+				chosen := make(map[string]map[string]bool)
+				for _, e := range entries {
+					for _, c := range e.Conflicts {
+						if tc.overwrite(c) {
+							if chosen[e.TargetPath] == nil {
+								chosen[e.TargetPath] = make(map[string]bool)
+							}
+							chosen[e.TargetPath][c.Key] = true
+						}
+					}
+				}
+				return domain.ReviewDecision{Confirmed: true, Policy: domain.ApplyPolicy{Overrides: chosen}}, nil
+			}
+			var out bytes.Buffer
+			if err := RunApply(tc.args, &out); err != nil {
+				t.Fatalf("apply: %v\n%s", err, out.String())
+			}
+
+			conflicts, overwritten := 0, tc.name == "start from overwrite"
+			for _, e := range shown {
+				for _, c := range e.Conflicts {
+					conflicts++
+					if c.Overwrite != (len(tc.args) > 0) {
+						t.Errorf("%s in %s starts as overwrite: %v", c.Key, e.TargetPath, c.Overwrite)
+					}
+				}
+				if len(e.Conflicts) == 0 {
+					continue
+				}
+				for _, line := range strings.Split(e.Diff, "\n") {
+					if strings.HasPrefix(line, "-") && (strings.Contains(line, "my-own") || strings.Contains(line, "mine") || strings.Contains(line, "false")) {
+						t.Errorf("%s: the comparison takes out a value that is kept:\n%s", e.TargetPath, e.Diff)
+						break
+					}
+				}
+			}
+			if conflicts != 4 {
+				t.Errorf("the review listed %d values of the user, want 4", conflicts)
+			}
+			for file, own := range map[string]string{".mcp.json": "my-own", "opencode.json": "my-own", ".claude/settings.json": `"theme": "mine"`} {
+				raw, err := os.ReadFile(filepath.Join(project, file))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := strings.Contains(string(raw), own); got == overwritten {
+					t.Errorf("%s holds the user's value: %v\n%s", file, got, raw)
+				}
+			}
+			raw, _ := os.ReadFile(filepath.Join(project, ".claude", "settings.json"))
+			if !strings.Contains(string(raw), `"extra": "ours"`) {
+				t.Errorf("the settings without a conflict must be written:\n%s", raw)
+			}
+		})
+	}
+}

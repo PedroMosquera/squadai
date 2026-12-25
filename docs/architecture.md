@@ -157,16 +157,7 @@ Command implementations. Each command function accepts `args` and `stdout`, load
 
 ### `internal/tui`
 
-Bubbletea TUI with nine screens:
-1. **Intro** — tool name, version, detected mode, adapter summary with delegation strategies
-2. **Menu** — Init/Setup, Plan, Apply, Sync, Team Status, Verify, Restore backup, Quit
-3. **Running** — progress indicator while a command executes
-4. **Result** — command output display
-5. **Init Methodology** — select TDD, SDD, or Conventional (shows role pipeline)
-6. **Team Status** — shows current methodology, team roles, MCP servers, and plugins
-7. **Init MCP** — toggle MCP servers (Context7 pre-selected)
-8. **Init Plugins** — toggle available plugins (filtered by agent and methodology)
-9. **Init Summary** — review all selections before confirming
+Bubbletea terminal UI. Every screen returns a `page` (title, body, keys), and the frame in `frame.go` draws it, scrolls it and keeps the title and the keys in view. `tree.go` draws the tree of tools that the home, review, apply and remove screens share. The review runs inside the same program: `apply` asks for it through `cli.ReviewPromptHook` and waits for the answer.
 
 Delegates to the same command handlers used by CLI.
 

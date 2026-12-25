@@ -225,6 +225,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			fmt.Fprintln(stdout, "  --overwrite-unmanaged  Grant blanket consent to overwrite any user-owned key")
 			fmt.Fprintln(stdout, "                         SquadAI would write. Complements --no-review / CI flows;")
 			fmt.Fprintln(stdout, "                         without this flag non-TTY applies halt on merge conflicts.")
+			fmt.Fprintln(stdout, "                         The review starts with these keys on overwrite; its answers count.")
 			fmt.Fprintln(stdout, "  --agent=<csv>       Explicitly select agents to apply (e.g. opencode,cursor). Bypasses state filter.")
 			fmt.Fprintln(stdout, "  --model=role=tier,... Override model tier per role for this run (in-memory only).")
 			fmt.Fprintln(stdout, "                      Tiers: premium, standard, cheap. Example: --model=orchestrator=premium,implementer=cheap")
@@ -304,11 +305,16 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 
 	// Pre-apply review: show the user every file change before touching disk.
 	// Skipped when --no-review, --json, or stdout is not a TTY (CI, pipes).
-	var applyPolicy domain.ApplyPolicy
+	applyPolicy := domain.ApplyPolicy{OverwriteAll: overwriteUnmanaged}
 	if shouldRunReview(noReview, jsonOut) {
 		entries, err := reviewEntries(p, actions, adapters, homeDir, projectDir)
 		if err != nil {
 			return fmt.Errorf("build review preview: %w", err)
+		}
+		for _, e := range entries {
+			for i := range e.Conflicts {
+				e.Conflicts[i].Overwrite = overwriteUnmanaged
+			}
 		}
 		if len(entries) > 0 || len(selection) > 0 {
 			decision, err := ReviewPromptHook(entries, selection)
@@ -322,9 +328,6 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			applyPolicy = decision.Policy
 			applyPolicy.KeepUserValues = true
 		}
-	}
-	if overwriteUnmanaged {
-		applyPolicy.OverwriteAll = true
 	}
 	if plan.fit != nil {
 		if err := budget.Persist(projectDir, plan.fit); err != nil {
