@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -477,6 +478,35 @@ func planRemoval(projectDir, path string) (removal, error) {
 		return removal{}, fmt.Errorf("marshal %s: %w", path, err)
 	}
 	return removal{kind: removalStrip, content: out, perm: perm}, nil
+}
+
+// LeftBehind returns the files in projectDir that hold something from SquadAI
+// although a removal of the planned paths does not touch them. That happens
+// after a tool or another part of the setup was switched off.
+func LeftBehind(projectDir string, planned []string) ([]string, error) {
+	created, err := managed.ListCreatedFiles(projectDir)
+	if err != nil {
+		return nil, fmt.Errorf("list created files: %w", err)
+	}
+	changed, err := managed.ListManagedFiles(projectDir)
+	if err != nil {
+		return nil, fmt.Errorf("list changed files: %w", err)
+	}
+	var candidates []string
+	for _, rel := range slices.Concat(created, changed) {
+		candidates = append(candidates, filepath.Join(projectDir, rel))
+	}
+	// SquadAI's hooks are not on record, their command tells them apart.
+	for _, path := range []string{filepath.Join(projectDir, ".claude", "settings.json"), hooks.CodexHooksPath(projectDir)} {
+		if doc, err := fileutil.ReadJSONFile(path); err == nil && hooks.StripOwned(doc) {
+			candidates = append(candidates, path)
+		}
+	}
+	slices.Sort(candidates)
+	return slices.DeleteFunc(slices.Compact(candidates), func(path string) bool {
+		_, err := os.Stat(path)
+		return err != nil || slices.Contains(planned, path)
+	}), nil
 }
 
 func printKept(w io.Writer, kept []string) {

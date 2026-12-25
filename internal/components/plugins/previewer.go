@@ -11,7 +11,7 @@ import (
 // Preview implements domain.Previewer for the plugins installer. It returns
 // one entry per planned action with a unified diff. The Claude settings and
 // package entries also list declarations the user already set to a different
-// value, which Apply refuses to overwrite.
+// value; the diff keeps those.
 func (i *Installer) Preview(adapter domain.Adapter, homeDir, projectDir string) ([]domain.PreviewEntry, error) {
 	actions, err := i.Plan(adapter, homeDir, projectDir)
 	if err != nil {
@@ -42,23 +42,12 @@ func (i *Installer) Preview(adapter domain.Adapter, homeDir, projectDir string) 
 		}
 
 		entry.Diff = fileutil.UnifiedDiff(action.TargetPath, string(existingBytes), string(proposedBytes))
-		if action.Description == claudeSettingsDescription {
-			m, err := i.mergeClaude(action.TargetPath, projectDir)
-			if err != nil {
-				return nil, err
-			}
-			if len(m.conflicts) > 0 {
-				entry.Conflicts = conflictsToDomain(m.conflicts)
-			}
+		m, err := i.mergeKeeping(action, projectDir)
+		if err != nil {
+			return nil, err
 		}
-		if action.Description == packagesDescription {
-			m, err := i.mergePackages(action.Agent, action.TargetPath, domain.PackageSettingsKey(action.Agent), projectDir)
-			if err != nil {
-				return nil, err
-			}
-			if len(m.conflicts) > 0 {
-				entry.Conflicts = conflictsToDomain(m.conflicts)
-			}
+		if len(m.conflicts) > 0 {
+			entry.Conflicts = conflictsToDomain(m.conflicts)
 		}
 		entries = append(entries, entry)
 	}

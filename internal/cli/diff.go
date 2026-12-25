@@ -84,8 +84,8 @@ func collectPreviewEntries(
 
 // reviewEntries lists each change of the planned actions once, and no other.
 // The previewers describe any detected tool, also one that the setup switches
-// off, repeat a file for every tool that reads it, and leave out some planned
-// writes, such as the copilot instructions.
+// off, repeat a file for every tool that reads it, do not know of a token cap,
+// and leave out some planned writes, such as the copilot instructions.
 func reviewEntries(
 	p *planner.Planner,
 	actions []domain.PlannedAction,
@@ -102,7 +102,9 @@ func reviewEntries(
 	}
 	planned := make(map[key]bool, len(actions))
 	for _, a := range actions {
-		planned[key{a.Component, a.TargetPath}] = true
+		if a.Action != domain.ActionSkip && a.Mode == "" {
+			planned[key{a.Component, a.TargetPath}] = true
+		}
 	}
 	var entries []domain.PreviewEntry
 	described := make(map[key]bool, len(previews))

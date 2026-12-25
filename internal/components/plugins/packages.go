@@ -20,12 +20,10 @@ import (
 const packagesDescription = "plugin:packages"
 
 type packageMerge struct {
-	key       string
-	existing  map[string]any
-	doc       map[string]any
-	owned     []string
-	tracked   bool
-	conflicts []fileutil.MergeConflict
+	fileMerge
+	key     string
+	owned   []string
+	tracked bool
 }
 
 // desiredPackages returns the entries the active package declarations call
@@ -70,12 +68,13 @@ func packageIdentity(agent domain.AgentID, entry any) string {
 
 // mergePackages computes the settings document Apply would write. It reads
 // but never writes.
-func (i *Installer) mergePackages(agent domain.AgentID, path, key, projectDir string) (packageMerge, error) {
+func (i *Installer) mergePackages(agent domain.AgentID, path, projectDir string, policy domain.ApplyPolicy) (packageMerge, error) {
+	key := domain.PackageSettingsKey(agent)
 	existing, err := fileutil.ReadJSONFile(path)
 	if err != nil {
 		return packageMerge{}, fmt.Errorf("read %s: %w", path, err)
 	}
-	m := packageMerge{key: key, existing: existing, doc: make(map[string]any, len(existing)+1)}
+	m := packageMerge{key: key, fileMerge: fileMerge{existing: existing, doc: make(map[string]any, len(existing)+1)}}
 	for k, v := range existing {
 		m.doc[k] = v
 	}
@@ -90,7 +89,7 @@ func (i *Installer) mergePackages(agent domain.AgentID, path, key, projectDir st
 	want := i.desiredPackages(agent)
 	raw, present := m.doc[key]
 	current, isList := raw.([]any)
-	if present && !isList {
+	if present && !isList && !policy.AllowOverride(path, key) {
 		if len(want) > 0 {
 			m.conflicts = append(m.conflicts, fileutil.MergeConflict{Key: key, UserValue: raw, IncomingValue: want})
 		}
@@ -123,6 +122,11 @@ func (i *Installer) mergePackages(agent domain.AgentID, path, key, projectDir st
 		case !wanted || placed[id]:
 		case isString && s == w:
 			placed[id] = true
+		case policy.AllowOverride(path, key+"."+id) || policy.AllowOverride(path, key):
+			out = append(out, w)
+			m.owned = append(m.owned, w)
+			placed[id] = true
+			continue
 		default:
 			m.conflicts = append(m.conflicts, fileutil.MergeConflict{Key: key + "." + id, UserValue: e, IncomingValue: w})
 			placed[id] = true
@@ -148,11 +152,11 @@ func (i *Installer) mergePackages(agent domain.AgentID, path, key, projectDir st
 // planPackages plans the single package write for the agent. It also runs
 // with nothing declared, so entries left by removed declarations are pruned.
 func (i *Installer) planPackages(adapter domain.Adapter, projectDir string) ([]domain.PlannedAction, error) {
-	path, key := domain.PackageSettings(adapter, projectDir)
+	path, _ := domain.PackageSettings(adapter, projectDir)
 	if path == "" {
 		return nil, nil
 	}
-	m, err := i.mergePackages(adapter.ID(), path, key, projectDir)
+	m, err := i.mergePackages(adapter.ID(), path, projectDir, domain.ApplyPolicy{})
 	if err != nil {
 		return nil, err
 	}
@@ -181,11 +185,11 @@ func (i *Installer) planPackages(adapter domain.Adapter, projectDir string) ([]d
 }
 
 func (i *Installer) applyPackages(action domain.PlannedAction) error {
-	m, err := i.mergePackages(action.Agent, action.TargetPath, domain.PackageSettingsKey(action.Agent), i.projectDir)
+	m, err := i.mergePackages(action.Agent, action.TargetPath, i.projectDir, i.policy)
 	if err != nil {
 		return err
 	}
-	if len(m.conflicts) > 0 {
+	if len(m.conflicts) > 0 && !i.policy.KeepUserValues {
 		return &domain.ConflictError{TargetPath: action.TargetPath, Conflicts: conflictsToDomain(m.conflicts)}
 	}
 	data, err := fileutil.MarshalForFile(action.TargetPath, m.doc)
@@ -231,14 +235,6 @@ func forgetManagedKey(projectDir, rel, key string) error {
 		return fmt.Errorf("write managed keys: %w", err)
 	}
 	return nil
-}
-
-func (i *Installer) renderPackages(action domain.PlannedAction) ([]byte, error) {
-	m, err := i.mergePackages(action.Agent, action.TargetPath, domain.PackageSettingsKey(action.Agent), i.projectDir)
-	if err != nil {
-		return nil, err
-	}
-	return fileutil.MarshalForFile(action.TargetPath, m.doc)
 }
 
 // verifyPackages reports one result per active package declaration: its

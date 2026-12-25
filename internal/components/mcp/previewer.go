@@ -46,11 +46,16 @@ func (i *Installer) Preview(adapter domain.Adapter, homeDir, projectDir string) 
 		entry.Diff = fileutil.UnifiedDiff(action.TargetPath, string(existingBytes), string(proposedBytes))
 
 		if action.Action == domain.ActionUpdate {
-			conflicts, err := i.detectConflicts(action, projectDir)
+			conflicts, kept, err := i.detectConflicts(action, projectDir)
 			if err != nil {
 				return nil, err
 			}
-			entry.Conflicts = conflicts
+			if entry.Conflicts = conflicts; len(conflicts) > 0 {
+				if proposedBytes, err = fileutil.MarshalForFile(action.TargetPath, kept); err != nil {
+					return nil, err
+				}
+				entry.Diff = fileutil.UnifiedDiff(action.TargetPath, string(existingBytes), string(proposedBytes))
+			}
 		}
 
 		entries = append(entries, entry)
@@ -61,28 +66,26 @@ func (i *Installer) Preview(adapter domain.Adapter, homeDir, projectDir string) 
 
 // detectConflicts returns the servers Apply would refuse to overwrite: a
 // server SquadAI configures that is already on disk under the same name, not
-// owned by SquadAI, and different from what SquadAI would write.
-func (i *Installer) detectConflicts(action domain.PlannedAction, projectDir string) ([]domain.Conflict, error) {
+// owned by SquadAI, and different from what SquadAI would write. kept is the
+// document with those servers left as they are, nil without a conflict.
+func (i *Installer) detectConflicts(action domain.PlannedAction, projectDir string) (conflicts []domain.Conflict, kept map[string]any, err error) {
 	// TOML targets (Codex's config.toml) are marker-managed: Apply rewrites
 	// only the hash-marker block and preserves user TOML outside it verbatim,
 	// so root-key conflicts cannot occur — and the file must never be parsed
 	// as JSON.
 	if strings.HasPrefix(action.Description, "mcp:toml:") {
-		return nil, nil
+		return nil, nil, nil
 	}
 	// The legacy migration only removes servers squadai owns; it never writes
 	// over a user value.
 	if strings.HasPrefix(action.Description, legacyPrefix) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	m, err := i.mergeServers(action.Agent, action.TargetPath, projectDir, nil)
-	if err != nil {
-		return nil, err
+	if err != nil || len(m.conflicts) == 0 {
+		return nil, nil, err
 	}
-	if len(m.conflicts) == 0 {
-		return nil, nil
-	}
-	return conflictsToDomain(m.conflicts), nil
+	return conflictsToDomain(m.conflicts), m.doc, nil
 }
 
 // normalizeJSON round-trips v through encoding/json so values end up as the

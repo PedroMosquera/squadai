@@ -133,10 +133,11 @@ func RegisterLegacyOwnership(key, marker string, owned func(current any) [][]str
 // stripOwnedJSON removes SquadAI's content from a JSON object: the recorded
 // nested paths for keys SquadAI merged into (permissions), the named children
 // or string array elements for keys with per-entry ownership (MCP servers,
-// plugin packages), the legacy ownership registered for a key recorded whole
-// by an older binary, otherwise the whole owned top-level key. This is the
-// single place that interprets the sidecar for removal. Output matches
-// MergeAndWriteJSON's format and keeps the key order of data.
+// plugin packages), a string while it still is the recorded one, the legacy
+// ownership registered for a key recorded whole by an older binary, otherwise
+// the whole owned top-level key. This is the single place that interprets the
+// sidecar for removal. Output matches MergeAndWriteJSON's format and keeps the
+// key order of data.
 func stripOwnedJSON(data []byte, entry managedFileEntry) (out []byte, found, empty bool) {
 	var obj map[string]any
 	if err := json.Unmarshal(data, &obj); err != nil || obj == nil {
@@ -189,6 +190,11 @@ func stripOwnedJSON(data []byte, entry managedFileEntry) (out []byte, found, emp
 				delete(obj, key)
 			} else {
 				obj[key] = kept
+			}
+		case string:
+			if slices.Contains(names, children) {
+				delete(obj, key)
+				found = true
 			}
 		}
 	}

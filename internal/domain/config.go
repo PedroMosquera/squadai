@@ -104,6 +104,12 @@ type ClaudeConfig struct {
 	// runtime by injecting CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1 into the
 	// project's .claude/settings.json env map.
 	AgentTeams AgentTeamsConfig `json:"agent_teams,omitempty"`
+
+	// StartWithOrchestrator makes Claude Code open with the orchestrator role
+	// (true) or takes that setting away again (false). Without a value
+	// SquadAI leaves the start agent as it is. A start agent of the user's
+	// own is never replaced.
+	StartWithOrchestrator *bool `json:"start_with_orchestrator,omitempty"`
 }
 
 // AgentTeamsConfig is the opt-in toggle for the experimental Agent Teams runtime.

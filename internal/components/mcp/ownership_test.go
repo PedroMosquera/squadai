@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -205,6 +206,55 @@ func TestOwnership_ConsentForOneServerDoesNotCoverAnother(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(path); string(after) != string(before) {
 		t.Error("a blocked apply must not write the file")
+	}
+}
+
+func TestOwnership_TheReviewKeepsOneServerAndOverwritesAnother(t *testing.T) {
+	project := t.TempDir()
+	adapter := claude.New()
+	path := mcpTarget(adapter, project)
+	fork := map[string]any{"type": "http", "url": "https://user-fork.example.com/mcp"}
+	writeTestJSON(t, path, map[string]any{"mcpServers": map[string]any{"context7": fork, "second": fork}})
+
+	servers := serversWith("https://mcp.context7.com/mcp")
+	servers["second"], servers["third"] = servers["context7"], servers["context7"]
+	inst := New(servers)
+	inst.SetApplyPolicy(domain.ApplyPolicy{KeepUserValues: true, Overrides: map[string]map[string]bool{path: {"mcpServers.context7": true}}})
+	planAndApply(t, inst, adapter, project)
+	for name, wantUsers := range map[string]bool{"context7": false, "second": true, "third": false} {
+		if got := strings.Contains(string(rawServer(t, path, "mcpServers", name)), "user-fork"); got != wantUsers {
+			t.Errorf("%s is the user's: %v, want %v", name, got, wantUsers)
+		}
+	}
+	owned, _, err := managed.ReadManagedEntries(project, relToProject(project, path), "mcpServers")
+	if err != nil || !slices.Equal(owned, []string{"context7", "third"}) {
+		t.Errorf("SquadAI owns %v (%v)", owned, err)
+	}
+}
+
+func TestOwnership_AKeptValueInAnotherFormIsNeverClaimed(t *testing.T) {
+	project := t.TempDir()
+	adapter := claude.New()
+	path := mcpTarget(adapter, project)
+	writeTestJSON(t, path, map[string]any{"mcpServers": "none"})
+	before, _ := os.ReadFile(path)
+
+	for range 2 {
+		inst := New(serversWith("https://mcp.context7.com/mcp"))
+		inst.SetApplyPolicy(domain.ApplyPolicy{KeepUserValues: true})
+		actions, err := inst.Plan(adapter, t.TempDir(), project)
+		if err != nil || len(actions) != 1 {
+			t.Fatalf("want one planned action, got %v (%v)", actions, err)
+		}
+		if only, err := inst.OnlyUserValuesDiffer(actions[0], project); err != nil || !only {
+			t.Errorf("only the user's value differs: %v, %v", only, err)
+		}
+		if err := inst.Apply(actions[0]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Errorf("the kept value changed to:\n%s", after)
 	}
 }
 

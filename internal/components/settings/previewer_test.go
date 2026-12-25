@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -143,5 +144,56 @@ func TestPreview_OpenCode_UserEditedModelKey_EmitsConflict(t *testing.T) {
 	}
 	if !strings.Contains(c.IncomingValue, "claude-sonnet-4-5") {
 		t.Errorf("Conflict.IncomingValue should mention claude-sonnet-4-5, got %q", c.IncomingValue)
+	}
+}
+
+func TestApply_KeepUserValues_MergesTheOtherKeys(t *testing.T) {
+	project := t.TempDir()
+	target := filepath.Join(project, "opencode.json")
+	const own = `{"model":"user/own"}`
+	adapterCfg := map[string]domain.AdapterConfig{
+		string(domain.AgentOpenCode): {Enabled: true, Settings: map[string]any{"model": "squadai/new", "theme": "dark"}},
+	}
+	for name, keep := range map[string]bool{"told to keep": true, "not told": false} {
+		t.Run(name, func(t *testing.T) {
+			if err := os.WriteFile(target, []byte(own), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			inst := New(adapterCfg)
+			inst.SetApplyPolicy(domain.ApplyPolicy{KeepUserValues: keep})
+			actions, err := inst.Plan(opencode.New(), t.TempDir(), project)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, a := range actions {
+				if err = inst.Apply(a); err != nil {
+					break
+				}
+			}
+			raw, readErr := os.ReadFile(target)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if !keep {
+				if err == nil || string(raw) != own {
+					t.Errorf("a conflict nobody saw must stop the write, got %v and\n%s", err, raw)
+				}
+				return
+			}
+			if err != nil || !strings.Contains(string(raw), "user/own") || !strings.Contains(string(raw), "dark") {
+				t.Errorf("want the user's model and SquadAI's theme, got %v and\n%s", err, raw)
+			}
+			again, err := inst.Plan(opencode.New(), t.TempDir(), project)
+			if err != nil || len(again) != 1 {
+				t.Fatalf("plan: %v %v", again, err)
+			}
+			for theme, want := range map[string]bool{"dark": true, "light": false} {
+				adapterCfg[string(domain.AgentOpenCode)].Settings["theme"] = theme
+				if only, err := inst.OnlyUserValuesDiffer(again[0], project); err != nil || only != want {
+					t.Errorf("wanted theme %s: only the user's values differ = %v, %v", theme, only, err)
+				}
+			}
+			adapterCfg[string(domain.AgentOpenCode)].Settings["theme"] = "dark"
+		})
 	}
 }

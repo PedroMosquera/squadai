@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -33,7 +34,17 @@ type Installer struct {
 	// managed sidecar.
 	projectDir string
 
+	policy domain.ApplyPolicy
+
 	addedClaudePlugins []string
+}
+
+// fileMerge is a settings file before and after SquadAI's entries are merged
+// in. For each conflict doc holds the user's value.
+type fileMerge struct {
+	existing  map[string]any
+	doc       map[string]any
+	conflicts []fileutil.MergeConflict
 }
 
 // New returns a plugin installer. cfg may be nil for backward compatibility.
@@ -47,6 +58,29 @@ func New(plugins map[string]domain.PluginDef, cfg *domain.MergedConfig) *Install
 // ID returns the component identifier.
 func (i *Installer) ID() domain.ComponentID {
 	return domain.ComponentPlugins
+}
+
+// SetApplyPolicy implements domain.PolicyAware.
+func (i *Installer) SetApplyPolicy(p domain.ApplyPolicy) { i.policy = p }
+
+// OnlyUserValuesDiffer implements domain.UserValueAware.
+func (i *Installer) OnlyUserValuesDiffer(action domain.PlannedAction, projectDir string) (bool, error) {
+	m, err := i.mergeKeeping(action, projectDir)
+	return len(m.conflicts) > 0 && reflect.DeepEqual(m.existing, m.doc), err
+}
+
+// mergeKeeping merges SquadAI's entries into the action's settings file around
+// the values of the user. It is empty for an action that writes another file.
+func (i *Installer) mergeKeeping(action domain.PlannedAction, projectDir string) (fileMerge, error) {
+	switch action.Description {
+	case claudeSettingsDescription:
+		m, err := i.mergeClaude(action.TargetPath, projectDir, domain.ApplyPolicy{})
+		return m.fileMerge, err
+	case packagesDescription:
+		m, err := i.mergePackages(action.Agent, action.TargetPath, projectDir, domain.ApplyPolicy{})
+		return m.fileMerge, err
+	}
+	return fileMerge{}, nil
 }
 
 // Plan determines what plugin actions are needed for the given adapter.
@@ -263,10 +297,12 @@ func (i *Installer) verifySkillFile(adapter domain.Adapter, name string, project
 // without performing the write. Used by the diff renderer.
 func (i *Installer) RenderContent(action domain.PlannedAction) ([]byte, error) {
 	switch {
-	case action.Description == claudeSettingsDescription:
-		return i.renderClaudeSettings(action)
-	case action.Description == packagesDescription:
-		return i.renderPackages(action)
+	case action.Description == claudeSettingsDescription, action.Description == packagesDescription:
+		m, err := i.mergeKeeping(action, i.projectDir)
+		if err != nil {
+			return nil, err
+		}
+		return fileutil.MarshalForFile(action.TargetPath, m.doc)
 	case strings.HasPrefix(action.Description, "plugin:skill:"):
 		name := strings.TrimPrefix(action.Description, "plugin:skill:")
 		return []byte(pluginSkillContentFor(name)), nil

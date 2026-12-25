@@ -265,78 +265,20 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		fmt.Fprintln(stdout, "Warning: No project.json found. Running with default config (--force).")
 	}
 
-	merged, err := loadAndMerge(homeDir, projectDir)
+	plan, err := planApply(homeDir, projectDir, applyOptions{
+		agents: explicitAgents, models: modelOverrides, profile: flagProfile, fitModel: fitModel, maxTokens: maxTokens,
+		allDetected: !respectState, noBrand: noBrand, claudeStartAgent: setClaudeDefaultAgent,
+	})
 	if err != nil {
 		return err
 	}
-
-	// Apply --no-brand: disable the brand component in-memory for this run.
-	if noBrand {
-		if merged.Components == nil {
-			merged.Components = make(map[string]domain.ComponentConfig)
-		}
-		merged.Components[string(domain.ComponentBrand)] = domain.ComponentConfig{Enabled: false}
+	merged, adapters, selection, p, actions := plan.merged, plan.adapters, plan.selection, plan.planner, plan.actions
+	var warnings io.Writer = os.Stderr
+	if externalSink != nil {
+		warnings = stdout // the caller draws on the terminal itself
 	}
-
-	// Apply --model overrides in-memory (does NOT write back to config file).
-	if len(modelOverrides) > 0 {
-		if err := applyModelOverrides(merged, modelOverrides); err != nil {
-			return err
-		}
-	}
-
-	// Resolve and apply the active context profile (flag > default profile).
-	profileName, activeProfile, err := resolveActiveProfile(merged, flagProfile)
-	if err != nil {
-		return err
-	}
-	applyProfileToConfig(merged, profileName, activeProfile)
-
-	adapters := DetectAdapters(homeDir)
-	selection := ComputeSelection(homeDir, merged, explicitAgents)
-
-	// Apply state-based filtering when --respect-state is active (default) and
-	// the user did not explicitly pass --agent flags.
-	if respectState && len(explicitAgents) == 0 {
-		adapters = applyStateFilter(adapters, merged, homeDir)
-	} else if len(explicitAgents) > 0 {
-		adapters = filterAdapters(adapters, explicitAgents)
-	}
-
-	p := planner.New(planner.Options{SetClaudeDefaultAgent: setClaudeDefaultAgent})
-	actions, err := p.Plan(merged, adapters, homeDir, projectDir)
-	if err != nil {
-		return exitcode.ErrPlanFailed(err)
-	}
-
-	// Budget fitting: effective cap = --max-tokens flag > profile cap > none.
-	// When fitting runs, token counts always come from a real tokenizer via
-	// resolveFitModel (--fit-model > profile tier > standard-tier default).
-	if cap := effectiveTokenCap(maxTokens, activeProfile); cap > 0 {
-		fitModel = resolveFitModel(merged, profileName, fitModel)
-		componentTokens, nativeAgentsTokens, tokenErr := desiredComponentTokens(p, actions, homeDir, projectDir, fitModel)
-		if tokenErr != nil {
-			return fmt.Errorf("budget token estimate: %w", tokenErr)
-		}
-		fitResult, fitErr := budget.Fit(actions, budget.Options{
-			MaxTokens:       cap,
-			Model:           fitModel,
-			Profile:         profileName,
-			ComponentTokens: componentTokens,
-			SummaryTokens:   summaryComponentTokens(actions, fitModel, nativeAgentsTokens),
-		})
-		if fitErr != nil {
-			return fmt.Errorf("budget fit: %w", fitErr)
-		}
-		if !fitResult.FitAchieved {
-			fmt.Fprintf(os.Stderr, "warning: could not fit within %d tokens even with all truncation. Proceeding with minimal set.\n", cap)
-		}
-		actions = fitResult.Actions
-		if !dryRun {
-			if persistErr := budget.Persist(projectDir, fitResult); persistErr != nil {
-				fmt.Fprintf(os.Stderr, "warning: could not persist budget: %v\n", persistErr)
-			}
-		}
+	if plan.fit != nil && !plan.fit.FitAchieved {
+		fmt.Fprintf(warnings, "warning: could not fit within %d tokens even with all truncation. Proceeding with minimal set.\n", plan.tokenCap)
 	}
 
 	if dryRun {
@@ -378,10 +320,16 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 				return ErrApplyCanceled
 			}
 			applyPolicy = decision.Policy
+			applyPolicy.KeepUserValues = true
 		}
 	}
 	if overwriteUnmanaged {
 		applyPolicy.OverwriteAll = true
+	}
+	if plan.fit != nil {
+		if err := budget.Persist(projectDir, plan.fit); err != nil {
+			fmt.Fprintf(warnings, "warning: could not persist budget: %v\n", err)
+		}
 	}
 
 	// Create backup store for apply safety.

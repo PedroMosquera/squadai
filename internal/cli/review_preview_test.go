@@ -2,11 +2,17 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
+	"github.com/PedroMosquera/squadai/internal/config"
 	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/planner"
 )
 
@@ -165,5 +171,86 @@ func TestReviewEntries_ListOnlyWhatThePlanHolds(t *testing.T) {
 	}
 	if !listed[filepath.Join(project, ".mcp.json")] {
 		t.Error("the review must list the server file of a tool that is on")
+	}
+}
+
+func TestReviewEntries_ShowTheTextThatApplyWrites(t *testing.T) {
+	for name, tokens := range map[string]int{"everything": 0, "a token cap": 9000} {
+		t.Run(name, func(t *testing.T) {
+			home, project := t.TempDir(), t.TempDir()
+			t.Setenv("HOME", home)
+			t.Chdir(project)
+			for _, dir := range []string{".claude", ".config/opencode", ".codeium/windsurf"} {
+				if err := os.MkdirAll(filepath.Join(home, dir), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			notes := "<!-- squadai:refinement -->\nnotes about this project\n<!-- /squadai:refinement -->\n"
+			if err := os.WriteFile("CLAUDE.md", []byte("My own text\n\n"+notes), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := RunInit([]string{"--preset=solo-power", "--agents=opencode,claude-code,windsurf", "--mcp=context7"}, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := config.LoadProject(project)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.Copilot = domain.CopilotConfig{InstructionsTemplate: "custom", CustomContent: "our own Copilot rules"}
+			if err := config.SaveProject(project, cfg); err != nil {
+				t.Fatal(err)
+			}
+			plan, err := planApply(home, project, applyOptions{maxTokens: tokens})
+			if err != nil {
+				t.Fatal(err)
+			}
+			entries, err := reviewEntries(plan.planner, plan.actions, plan.adapters, home, project)
+			if err != nil {
+				t.Fatal(err)
+			}
+			shortened := slices.ContainsFunc(plan.actions, func(a domain.PlannedAction) bool { return a.Mode != "" })
+			if shortened != (tokens > 0) {
+				t.Errorf("with a cap of %d tokens, shortened files: %v", tokens, shortened)
+			}
+			for _, a := range plan.actions {
+				if a.Action == domain.ActionSkip || a.Component == domain.ComponentCleanup {
+					continue
+				}
+				old, proposed, err := plan.planner.RenderAction(a, home, project)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := fileutil.UnifiedDiff(a.TargetPath, string(old), string(proposed))
+				if !slices.ContainsFunc(entries, func(e domain.PreviewEntry) bool { return e.TargetPath == a.TargetPath && e.Diff == want }) {
+					t.Errorf("no entry of the review shows what %s writes to %s", a.ID, a.TargetPath)
+				}
+			}
+			before, writers := make(map[string]string), make(map[string]int)
+			for _, e := range entries {
+				raw, _ := os.ReadFile(e.TargetPath)
+				before[e.TargetPath] = string(raw)
+				writers[e.TargetPath]++
+			}
+			if err := RunApply([]string{fmt.Sprintf("--max-tokens=%d", tokens)}, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			compared := 0
+			for _, e := range entries {
+				if writers[e.TargetPath] > 1 {
+					continue // each entry shows only its own part
+				}
+				raw, _ := os.ReadFile(e.TargetPath)
+				if want := fileutil.UnifiedDiff(e.TargetPath, before[e.TargetPath], string(raw)); want != e.Diff {
+					t.Errorf("%s: the review shows\n%.600s\nbut apply changes\n%.600s", e.TargetPath, e.Diff, want)
+				}
+				compared++
+			}
+			if compared == 0 {
+				t.Error("no file could be compared")
+			}
+			if raw, _ := os.ReadFile("CLAUDE.md"); !strings.Contains(string(raw), "notes about this project") || !strings.Contains(string(raw), "My own text") {
+				t.Errorf("CLAUDE.md lost the user's text or the notes of /squadai-init:\n%s", raw)
+			}
+		})
 	}
 }

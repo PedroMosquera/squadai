@@ -491,7 +491,7 @@ func (i *Installer) verifyTOMLConfigFile(adapter domain.Adapter, targetPath stri
 			Passed:    false,
 			Severity:  domain.SeverityError,
 			Component: "mcp",
-			Message:   "MCP server block does not match expected state",
+			Message:   "MCP server block does not match expected state: " + targetPath,
 		})
 	}
 
@@ -527,12 +527,16 @@ func (i *Installer) verifyMCPConfigFile(adapter domain.Adapter, projectDir strin
 		return nil, nil
 	}
 	if err != nil || existing == nil {
+		message := "MCP config file not found: " + targetPath
+		if err != nil {
+			message = "MCP config file cannot be read: " + err.Error()
+		}
 		results = append(results, domain.VerifyResult{
 			Check:     "mcp-configfile-exists",
 			Passed:    false,
 			Severity:  domain.SeverityError,
 			Component: "mcp",
-			Message:   fmt.Sprintf("MCP config file not found: %s", targetPath),
+			Message:   message,
 		})
 		return results, nil
 	}
@@ -560,7 +564,7 @@ func (i *Installer) verifyMCPConfigFile(adapter domain.Adapter, projectDir strin
 			Passed:    false,
 			Severity:  domain.SeverityError,
 			Component: "mcp",
-			Message:   "MCP server configuration does not match expected state",
+			Message:   "MCP server configuration does not match expected state: " + targetPath,
 		})
 	}
 
@@ -615,10 +619,14 @@ func (i *Installer) verifyMergedConfig(adapter domain.Adapter, projectDir string
 		return nil, nil
 	}
 	if err != nil || existing == nil {
+		message := "config file not found: " + targetPath
+		if err != nil {
+			message = "config file cannot be read: " + err.Error()
+		}
 		results = append(results, domain.VerifyResult{
 			Check:   "mcp-file-exists",
 			Passed:  false,
-			Message: fmt.Sprintf("config file not found: %s", targetPath),
+			Message: message,
 		})
 		return results, nil
 	}
@@ -640,7 +648,7 @@ func (i *Installer) verifyMergedConfig(adapter domain.Adapter, projectDir string
 		results = append(results, domain.VerifyResult{
 			Check:   "mcp-servers-current",
 			Passed:  false,
-			Message: "MCP server configuration does not match expected state",
+			Message: "MCP server configuration does not match expected state: " + targetPath,
 		})
 	}
 
