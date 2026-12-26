@@ -727,6 +727,12 @@ func TestPlan_DescriptionNamesKeptValues(t *testing.T) {
 	})
 }
 
+func TestJSONNote_EscapesWhatATerminalActsOn(t *testing.T) {
+	if got, want := jsonNote("a\u001b[31m\n\u009b\u202e\u00e9"), `"a\u001b[31m\n\u009b\u202e`+"\u00e9\""; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 // OpenCode reads a bare word as a rule for "*".
 func TestApply_OpenCodeStringPermissionKeepsSafetyRules(t *testing.T) {
 	applyPlan := func(t *testing.T, projectDir string) {

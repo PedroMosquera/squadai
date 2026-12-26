@@ -10,7 +10,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/PedroMosquera/squadai/internal/cleanup"
 	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/marker"
 	"github.com/PedroMosquera/squadai/internal/planner/budget"
@@ -26,6 +28,11 @@ type comparison struct {
 	// differ are the files where a server of the setup stays as the user has it,
 	// also when the default profile leaves that server out.
 	differ []domain.PlannedAction
+	// kept are the roles, skills, commands and workflows that apply leaves to the
+	// user, and instructed the roles that /squadai-init wrote into. Both have those
+	// that the default profile leaves out too.
+	kept       []domain.PlannedAction
+	instructed []string
 }
 
 // limitedForm is a setupForm that may leave parts out.
@@ -60,6 +67,17 @@ func compareAfter(base *domain.MergedConfig, applied *managed.AppliedSetup, adap
 		}
 	}
 	c.differ = slices.DeleteFunc(serversNotAsSetUp(whole.actions), func(a domain.PlannedAction) bool { return !insideDir(projectDir, a.TargetPath) })
+	for _, a := range whole.actions {
+		if a.Mode == domain.ModeKeptForUser && a.Component != domain.ComponentCleanup {
+			c.kept = append(c.kept, a)
+		}
+		if cleanup.WholeFileComponent(projectDir, a.TargetPath) != domain.ComponentAgents || slices.Contains(c.instructed, a.TargetPath) {
+			continue
+		}
+		if data, err := fileutil.ReadText(a.TargetPath); err == nil && cleanup.HasInstructions(string(data)) {
+			c.instructed = append(c.instructed, a.TargetPath)
+		}
+	}
 	if applied != nil && applied.Profile != "" {
 		if _, known := base.Context.Profiles[applied.Profile]; !known {
 			c.notes = append(c.notes, domain.VerifyResult{

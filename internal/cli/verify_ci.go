@@ -90,7 +90,7 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 			userParts = append(userParts, r)
 		}
 	}
-	changed, kept := userFiles(files.actions, projectDir)
+	changed, kept := userFiles(files.kept, projectDir)
 	userParts = append(userParts, changed...)
 	failing := map[string]bool{}
 	for _, a := range drifted {
@@ -127,6 +127,19 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 			Severity:  domain.SeverityInfo,
 			Component: "ci",
 			Message:   fmt.Sprintf("%d file(s) hold something SquadAI did not write, so apply leaves them as they are: %s", len(kept), strings.Join(kept, ", ")),
+		})
+	}
+	if len(files.instructed) > 0 {
+		var roles []string
+		for _, path := range files.instructed {
+			roles = append(roles, filepath.ToSlash(relPath(projectDir, path)))
+		}
+		report.Results = append(report.Results, domain.VerifyResult{
+			Check:     "project-instructions",
+			Passed:    true,
+			Severity:  domain.SeverityInfo,
+			Component: "ci",
+			Message:   fmt.Sprintf("%d file(s) have project instructions from /squadai-init, which are not compared: %s", len(roles), strings.Join(roles, ", ")),
 		})
 	}
 	recordConflict := false
@@ -210,12 +223,9 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 }
 
 // userFiles returns a failed result for each file of SquadAI's that the user
-// changed, and the project-relative paths of those the user wrote.
-func userFiles(actions []domain.PlannedAction, projectDir string) (changed []domain.VerifyResult, own []string) {
-	for _, a := range actions {
-		if a.Mode != domain.ModeKeptForUser || a.Component == domain.ComponentCleanup {
-			continue
-		}
+// changed, and the project-relative paths of those the user wrote, among kept.
+func userFiles(kept []domain.PlannedAction, projectDir string) (changed []domain.VerifyResult, own []string) {
+	for _, a := range kept {
 		path := filepath.ToSlash(relPath(projectDir, a.TargetPath))
 		if len(a.Unmet) == 0 {
 			own = append(own, path)

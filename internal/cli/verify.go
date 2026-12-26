@@ -194,6 +194,14 @@ func verifyProject(base *domain.MergedConfig, adapters []domain.Adapter, homeDir
 			}
 		}
 	}
+	for _, a := range files.kept {
+		path := domain.ProjectPath(projectDir, a.TargetPath)
+		if !slices.ContainsFunc(report.Results, func(r domain.VerifyResult) bool { return r.Path == path }) {
+			report.Results = append(report.Results, domain.VerifyResult{
+				Check: "kept-file", Passed: true, Severity: domain.SeverityInfo, Component: string(a.Component), Path: path, Message: a.Description,
+			})
+		}
+	}
 	if len(report.Results) > 0 {
 		record, err := files.recordResults(projectDir)
 		if err != nil {

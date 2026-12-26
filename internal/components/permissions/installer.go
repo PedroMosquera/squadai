@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
@@ -221,13 +222,21 @@ func keptNotes(agent domain.AgentID, doc map[string]any) string {
 	return " (" + strings.Join(notes, ", ") + ")"
 }
 
-// jsonNote renders a value on one line, with control characters escaped.
+// jsonNote renders a value on one line, with what a terminal acts on escaped.
 func jsonNote(v any) string {
-	b, err := json.Marshal(v)
+	data, err := json.Marshal(v)
 	if err != nil {
 		return fmt.Sprintf("%q", fmt.Sprint(v))
 	}
-	return string(b)
+	var b strings.Builder
+	for _, r := range string(data) {
+		if unicode.IsPrint(r) {
+			b.WriteRune(r)
+		} else {
+			fmt.Fprintf(&b, `\u%04x`, r)
+		}
+	}
+	return b.String()
 }
 
 // noRoom says why the overlay cannot go into doc without replacing a value of

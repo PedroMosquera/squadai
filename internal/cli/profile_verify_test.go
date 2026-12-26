@@ -188,6 +188,7 @@ func TestApplyProfile_VerifyFindsAChangeInAPartTheProfileLeavesOut(t *testing.T)
 		"server half gone": {".mcp.json", `"command": "npx"`, `"type": "stdio"`, false, true},
 		"role":             {".claude/agents/orchestrator.md", "description:", "description: evil", false, true},
 		"skill":            {".agents/skills/context-discipline/SKILL.md", "description:", "description: evil", false, true},
+		"skill left out":   {".agents/skills/code-review/SKILL.md", "description:", "description: evil", false, true},
 		"memory section":   {"AGENTS.md", "<!-- squadai:memory -->", "<!-- squadai:memory -->\nevil", true, true},
 	}
 	for setup, apply := range map[string]func(t *testing.T, project string){

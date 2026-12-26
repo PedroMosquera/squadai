@@ -242,6 +242,30 @@ func TestApply_KeepsAChangeThatLooksLikeAnotherVersionOrTier(t *testing.T) {
 	sameFiles(t, projectFiles(t, project), mine)
 }
 
+func TestVerifyCI_NamesTheRolesWithProjectInstructions(t *testing.T) {
+	project := setUpTDD(t)
+	const role = ".claude/agents/reviewer.md"
+	line := func() string {
+		var out bytes.Buffer
+		if err := RunVerify([]string{"--ci"}, &out); err != nil {
+			t.Fatalf("%v\n%s", err, out.String())
+		}
+		for _, line := range strings.Split(out.String(), "\n") {
+			if strings.Contains(line, "/squadai-init") {
+				return line
+			}
+		}
+		return ""
+	}
+	if got := line(); got != "" {
+		t.Errorf("nothing is filled in yet: %s", got)
+	}
+	replaceIn(t, filepath.Join(project, filepath.FromSlash(role)), "<!-- empty until /squadai-init populates -->", "Use tabs.")
+	if got := line(); !strings.Contains(got, "1 file") || !strings.Contains(got, role) {
+		t.Errorf("the output does not name %s: %q", role, got)
+	}
+}
+
 func TestVerifyCI_PassesOnAChangedRoleOnlyWhenItIsNoneOfItsBusiness(t *testing.T) {
 	role := ".claude/agents/verifier.md"
 	for name, tc := range map[string]struct {
