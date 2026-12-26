@@ -497,6 +497,12 @@ func TestApplyAndRemove_KeepWhatTheUserChangedUnderAnOlderVersion(t *testing.T) 
 		"model changed":   func(s string) string { return strings.Replace(s, "claude-sonnet-5-5", "claude-fable-5-1", 1) },
 		"guidance taken":  withoutGuidance,
 		"command changed": func(s string) string { return strings.Replace(s, "`go test ./...`", "`go test -short ./...`", 1) },
+		// What is left is SquadAI's text for a setup without Context7.
+		"lookup taken": func(s string) string {
+			before, rest, _ := strings.Cut(s, "Use Context7")
+			_, after, _ := strings.Cut(rest, " Summarize MCP")
+			return before + " Summarize MCP" + after
+		},
 	}
 	for _, version := range olderProjects {
 		for name, edit := range edits {
