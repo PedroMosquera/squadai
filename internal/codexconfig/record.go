@@ -291,8 +291,8 @@ func stillAsked(dir string, tables map[string]string) map[string]string {
 // wrote returns the servers that SquadAI has in the file: those on record. When there
 // is no record, or a server is there twice, which stops Codex and is a fault of
 // versions up to 0.11.0, one of those wrote the block. Then these in it count as well:
-// the one that is there twice, what the project asks for in any version, and what
-// SquadAI offers when it names its version, as SquadAI does and people rarely do.
+// the one that is there twice, what SquadAI offers when it names its version, as SquadAI
+// does and people rarely do, and without a record what the project asks for in any version.
 func (p *Plan) wrote(servers map[string]string) map[string]string {
 	out := map[string]string{}
 	maps.Copy(out, p.was.Wrote)
@@ -318,7 +318,7 @@ func (p *Plan) wrote(servers map[string]string) map[string]string {
 		same := func(other []string) bool { return slices.Equal(anyVersion(other), anyVersion(start)) }
 		named := name == "squadai" || !slices.Equal(anyVersion(start), start)
 		offered := named && (same(offer(name)) || name == "github" && same(oldGitHub))
-		if older && (twice(name) || same(startOf(asked)) || offered) {
+		if twice(name) || older && offered || !p.known && same(startOf(asked)) {
 			out[name] = f.common(t, asked)
 			if asked != nil && (!same(startOf(asked)) || changes(serverIn(f.serverText(name, &t)), asked)) {
 				p.Adopted = append(p.Adopted, name)
@@ -435,7 +435,9 @@ func startOf(server map[string]any) []string {
 	return out
 }
 
-var packageVersion = regexp.MustCompile(`(.)([@:]v?\d[\w.+-]*|@latest)$`)
+// packageVersion must not match a part of an address, such as me@10.0.0.1 or h:8001:
+// a server on another machine is another server.
+var packageVersion = regexp.MustCompile(`(.)(@latest|@v?\d+(\.\d+)?|@v?\d+\.\d+\.\d+([-+][\w.+-]*)?|:v\d[\w.+-]*|:\d+\.\d+(\.\d+)?([-+][\w.+-]*)?)$`)
 
 func anyVersion(start []string) []string {
 	out := slices.Clone(start)

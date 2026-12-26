@@ -241,21 +241,19 @@ func (f *file) merge(name, now, wrote string, old *table) (*merged, error) {
 	}
 
 	m := &merged{server: map[string]any{}, drop: map[string]bool{}}
-	another := old == nil || !sameServer(name, in, want)
+	another := !sameServer(name, in, want)
 	for key, value := range in {
-		if slices.Contains(startKeys, key) {
-			value = was[key]
-		}
-		stays := value
-		if another {
-			stays = withoutTrust(key, value)
-		}
 		next := want[key]
-		if stays != nil {
-			next = mergeValue(stays, want[key], was[key])
+		if !slices.Contains(startKeys, key) {
+			stays := value
+			if another {
+				stays = withoutTrust(key, value)
+			}
+			if stays != nil {
+				next = mergeValue(stays, want[key], was[key])
+			}
+			m.dropped = append(m.dropped, missing(key, mergeValue(value, nil, was[key]), next)...)
 		}
-		m.dropped = append(m.dropped, missing(key, mergeValue(value, nil, was[key]), next)...)
-		value = in[key]
 		if next != nil {
 			m.server[key] = next
 		}

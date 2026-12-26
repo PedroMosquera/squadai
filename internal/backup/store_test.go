@@ -596,7 +596,14 @@ func TestSnapshotFiles_MakesBackupsOfOlderVersionsPrivate(t *testing.T) {
 	if err := os.Mkdir(notOurs, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []string{base, filepath.Join(base, old.ID)} {
+	elsewhere := t.TempDir()
+	if err := os.WriteFile(filepath.Join(elsewhere, "manifest.json"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(base, "link")); err != nil {
+		t.Skip("no links here")
+	}
+	for _, dir := range []string{base, filepath.Join(base, old.ID), elsewhere} {
 		if err := os.Chmod(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -604,7 +611,7 @@ func TestSnapshotFiles_MakesBackupsOfOlderVersionsPrivate(t *testing.T) {
 	if _, err := store.SnapshotFiles([]string{path}, "apply"); err != nil {
 		t.Fatal(err)
 	}
-	for dir, want := range map[string]os.FileMode{base: 0o755, notOurs: 0o755, filepath.Join(base, old.ID): 0o700} {
+	for dir, want := range map[string]os.FileMode{base: 0o755, notOurs: 0o755, elsewhere: 0o755, filepath.Join(base, old.ID): 0o700} {
 		if got := modeOf(t, dir); got != want {
 			t.Errorf("%s has mode %o, want %o", dir, got, want)
 		}

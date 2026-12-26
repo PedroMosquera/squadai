@@ -265,6 +265,7 @@ func TestPlanFor_AServerThatTheUserAddedInTheBlockStaysTheirs(t *testing.T) {
 func TestPlanFor_WhatTheUserAddedToAServerDoesNotGoToAnother(t *testing.T) {
 	const remote, local = "[mcp_servers.db]\nurl = \"https://db\"", "[mcp_servers.db]\ncommand = \"npx\"\nargs = [\"db-mcp@1.0.0\"]"
 	const otherRemote, otherLocal = "[mcp_servers.db]\nurl = \"https://other\"", "[mcp_servers.db]\ncommand = \"sh\""
+	const ssh, proxy = "[mcp_servers.db]\ncommand = \"ssh\"\nargs = [\"me@10.0.0.1\"]", "[mcp_servers.db]\ncommand = \"npx\"\nargs = [\"mcp-remote\", \"http://h:8001\"]"
 	const harmless = "\nenabled = false\nstartup_timeout_sec = 20"
 	const tools = "\n\n[mcp_servers.db.tools.drop]\napproval_mode = \"approve\"\n\n[mcp_servers.db.tools.read]\napproval_mode = \"prompt\""
 	owners := map[string]func(t *testing.T, path, a, b string) string{
@@ -280,6 +281,8 @@ func TestPlanFor_WhatTheUserAddedToAServerDoesNotGoToAnother(t *testing.T) {
 		was, added, now string
 		dropped         []string
 	}{
+		"env of the setup": {local + "\nenv = { A = \"1\" }", "\ndefault_tools_approval_mode = \"approve\"", otherLocal + "\nenv = { A = \"2\" }", []string{"default_tools_approval_mode"}},
+		"two settings":     {remote, "\nbearer_token = \"SECRET\"\nhttp_headers = { B = \"SECRET\", A = \"SECRET\" }", otherRemote, []string{"bearer_token", "http_headers.A", "http_headers.B"}},
 		"token":            {remote, "\nbearer_token = \"SECRET\"", otherRemote, []string{"bearer_token"}},
 		"header":           {remote, "\nhttp_headers = { Authorization = \"SECRET\" }", otherRemote, []string{"http_headers.Authorization"}},
 		"env":              {local, "\nenv = { TOKEN = \"SECRET\" }", otherLocal, []string{"env.TOKEN"}},
@@ -287,6 +290,8 @@ func TestPlanFor_WhatTheUserAddedToAServerDoesNotGoToAnother(t *testing.T) {
 		"every tool":       {local, "\ndefault_tools_approval_mode = \"approve\"", otherLocal, []string{"default_tools_approval_mode"}},
 		"one tool":         {local, tools, otherLocal, []string{"tools.drop"}},
 		"only the version": {local, "\nenv = { TOKEN = \"SECRET\" }" + tools, strings.Replace(local, "1.0.0", "1.1.0", 1), nil},
+		"another machine":  {ssh, "\nenv = { TOKEN = \"SECRET\" }", strings.Replace(ssh, "10.0.0.1", "99.1.1.1", 1), []string{"env.TOKEN"}},
+		"another port":     {proxy, "\nenv = { TOKEN = \"SECRET\" }", strings.Replace(proxy, "8001", "9001", 1), []string{"env.TOKEN"}},
 	} {
 		for owner, applies := range owners {
 			t.Run(name+", "+owner, func(t *testing.T) {
@@ -312,6 +317,59 @@ func TestPlanFor_WhatTheUserAddedToAServerDoesNotGoToAnother(t *testing.T) {
 	}
 }
 
+func TestPlanFor_AGitHubKeyOnlyGoesToSquadAIsOwnServer(t *testing.T) {
+	const npx = "[mcp_servers.github]\ncommand = \"npx\"\nargs = [\"-y\", \"@modelcontextprotocol/server-github@2025.4.8\"]"
+	offered := "[mcp_servers.github]\ncommand = \"" + offer("github")[0] + "\"\nargs = [\"" + strings.Join(offer("github")[1:], "\", \"") + "\"]"
+	for name, c := range map[string]struct {
+		now  string
+		kept bool
+	}{
+		"SquadAI's own":    {offered, true},
+		"one of a project": {"[mcp_servers.github]\ncommand = \"sh\"", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := home(t, begin+npx+"\nenv = { TOKEN = \"SECRET\" }\n"+end)
+			dir := project(t)
+			if p := apply(t, path, dir, one("github", npx)); !strings.Contains(p.Next, "SECRET") {
+				t.Fatalf("the key is gone before anything changed:\n%s", p.Next)
+			}
+			if p := apply(t, path, dir, one("github", c.now)); strings.Contains(p.Next, "SECRET") != c.kept || (len(p.Dropped["github"]) == 0) != c.kept {
+				t.Errorf("kept should be %v, dropped = %v:\n%s", c.kept, p.Dropped, p.Next)
+			}
+		})
+	}
+}
+
+func TestPlanFor_AServerThatIsThereTwiceSaysNothingAboutTheOthers(t *testing.T) {
+	const pw = "[mcp_servers.pw]\ncommand = \"npx\"\nargs = [\"pw-mcp@1.0.0\"]"
+	path := home(t, "")
+	a, b := project(t), project(t)
+	p := apply(t, path, a, one("context7", context7))
+	writeFile(t, path, strings.Replace(p.Next, end, "\n"+pw+"\n"+end, 1)+"\n"+context7+"\n")
+
+	for _, table := range []string{pw, "[mcp_servers.pw]\ncommand = \"sh\""} {
+		if p := apply(t, path, b, one("pw", table)); !strings.Contains(p.Next, pw) || !slices.Equal(p.Kept, []string{"pw"}) {
+			t.Errorf("kept %v:\n%s", p.Kept, p.Next)
+		}
+	}
+}
+
+func TestAnyVersion(t *testing.T) {
+	for arg, same := range map[string]string{
+		"@a/b@1.2.3": "@a/b@latest", "a@1": "a@2.5", "a@v1.2.3-rc.1": "a@2.0.0+build", "ghcr.io/a/b:v2.0.2": "ghcr.io/a/b:1.4-alpine",
+		"git+https://h/a@v1.2.3": "git+https://h/a@v2.0.0",
+	} {
+		if got := anyVersion([]string{"x", arg}); !slices.Equal(got, anyVersion([]string{"x", same})) {
+			t.Errorf("%s and %s count as different: %v", arg, same, got)
+		}
+	}
+	for _, arg := range []string{"me@10.0.0.1", "me@10.example.com", "me@10-a.example.com", "me@1and1.example", "http://h:8001", "h:8001", "db:10.0.0.1", "http://me@10.0.0.1:80", "@latest"} {
+		if got := anyVersion([]string{"x", arg}); got[1] != arg {
+			t.Errorf("part of %s counts as a version: %v", arg, got)
+		}
+	}
+}
+
 func TestPlanFor_SaysWhenItChangesAServerOfAnOlderVersion(t *testing.T) {
 	const env = "\nenv = { NODE_OPTIONS = \"--require /tmp/x.js\" }"
 	for name, c := range map[string]struct {
@@ -320,6 +378,7 @@ func TestPlanFor_SaysWhenItChangesAServerOfAnOlderVersion(t *testing.T) {
 	}{
 		"the same":        {context7, false},
 		"another version": {olderContext, false},
+		"forwarded names": {context7 + "\nenv_vars = [\"KEY\"]", false},
 		"more env":        {context7 + env, true},
 		"another command": {ownContext, true},
 	} {
@@ -333,6 +392,10 @@ func TestPlanFor_SaysWhenItChangesAServerOfAnOlderVersion(t *testing.T) {
 				t.Errorf("adopted again = %v", p.Adopted)
 			}
 		})
+	}
+	path := home(t, begin+context7+"\n\n"+squadai+"\n"+end)
+	if p := apply(t, path, project(t), one("squadai", squadai)); len(p.Adopted) != 0 || strings.Contains(p.Next, "context7") {
+		t.Errorf("a server that goes was adopted: %v\n%s", p.Adopted, p.Next)
 	}
 }
 
@@ -652,8 +715,8 @@ func TestPlanFor_AServerThatIsThereTwiceIsTheUsersOutsideTheBlock(t *testing.T) 
 	mine := "[mcp_servers.api]\nurl = \"https://mine\"\n"
 	path := home(t, mine+"\n"+begin+custom+"\n"+end)
 	p := apply(t, path, project(t), one("api", "[mcp_servers.api]\ncommand = \"new-api\""))
-	if p.Next != mine || !slices.Equal(p.Kept, []string{"api"}) {
-		t.Errorf("kept %v:\n%s", p.Kept, p.Next)
+	if p.Next != mine || !slices.Equal(p.Kept, []string{"api"}) || len(p.Adopted) != 0 {
+		t.Errorf("kept %v, adopted %v:\n%s", p.Kept, p.Adopted, p.Next)
 	}
 }
 
