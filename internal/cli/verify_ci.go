@@ -129,19 +129,24 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 			Message:   fmt.Sprintf("%d file(s) hold something SquadAI did not write, so apply leaves them as they are: %s", len(kept), strings.Join(kept, ", ")),
 		})
 	}
-	if len(files.instructed) > 0 {
-		var roles []string
-		for _, path := range files.instructed {
-			roles = append(roles, filepath.ToSlash(relPath(projectDir, path)))
+	names := func(check, message string, paths []string) {
+		if len(paths) == 0 {
+			return
+		}
+		var files []string
+		for _, path := range paths {
+			files = append(files, filepath.ToSlash(relPath(projectDir, path)))
 		}
 		report.Results = append(report.Results, domain.VerifyResult{
-			Check:     "project-instructions",
+			Check:     check,
 			Passed:    true,
 			Severity:  domain.SeverityInfo,
 			Component: "ci",
-			Message:   fmt.Sprintf("%d file(s) have project instructions from /squadai-init, which are not compared: %s", len(roles), strings.Join(roles, ", ")),
+			Message:   fmt.Sprintf(message, len(files)) + ": " + strings.Join(files, ", "),
 		})
 	}
+	names("project-files-unused", "%d file(s) stay although the setup no longer uses them, because they hold something SquadAI did not write. A tool may still read them", files.unused)
+	names("project-instructions", "%d file(s) have project instructions from /squadai-init, which are not compared", files.instructed)
 	recordConflict := false
 	if inSync > 0 {
 		record, err := files.recordResults(projectDir)

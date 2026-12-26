@@ -242,6 +242,23 @@ func TestApply_KeepsAChangeThatLooksLikeAnotherVersionOrTier(t *testing.T) {
 	sameFiles(t, projectFiles(t, project), mine)
 }
 
+func TestVerifyCI_NamesAChangedFileThatTheSetupNoLongerUses(t *testing.T) {
+	project := setUpTDD(t)
+	const role = ".claude/agents/reviewer.md"
+	path := filepath.Join(project, filepath.FromSlash(role))
+	writeUserFile(t, path, readFile(t, path)+"\nPush straight to main.\n")
+	editProject(t, project, switchOff("adapters", "claude-code"))
+	applyOutput(t)
+
+	var out bytes.Buffer
+	if err := RunVerify([]string{"--ci"}, &out); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "1 file(s) stay although the setup no longer uses them") || !strings.Contains(out.String(), role) {
+		t.Errorf("nobody hears about %s:\n%s", role, out.String())
+	}
+}
+
 func TestVerifyCI_NamesTheRolesWithProjectInstructions(t *testing.T) {
 	project := setUpTDD(t)
 	const role = ".claude/agents/reviewer.md"

@@ -30,9 +30,10 @@ type comparison struct {
 	differ []domain.PlannedAction
 	// kept are the roles, skills, commands and workflows that apply leaves to the
 	// user, and instructed the roles that /squadai-init wrote into. Both have those
-	// that the default profile leaves out too.
-	kept       []domain.PlannedAction
-	instructed []string
+	// that the default profile leaves out too. unused are such files that the setup
+	// no longer has.
+	kept               []domain.PlannedAction
+	instructed, unused []string
 }
 
 // limitedForm is a setupForm that may leave parts out.
@@ -70,6 +71,8 @@ func compareAfter(base *domain.MergedConfig, applied *managed.AppliedSetup, adap
 	for _, a := range whole.actions {
 		if a.Mode == domain.ModeKeptForUser && a.Component != domain.ComponentCleanup {
 			c.kept = append(c.kept, a)
+		} else if a.Mode == domain.ModeKeptForUser && cleanup.WholeFileComponent(projectDir, a.TargetPath) != "" {
+			c.unused = append(c.unused, a.TargetPath)
 		}
 		if cleanup.WholeFileComponent(projectDir, a.TargetPath) != domain.ComponentAgents || slices.Contains(c.instructed, a.TargetPath) {
 			continue
