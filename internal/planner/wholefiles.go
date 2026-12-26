@@ -2,6 +2,7 @@ package planner
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -211,13 +212,16 @@ func (w *wholeFiles) texts(setup *domain.MergedConfig) map[string]bool {
 		text := hooks.PiBudgetExtension(domain.UsageConfig{DailyTokenBudget: 1, Enforcement: mode})
 		own[w.digest(hooks.PiBudgetExtensionPath(w.projectDir), []byte(text))] = true
 	}
-	setups := []*domain.MergedConfig{setup}
-	if setup.EveryServer != nil {
-		// Fewer servers than now is what a user may have made of a role.
-		more := *setup
-		more.MCP = setup.EveryServer
-		setups = append(setups, &more)
+	// A role that names Context7 is from before the setup or a profile dropped it.
+	// One that lacks it although the setup has it may be a change of the user's.
+	more := *setup
+	more.MCP = maps.Clone(setup.MCP)
+	if more.MCP == nil {
+		more.MCP = map[string]domain.MCPServerDef{}
 	}
+	maps.Copy(more.MCP, setup.EveryServer)
+	more.MCP["context7"] = domain.MCPServerDef{Enabled: true}
+	setups := []*domain.MergedConfig{setup, &more}
 	for _, setup := range setups {
 		for _, method := range methods {
 			w.render(setup, method, func(a domain.PlannedAction, text []byte) {

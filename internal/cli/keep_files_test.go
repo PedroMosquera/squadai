@@ -357,6 +357,34 @@ func recordFits(t *testing.T, project string) {
 }
 
 // A teammate without Claude Code applies first after an upgrade.
+func TestApply_KnowsTheOrchestratorOfASetupThatHadContext7(t *testing.T) {
+	for _, version := range []string{"0.10.0-tdd", "0.9.0-sdd"} {
+		t.Run(version, func(t *testing.T) {
+			project := projectFrom(t, version)
+			t.Chdir(project)
+			newMachineWithEveryTool(t)
+			orchestrators, err := filepath.Glob(filepath.Join(project, ".*", "agents", "orchestrator.md"))
+			if err != nil || len(orchestrators) == 0 || !strings.Contains(readFile(t, orchestrators[0]), "Context7") {
+				t.Fatalf("precondition: an orchestrator names Context7: %v, %v", orchestrators, err)
+			}
+			changed := filepath.Join(project, ".claude", "agents", "implementer.md")
+			own := map[string]string{".claude/agents/implementer.md": readFile(t, changed) + "\nMy own line.\n"}
+			writeUserFile(t, changed, own[".claude/agents/implementer.md"])
+			editProject(t, project, func(cfg map[string]any) { delete(object(cfg, "mcp"), "context7") })
+
+			applyOutput(t)
+
+			for _, path := range orchestrators {
+				if strings.Contains(readFile(t, path), "Context7") {
+					t.Errorf("%s still names Context7", path)
+				}
+			}
+			holds(t, project, own)
+			onlyCIFails(t, own)
+		})
+	}
+}
+
 func TestApply_RecordsRolesOfAToolThatIsNotOnThisMachine(t *testing.T) {
 	makeCheck := func(cfg map[string]any) { object(cfg, "meta")["test_command"] = "make check" }
 	for _, editedFirst := range []bool{false, true} {
