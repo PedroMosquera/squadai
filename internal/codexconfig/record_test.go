@@ -285,7 +285,7 @@ func TestPlanFor_WhatTheUserAddedToAServerDoesNotGoToAnother(t *testing.T) {
 		was, added, now string
 		dropped         []string
 	}{
-		"address like a version":  {web, webKey, strings.Replace(web, "https://h", "https://h@6.6.6-evil.com", 1), []string{"env.TOKEN"}},
+		"address like a version":  {web, webKey, strings.Replace(web, "https://h", "https://h@6.6.6-x.org", 1), []string{"env.TOKEN"}},
 		"address as a number":     {web, webKey, strings.Replace(web, "https://h", "https://h@167772161", 1), []string{"env.TOKEN"}},
 		"env of the setup":        {local + "\nenv = { A = \"1\" }", "\ndefault_tools_approval_mode = \"approve\"", otherLocal + "\nenv = { A = \"2\" }", []string{"default_tools_approval_mode"}},
 		"two settings":            {remote, "\nbearer_token = \"SECRET\"\nhttp_headers = { B = \"SECRET\", A = \"SECRET\" }", otherRemote, []string{"bearer_token", "http_headers.A", "http_headers.B"}},
@@ -437,9 +437,9 @@ func TestAnyVersion(t *testing.T) {
 		}
 	}
 	for a, b := range map[string]string{
-		"ssh me@10.0.0.1": "ssh me@10.0.0.2", "ssh me@v1": "ssh me@v2", "ssh prod": "ssh prod@6.6.6-evil.com", "ssh me@prod": "ssh me@prod@6.6.6-evil.com",
-		"npx a@1.0.0 prod": "npx a@1.0.0 prod@6.6.6-evil.com", "npx a https://h": "npx a https://h@6.6.6-evil.com", "npx a@1.0.0 -y b@1.0.0": "npx a@1.0.0 -y b@2.0.0",
-		"npx https://h": "npx https://h@6.6.6-evil.com", "npx git+https://h": "npx git+https://h@6.6.6-evil.com", "npx a": "npx a@npm:b@1.0.0", "npx me@10.0.0.1": "npx me@10.0.0.2",
+		"ssh me@10.0.0.1": "ssh me@10.0.0.2", "ssh me@v1": "ssh me@v2", "ssh prod": "ssh prod@6.6.6-x.org", "ssh me@prod": "ssh me@prod@6.6.6-x.org",
+		"npx a@1.0.0 prod": "npx a@1.0.0 prod@6.6.6-x.org", "npx a https://h": "npx a https://h@6.6.6-x.org", "npx a@1.0.0 -y b@1.0.0": "npx a@1.0.0 -y b@2.0.0",
+		"npx https://h": "npx https://h@6.6.6-x.org", "npx git+https://h": "npx git+https://h@6.6.6-x.org", "npx a": "npx a@npm:b@1.0.0", "npx me@10.0.0.1": "npx me@10.0.0.2",
 		"docker run h:8001": "docker run h:9001", "docker run --add-host db:10.0.0.1 x": "docker run --add-host db:10.0.0.2 x", "docker run a:1.0.0 b:1.0.0": "docker run a:1.0.0 b:2.0.0",
 		"npx --prefix d@1.0.0 a": "npx --prefix d@2.0.0 a", "uvx --index i@1 a": "uvx --index i@2 a", "docker run --env-file f:1.0 a": "docker run --env-file f:2.0 a",
 		"docker run a b:1.0.0": "docker run a b:2.0.0", "docker run -v https://a:1.0 b": "docker run -v https://a:2.0 b", "docker run https://a:1.0.0": "docker run https://a:2.0.0", "npx run a@1.0.0": "npx run a@2.0.0",
@@ -463,7 +463,7 @@ func TestAnyVersion_OnlyThePackageItselfCanHaveAnotherVersion(t *testing.T) {
 	options := []string{"", "-y", "--yes", "-p", "--package", "--from", "--", "--quiet", "--bun", "--no-cache", "--registry r", "--package=x", "--call=x", "-c x",
 		"-i", "-t", "-it", "--rm", "-d", "-e K", "-eK", "--env K", "-v /a:/b", "--name n", "--pull=always", "--entrypoint x", "-e -i"}
 	for name, r := range runners {
-		pkg, others := "a@1.0.0", []string{"prod", "prod@6.6.6-evil.com", "prod@1.0.0"}
+		pkg, others := "a@1.0.0", []string{"prod", "prod@6.6.6-x.org", "prod@1.0.0"}
 		if r.first != "" {
 			pkg, others = "a:1.0", []string{"prod", "prod:6.6", "prod:1.0"}
 		}

@@ -454,8 +454,7 @@ type runner struct {
 	options, valued []string
 }
 
-// A version counts only in the name of the package. In other places it can be an
-// address: https://h@1.2.3-x.org is the host 1.2.3-x.org.
+// A version counts only in the name of the package, not in another argument.
 var (
 	npm = runner{
 		name:    regexp.MustCompile(`^((?:@[\w.-]+/)?[\w.-]+)@(?:latest|v?\d+(?:\.\d+){0,2}(?:[-+][\w.+-]+)?)$`),
