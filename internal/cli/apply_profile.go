@@ -94,16 +94,30 @@ func profileNames(merged *domain.MergedConfig) []string {
 //   - SkillScopes: flow to skills.New via ActiveContextProfile (prefix or
 //     exact matching; nil means no filter).
 //
+// What the policy requires stays whatever the profile says.
+//
 // Include, Exclude, and AdapterOverrides are intentionally NOT enforced yet.
 func applyProfileToConfig(merged *domain.MergedConfig, name string, prof *domain.ContextProfile) {
 	if prof == nil {
 		return
 	}
+	required, limited := requiredComponents(merged), *prof
+	// The roles hold the memory protocol too.
+	if (required[domain.ComponentMemory] || required[domain.ComponentAgents]) && slices.Contains([]string{memory.ScopeNone, memory.ScopeSummary}, limited.MemoryScope) {
+		limited.MemoryScope = memory.ScopeProject
+	}
+	if required[domain.ComponentSkills] {
+		limited.SkillScopes = nil
+	}
+	prof = &limited
 	merged.ActiveContextProfile = prof
 	merged.ActiveProfileName = name
 
 	if prof.MCPServers != nil {
 		allowed := make(map[string]bool, len(prof.MCPServers))
+		for s := range merged.Required.MCP {
+			allowed[s] = true
+		}
 		for _, s := range prof.MCPServers {
 			allowed[s] = true
 		}

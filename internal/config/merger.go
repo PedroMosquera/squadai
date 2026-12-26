@@ -123,6 +123,7 @@ func Merge(user *domain.UserConfig, project *domain.ProjectConfig, policy *domai
 
 	// Layer 3: policy locked fields override everything.
 	if policy != nil {
+		merged.Required = policy.Required
 		if policy.Mode != "" {
 			merged.Mode = policy.Mode
 		}

@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/PedroMosquera/squadai/internal/config"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/marker"
@@ -66,12 +65,9 @@ func compareWithSetup(base *domain.MergedConfig, adapters []domain.Adapter, home
 			applied = nil
 		}
 	}
-	required, err := requiredComponents(projectDir)
-	if err != nil {
-		return c, err
-	}
+	required := requiredComponents(base)
 	mayDiffer := func(a domain.PlannedAction) bool {
-		return a.Action != domain.ActionSkip && budget.CanDrop(a.Component) && a.Component != domain.ComponentPermissions && !required[a.Component]
+		return a.Action != domain.ActionSkip && budget.CanDrop(a.Component) && a.Component != domain.ComponentPermissions
 	}
 	if !slices.ContainsFunc(full.actions, mayDiffer) {
 		return c, nil
@@ -100,7 +96,11 @@ func compareWithSetup(base *domain.MergedConfig, adapters []domain.Adapter, home
 			continue
 		}
 		for _, form := range forms {
-			if form.gives(a, full, whole, homeDir, projectDir) {
+			gives := form.gives
+			if required[a.Component] {
+				gives = form.givesText
+			}
+			if gives(a, full, whole, homeDir, projectDir) {
 				c.actions[i].Action = domain.ActionSkip
 				c.followed[a.Component] = form.name
 				break
@@ -151,6 +151,13 @@ func (f setupForm) sameTarget(a domain.PlannedAction) (actions []domain.PlannedA
 		}
 	}
 	return actions, len(actions) > 0 && !slices.ContainsFunc(actions, func(b domain.PlannedAction) bool { return b.Action != domain.ActionSkip })
+}
+
+// givesText reports whether the target of a is a text exactly as f writes it. A
+// JSON file never is: see gives.
+func (f limitedForm) givesText(a domain.PlannedAction, _, _ setupForm, _, _ string) bool {
+	_, settled := f.sameTarget(a)
+	return settled && !strings.EqualFold(filepath.Ext(a.TargetPath), ".json")
 }
 
 // gives reports whether the target of a, an action of plain, holds exactly
@@ -251,31 +258,24 @@ func lacksOnlyElements(have, want []any, extras bool) bool {
 
 // requiredComponents returns the components of which the team policy requires
 // something. No profile excuses a difference there.
-func requiredComponents(projectDir string) (map[domain.ComponentID]bool, error) {
-	policy, err := config.LoadPolicy(projectDir)
-	if errors.Is(err, domain.ErrConfigNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("load policy: %w", err)
-	}
+func requiredComponents(merged *domain.MergedConfig) map[domain.ComponentID]bool {
 	required := map[domain.ComponentID]bool{
-		domain.ComponentMCP:     len(policy.Required.MCP) > 0,
-		domain.ComponentPlugins: len(policy.Required.Plugins) > 0,
-		domain.ComponentAgents:  len(policy.Required.Agents) > 0,
-		domain.ComponentRules:   !reflect.DeepEqual(policy.Required.Rules, domain.RulesConfig{}),
+		domain.ComponentMCP:     len(merged.Required.MCP) > 0,
+		domain.ComponentPlugins: len(merged.Required.Plugins) > 0,
+		domain.ComponentAgents:  len(merged.Required.Agents) > 0,
+		domain.ComponentRules:   !reflect.DeepEqual(merged.Required.Rules, domain.RulesConfig{}),
 	}
-	for id, component := range policy.Required.Components {
+	for id, component := range merged.Required.Components {
 		if component.Enabled {
 			required[domain.ComponentID(id)] = true
 		}
 	}
-	for _, adapter := range policy.Required.Adapters {
+	for _, adapter := range merged.Required.Adapters {
 		if len(adapter.Settings) > 0 {
 			required[domain.ComponentSettings] = true
 		}
 	}
-	return required, nil
+	return required
 }
 
 // results says which profile the files follow, and what else is worth knowing.

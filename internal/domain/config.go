@@ -377,6 +377,8 @@ type MergedConfig struct {
 	// installers (memory, agents, skills, mcp) can adjust their output. Never
 	// serialized — the canonical source is Context.Profiles.
 	ActiveContextProfile *ContextProfile `json:"-"`
+	// Required is what the policy requires. No profile or token cap takes it out.
+	Required RequiredBlock `json:"-"`
 	// ActiveProfileName is the name of ActiveContextProfile. Runtime-only.
 	ActiveProfileName string `json:"-"`
 

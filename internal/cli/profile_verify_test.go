@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -378,4 +379,37 @@ func TestDiff_AfterAProfileForOneRun_SaysWhyItListsChanges(t *testing.T) {
 	if !strings.Contains(out.String(), `profile "debug"`) {
 		t.Errorf("diff does not name the profile of the last apply:\n%.600s", out.String())
 	}
+}
+
+func TestTokenCap_KeepsWhatThePolicyRequires(t *testing.T) {
+	for _, tc := range []struct{ part, profile string }{
+		{"memory", "cheap"}, {"memory", "debug"}, {"skills", "debug"}, {"rules", "debug"}, {"agents", "cheap"},
+	} {
+		t.Run(tc.part+" with "+tc.profile, func(t *testing.T) {
+			project := setUpTDD(t)
+			policy := fmt.Sprintf(`{"version":1,"mode":"team","required":{"components":{%q:{"enabled":true}}}}`, tc.part)
+			writeUserFile(t, filepath.Join(project, ".squadai", "policy.json"), policy)
+			applyOutput(t, "--profile="+tc.profile)
+			passesEveryVerify(t)
+			applyProject(t)
+			applyOutput(t, "--max-tokens=500")
+			passesEveryVerify(t)
+
+			editProjectConfig(t, project, setDefaultProfileOf(tc.profile))
+			applyProject(t)
+			passesEveryVerify(t)
+		})
+	}
+}
+
+func TestDefaultProfile_KeepsAServerThatThePolicyRequires(t *testing.T) {
+	project := setUpTDD(t)
+	requireContext7(t, project)
+	editProjectConfig(t, project, setDefaultProfileOf("cheap"))
+	applyProject(t)
+	servers := object(jsonObject(t, filepath.Join(project, ".mcp.json")), "mcpServers")
+	if servers["context7"] == nil || servers["github"] != nil {
+		t.Errorf("servers = %v, want the required context7 and none that the profile leaves out", servers)
+	}
+	passesEveryVerify(t)
 }

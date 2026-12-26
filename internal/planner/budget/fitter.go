@@ -54,6 +54,8 @@ type Options struct {
 	// SummaryTokens holds real token counts for each component's summary
 	// render, computed by the caller. Missing entries fall back to tokens/2.
 	SummaryTokens map[domain.ComponentID]int
+	// Required components stay in full, also when the rest does not fit then.
+	Required map[domain.ComponentID]bool
 }
 
 // summarizableComponents can degrade to a condensed render (ModeSummary)
@@ -144,7 +146,7 @@ func componentTokens(component domain.ComponentID, actions []domain.PlannedActio
 // per-component token counts from the TargetPath files, then — when over cap —
 // walks the priority list (lowest first) trying ModeSummary before ModeOmit.
 // Operational components (cleanup, hooks, agent_teams, workflows) are always
-// kept in ModeFull. Missing target files count as 0 tokens and never error.
+// kept in ModeFull, and so are the required ones. Missing target files count as 0 tokens and never error.
 func Fit(actions []domain.PlannedAction, opts Options) (*FitResult, error) {
 	// Group actions by component, preserving first-seen order.
 	groups := make(map[domain.ComponentID][]domain.PlannedAction)
@@ -211,7 +213,7 @@ func Fit(actions []domain.PlannedAction, opts Options) (*FitResult, error) {
 			if _, ok := groups[c]; !ok {
 				continue
 			}
-			if !summarizableComponents[c] {
+			if !summarizableComponents[c] || opts.Required[c] {
 				continue
 			}
 			if modeByComp[c] != ModeFull {
@@ -229,7 +231,7 @@ func Fit(actions []domain.PlannedAction, opts Options) (*FitResult, error) {
 				if _, ok := groups[c]; !ok {
 					continue
 				}
-				if modeByComp[c] == ModeOmit {
+				if modeByComp[c] == ModeOmit || opts.Required[c] {
 					continue
 				}
 				modeByComp[c] = ModeOmit
