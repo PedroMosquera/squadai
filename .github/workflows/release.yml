@@ -25,14 +25,36 @@ jobs:
           check-latest: true
 
       - name: Run tests
-        run: make test-race
+        run: make test-race-packages
 
       - name: Run vet
         run: go vet ./...
 
+  test-cli:
+    name: Command line tests (${{ matrix.part }} of 4)
+    runs-on: macos-latest
+    strategy:
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          check-latest: true
+
+      - name: Run tests
+        run: ./scripts/test-cli.sh -race
+        env:
+          PART: ${{ matrix.part }}
+          PARTS: 4
+
   release:
     name: Release
-    needs: test
+    needs: [test, test-cli]
     runs-on: macos-latest
     steps:
       - name: Checkout

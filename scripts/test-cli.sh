@@ -2,7 +2,8 @@
 # Runs the tests of internal/cli in parallel processes, because they change HOME
 # and the working folder and so cannot use t.Parallel.
 # Usage: scripts/test-cli.sh [go test build flags, such as -race]
-# PARALLEL sets the number of processes, 4 by default.
+# PARALLEL sets the number of processes, 4 by default. PART=2 PARTS=4 runs the
+# second quarter of the tests.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -12,7 +13,8 @@ export tmp
 
 go test "$@" -c -o "$tmp/cli.test" ./internal/cli
 cd internal/cli
-"$tmp/cli.test" -test.list . > "$tmp/names"
+"$tmp/cli.test" -test.list . | awk -v part="${PART:-1}" -v parts="${PARTS:-1}" 'NR % parts == part % parts' > "$tmp/names"
+[ -s "$tmp/names" ] || { echo "no tests in part ${PART:-1} of ${PARTS:-1}"; exit 1; }
 
 run_group() {
   local log names status=0

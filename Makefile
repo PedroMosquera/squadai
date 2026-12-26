@@ -9,7 +9,7 @@ CHECK_FAST_PKGS := ./internal/adapters/... ./internal/components/agents/ \
                    ./internal/tokenprofile/tokenizer/
 ALL_BUT_CLI = $$(go list ./... | grep -v /internal/cli$$)
 
-.PHONY: all build test test-race check-fast vet fmt fmt-check lint smoke install clean help
+.PHONY: all build test test-race test-race-packages check-fast vet fmt fmt-check lint smoke install clean help
 
 # Default target
 all: build
@@ -29,9 +29,12 @@ check-fast:
 	./scripts/test-cli.sh
 
 ## test-race: Run all unit tests with race detector
-test-race:
-	go test -race $(ALL_BUT_CLI)
+test-race: test-race-packages
 	./scripts/test-cli.sh -race
+
+## test-race-packages: The same without the command line tests, which CI spreads over several machines
+test-race-packages:
+	go test -race $(ALL_BUT_CLI)
 
 ## vet: Run go vet static analysis
 vet:
