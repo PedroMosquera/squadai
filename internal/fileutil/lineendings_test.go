@@ -10,7 +10,7 @@ func TestReadText_GivesPlainLineEndings(t *testing.T) {
 	for _, c := range []struct{ name, disk, want string }{
 		{"windows", "a\r\nb\r\n", "a\nb\n"},
 		{"plain", "a\nb\n", "a\nb\n"},
-		{"mixed stays", "a\r\nb\n", "a\r\nb\n"},
+		{"mixed", "a\r\nb\n", "a\nb\n"},
 		{"no line ending", "a\r", "a\r"},
 		{"empty", "", ""},
 	} {
@@ -42,6 +42,9 @@ func TestWriteAtomic_KeepsWindowsLineEndings(t *testing.T) {
 		{"text with both", "a\r\nb\r\n", "a\r\nc\n", "a\r\nc\r\n", true},
 		{"plain file", "a\nb\n", "a\nc\n", "a\nc\n", true},
 		{"mixed file", "a\r\nb\n", "a\r\nc\n", "a\r\nc\n", true},
+		{"mixed file, same text", "a\r\nb\n", "a\nb\n", "a\r\nb\n", false},
+		{"line added to a mixed file", "a\r\nb\nc\r\n", "a\nnew\nb\nc\n", "a\r\nnew\r\nb\nc\r\n", true},
+		{"same line with each ending", "a\n\r\na\r\n\n", "a\n\nb\na\n\n", "a\n\r\nb\na\r\n\n", true},
 		{"line with one more", "a\r\r\nb\r\n", "a\r\r\nb\r\n", "a\r\r\nb\r\n", false},
 		{"script", "#!/bin/sh\r\na\r\n", "#!/bin/sh\na\n", "#!/bin/sh\na\n", true},
 	} {

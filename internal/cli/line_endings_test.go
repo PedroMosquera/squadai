@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/exitcode"
 )
 
 // checkOutWithCRLF gives every file of project the line endings that git
@@ -150,4 +151,47 @@ func reviewDiffs(t *testing.T) string {
 		t.Error("the review shows no change")
 	}
 	return all.String()
+}
+
+func TestLineEndings_AppendingAPlainLineToAWindowsCheckout(t *testing.T) {
+	setUp := func(t *testing.T) string {
+		project := setupHooksProject(t, map[string]string{"AGENTS.md": "My notes.\n"})
+		writeUserFile(t, filepath.Join(project, ".squadai", "skill.md"), "Do this.\n")
+		writeUserFile(t, filepath.Join(project, ".squadai", "prompt.md"), "Help.\n")
+		editProjectConfig(t, project, func(cfg map[string]any) {
+			cfg["skills"] = map[string]any{"mine": map[string]any{"description": "Mine", "content_file": "skill.md"}}
+			cfg["agents"] = map[string]any{"helper": map[string]any{"description": "Helps", "mode": "subagent", "prompt_file": "prompt.md"}}
+		})
+		mustRun(t, runApply, "--no-review")
+		checkOutWithCRLF(t, project)
+		return project
+	}
+	for _, source := range []string{"skill.md", "prompt.md"} {
+		t.Run("to "+source, func(t *testing.T) {
+			project := setUp(t)
+			appendTo(t, filepath.Join(project, ".squadai", source), "One more rule.\n")
+			if _, err := runVerifyOutput("--strict"); exitCodeOf(err) != exitcode.Drift {
+				t.Fatalf("precondition: want the new line to be drift, got %v", err)
+			}
+			mustRun(t, runApply, "--no-review")
+			mustRun(t, runVerify, "--strict")
+			mustRun(t, runVerify, "--ci")
+		})
+	}
+	t.Run("to a file with SquadAI's section", func(t *testing.T) {
+		project := setUp(t)
+		path := filepath.Join(project, "AGENTS.md")
+		appendTo(t, path, "My own line.\n")
+		want := readFile(t, path)
+		mustRun(t, runVerify, "--strict")
+		mustRun(t, runVerify, "--ci")
+		mustRun(t, runApply, "--no-review")
+		if got := readFile(t, path); got != want {
+			t.Errorf("apply changed the file from\n%q\nto\n%q", want, got)
+		}
+		mustRun(t, runRemove, "--force")
+		if got := readFile(t, path); got != "My notes.\r\nMy own line.\n" {
+			t.Errorf("after remove: %q", got)
+		}
+	})
 }

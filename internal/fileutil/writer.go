@@ -19,8 +19,8 @@ type WriteResult struct {
 // It creates parent directories as needed. If the file already exists with
 // identical content, it is left untouched (idempotent).
 //
-// An existing file keeps its mode, plus the execute bits of perm, and Windows
-// line endings if it has no other. A link stays and the file behind it is
+// An existing file keeps its mode, plus the execute bits of perm, and the line
+// endings it has. A link stays and the file behind it is
 // written, unless Target returns an error.
 func WriteAtomic(projectDir, path string, content []byte, perm os.FileMode) (WriteResult, error) {
 	path, err := Target(projectDir, path)
@@ -32,8 +32,8 @@ func WriteAtomic(projectDir, path string, content []byte, perm os.FileMode) (Wri
 		perm = mode | perm&(mode>>2)&0o111 // whoever can read it can run it
 	}
 	// A shell cannot run a script with Windows line endings.
-	if now, err := os.ReadFile(path); err == nil && hasWindowsLines(now) && !bytes.HasPrefix(content, []byte("#!")) {
-		content = bytes.ReplaceAll(plainLines(content), []byte("\n"), []byte("\r\n"))
+	if now, err := os.ReadFile(path); err == nil && !bytes.HasPrefix(content, []byte("#!")) {
+		content = withLineEndings(content, now)
 	}
 	return replace(path, content, perm)
 }
@@ -100,23 +100,55 @@ func replace(path string, content []byte, perm os.FileMode) (WriteResult, error)
 	return WriteResult{Changed: true, Created: created}, nil
 }
 
-// ReadText is os.ReadFile for text that is compared or merged with SquadAI's:
-// when every line ends as on Windows, it returns plain line endings, which
-// WriteAtomic turns back. Git checks files out that way with core.autocrlf.
+// ReadText is os.ReadFile for text that is compared or merged with SquadAI's. It
+// returns plain line endings, for which WriteAtomic puts back those of the file.
+// Git checks files out with Windows line endings under core.autocrlf.
 func ReadText(path string) ([]byte, error) {
 	data, err := os.ReadFile(path)
-	if err == nil && hasWindowsLines(data) {
-		data = plainLines(data)
+	return bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n")), err
+}
+
+// withLineEndings returns content with the line endings of now: a line that now
+// has too keeps its own, and any other gets the one that most lines there have.
+func withLineEndings(content, now []byte) []byte {
+	if !bytes.Contains(now, []byte("\r\n")) {
+		return content
 	}
-	return data, err
+	windows, total := 0, 0
+	has := make(map[string][]bool)
+	for line := range bytes.Lines(now) {
+		text, ended := bytes.CutSuffix(line, []byte("\n"))
+		if !ended {
+			break
+		}
+		text, isWindows := bytes.CutSuffix(text, []byte("\r"))
+		has[string(text)] = append(has[string(text)], isWindows)
+		total++
+		if isWindows {
+			windows++
+		}
+	}
+	var out bytes.Buffer
+	for line := range bytes.Lines(content) {
+		text, ended := bytes.CutSuffix(line, []byte("\n"))
+		if _, known := has[string(text)]; !known && ended {
+			text = bytes.TrimSuffix(text, []byte("\r"))
+		}
+		out.Write(text)
+		if !ended {
+			break
+		}
+		isWindows := 2*windows > total
+		if endings := has[string(text)]; len(endings) > 0 {
+			isWindows, has[string(text)] = endings[0], endings[1:]
+		}
+		if isWindows {
+			out.WriteByte('\r')
+		}
+		out.WriteByte('\n')
+	}
+	return out.Bytes()
 }
-
-func hasWindowsLines(data []byte) bool {
-	n := bytes.Count(data, []byte("\n"))
-	return n > 0 && n == bytes.Count(data, []byte("\r\n")) && !bytes.Contains(data, []byte("\r\r\n"))
-}
-
-func plainLines(data []byte) []byte { return bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n")) }
 
 // ReadFileOrEmpty is ReadText, returning empty bytes if the file doesn't exist.
 func ReadFileOrEmpty(path string) ([]byte, error) {
