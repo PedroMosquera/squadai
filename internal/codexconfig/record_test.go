@@ -683,6 +683,7 @@ func TestPlanFor_ANameTheUserAddedToAListStaysWithoutANote(t *testing.T) {
 		"other values":        {offered, offered + "\nenv = { MODE = \"b\" }", true},
 		"the same, no record": {offered, offered, false},
 		"another command":     {offered, strings.Replace(offered, "docker", "podman", 1), true},
+		"another, half asked": {offered, strings.Replace(github(tag, "\"OTHER\", "), "docker", "podman", 1), true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path, dir := home(t, begin+c.was+"\n"+end), project(t)
@@ -693,9 +694,9 @@ func TestPlanFor_ANameTheUserAddedToAListStaysWithoutANote(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			writeFile(t, path, strings.Replace(string(doc), "env_vars = [", "env_vars = [\"MINE\", ", 1))
+			writeFile(t, path, strings.Replace(string(doc), "env_vars = [", "env_vars = [\"MINE\", \"OTHER\", ", 1))
 			p := apply(t, path, dir, one("github", c.asked))
-			goes := name == "another command"
+			goes := strings.HasPrefix(name, "another")
 			if slices.Equal(p.Dropped["github"], []string{"env_vars"}) != goes || strings.Contains(p.Next, "MINE") == goes {
 				t.Errorf("dropped = %v:\n%s", p.Dropped, p.Next)
 			}
@@ -710,6 +711,18 @@ func TestPlanFor_ACommandWithoutArgumentsHasOneSpellingMore(t *testing.T) {
 	writeFile(t, path, strings.Replace(p.Next, tool, tool+"\nargs = []\nenv = { KEY = \"SECRET\" }", 1))
 	if p := apply(t, path, dir, one("tool", tool)); len(p.Dropped)+len(p.Kept) != 0 || !strings.Contains(p.Next, "SECRET") || strings.Count(p.Next, "[mcp_servers.tool]") != 1 {
 		t.Errorf("dropped = %v, kept = %v:\n%s", p.Dropped, p.Kept, p.Next)
+	}
+}
+
+func TestPlanFor_ASetupThatSplitsAWordRunsSomethingElse(t *testing.T) {
+	const tool = "[mcp_servers.tool]\ncommand = \"tool\"\nargs = "
+	for _, c := range [][2]string{{`["a b"]`, `["a", "b"]`}, {`["a", "b"]`, `["a b"]`}} {
+		path, dir := home(t, ""), project(t)
+		p := apply(t, path, dir, one("tool", tool+c[0]))
+		writeFile(t, path, strings.Replace(p.Next, c[0], c[0]+"\nenv = { KEY = \"SECRET\" }", 1))
+		if p := apply(t, path, dir, one("tool", tool+c[1])); strings.Contains(p.Next, "SECRET") || !strings.Contains(p.Next, c[1]) || !slices.Equal(p.Dropped["tool"], []string{"env.KEY"}) {
+			t.Errorf("%s to %s: dropped = %v:\n%s", c[0], c[1], p.Dropped, p.Next)
+		}
 	}
 }
 

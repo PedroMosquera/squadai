@@ -58,7 +58,7 @@ func (m serverMerge) unmet() []string {
 		if k.left {
 			s += managed.NoLongerSetUp
 		}
-		out = append(out, s)
+		out = append(out, domain.OneLine(s))
 	}
 	return out
 }
@@ -71,7 +71,7 @@ func (m serverMerge) says() string {
 		if k.whole {
 			own = append(own, k.name)
 		} else {
-			out += fmt.Sprintf(", keeping your %s in %s", strings.Join(k.fields, " and "), k.name)
+			out += domain.OneLine(fmt.Sprintf(", keeping your %s in %s", strings.Join(k.fields, " and "), k.name))
 		}
 	}
 	return withoutServers(own) + out
@@ -81,7 +81,7 @@ func withoutServers(kept []string) string {
 	if len(kept) == 0 {
 		return ""
 	}
-	return ", without " + strings.Join(kept, " and ") + " (you have your own)"
+	return domain.OneLine(", without " + strings.Join(kept, " and ") + " (you have your own)")
 }
 
 // desiredServers returns the configured servers in the adapter's schema,

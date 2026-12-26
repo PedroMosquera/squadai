@@ -129,6 +129,9 @@ func (i *Installer) Notes() []string {
 	for _, path := range slices.Sorted(maps.Keys(i.leftOut)) {
 		notes = append(notes, i.leftOut[path]...)
 	}
+	for n, note := range notes {
+		notes[n] = domain.OneLine(note)
+	}
 	return notes
 }
 

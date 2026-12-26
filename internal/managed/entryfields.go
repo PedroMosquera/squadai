@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/codexconfig"
+	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
 )
 
@@ -107,15 +108,16 @@ func WriteEntryFields(projectRoot, configFile, key string, entries map[string]En
 }
 
 // UserFields names what the user added to or changed in the children that
-// SquadAI wrote into the file at path, as in "context7 (env.KEY, timeout)".
-func UserFields(projectRoot, path string) ([]string, error) {
+// SquadAI wrote into the file at path, as in "context7 (env.KEY, timeout)". With
+// keys, only what is under those counts.
+func UserFields(projectRoot, path string, keys ...string) ([]string, error) {
 	var out []string
 	if codexconfig.IsConfig(path) {
 		p, err := codexconfig.PlanFor(path, projectRoot, nil)
 		fields := p.UserFields()
 		for _, name := range slices.Sorted(maps.Keys(fields)) {
 			if len(fields[name]) > 0 {
-				out = append(out, fmt.Sprintf("%s (%s)", name, strings.Join(fields[name], ", ")))
+				out = append(out, domain.OneLine(fmt.Sprintf("%s (%s)", name, strings.Join(fields[name], ", "))))
 			}
 		}
 		return out, err
@@ -136,6 +138,9 @@ func UserFields(projectRoot, path string) ([]string, error) {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
 	for _, key := range slices.Sorted(maps.Keys(entry.EntryFields)) {
+		if len(keys) > 0 && !slices.Contains(keys, key) {
+			continue
+		}
 		children, _ := file[key].(map[string]any)
 		for _, name := range slices.Sorted(maps.Keys(entry.EntryFields[key])) {
 			child, _ := children[name].(map[string]any)
@@ -144,7 +149,7 @@ func UserFields(projectRoot, path string) ([]string, error) {
 				continue
 			}
 			if added := record.notWritten(child); len(added) > 0 {
-				out = append(out, fmt.Sprintf("%s (%s)", name, strings.Join(added, ", ")))
+				out = append(out, domain.OneLine(fmt.Sprintf("%s (%s)", name, strings.Join(added, ", "))))
 			}
 		}
 	}

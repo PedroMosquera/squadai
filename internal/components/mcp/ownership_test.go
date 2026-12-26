@@ -429,12 +429,17 @@ func TestOwnership_WhatTheUserAddedDoesNotGoToAnotherCommand(t *testing.T) {
 }
 
 func TestOwnership_TheSameCommandInAnotherSpellingKeepsTheKey(t *testing.T) {
-	servers := map[string]domain.MCPServerDef{"db": {Type: "local", Command: []string{"tool"}, Enabled: true}}
 	for _, adapter := range ownershipAdapters() {
 		for name, change := range map[string]func(map[string]any){
 			"no arguments": func(s map[string]any) { s["args"] = []any{} },
 			"in one list":  func(s map[string]any) { delete(s, "args"); s["command"] = []any{"tool"} },
+			"a number":     func(s map[string]any) { s["command"], s["args"] = "tool", []any{"--port", 8080} },
 		} {
+			command := []string{"tool"}
+			if name == "a number" {
+				command = append(command, "--port", "8080")
+			}
+			servers := map[string]domain.MCPServerDef{"db": {Type: "local", Command: command, Enabled: true}}
 			t.Run(name+", "+string(adapter.ID()), func(t *testing.T) {
 				project := t.TempDir()
 				path, rootKey := mcpTarget(adapter, project), adapter.MCPRootKey()

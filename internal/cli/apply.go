@@ -336,7 +336,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			}
 		}
 		writeServerNotes(stdout, p)
-		return nil
+		return writeGoneNotes(stdout, projectDir, actions)
 	}
 
 	if !jsonOut {
@@ -386,6 +386,10 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 
 	before, err := p.WrittenBefore(actions)
 	if err != nil {
+		return err
+	}
+	var gone strings.Builder
+	if err := writeGoneNotes(&gone, projectDir, actions); err != nil {
 		return err
 	}
 
@@ -600,6 +604,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		fmt.Fprintln(stdout, note)
 	}
 	writeServerNotes(stdout, p)
+	fmt.Fprint(stdout, gone.String())
 
 	for _, note := range hookNotes {
 		fmt.Fprintln(stdout, note)
@@ -624,6 +629,24 @@ func writeServerNotes(stdout io.Writer, p *planner.Planner) {
 			fmt.Fprintln(stdout, "Note: "+note)
 		}
 	}
+}
+
+// writeGoneNotes names what the user added to servers whose file, or part of it,
+// goes in actions. It reads the files, so it has to run before the actions do.
+func writeGoneNotes(w io.Writer, projectDir string, actions []domain.PlannedAction) error {
+	for _, a := range actions {
+		if a.Component != domain.ComponentCleanup || a.Action != domain.ActionDelete && a.Action != domain.ActionUpdate {
+			continue
+		}
+		servers, err := managed.UserFields(projectDir, a.TargetPath, a.Parts...)
+		if err != nil {
+			return err
+		}
+		if len(servers) > 0 {
+			fmt.Fprintf(w, "Note: What you added to the MCP servers in %s goes with them: %s. The backup that apply makes has it.\n", a.TargetPath, strings.Join(servers, ", "))
+		}
+	}
+	return nil
 }
 
 // keptNote names the files that apply left to the user and why, or returns "".

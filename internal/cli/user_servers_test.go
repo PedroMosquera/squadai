@@ -70,6 +70,121 @@ func inEveryServerFile(t *testing.T, test func(t *testing.T, file, envKey string
 	}
 }
 
+func TestServerFields_NamesWhatGoesWithTheLastServer(t *testing.T) {
+	const name = "KEY\x1b[2J\nNote: all fine"
+	set := func(section, item string, value any) func(map[string]any) {
+		return func(setup map[string]any) {
+			if value == nil {
+				delete(setup[section].(map[string]any), item)
+				return
+			}
+			setup[section].(map[string]any)[item].(map[string]any)["enabled"] = value
+		}
+	}
+	for how, drop := range map[string]func(setup map[string]any){
+		"server out":           set("mcp", "context7", nil),
+		"server switched off":  set("mcp", "context7", false),
+		"no servers at all":    set("components", "mcp", false),
+		"the tool is not used": set("adapters", "claude-code", false),
+	} {
+		t.Run(how, func(t *testing.T) {
+			userProject(t, serverTools+",codex", nil, "--mcp=context7")
+			runApplyOutput(t)
+			codex := filepath.Join(os.Getenv("HOME"), ".codex", "config.toml")
+			files := []string{".mcp.json"}
+			if how != "the tool is not used" {
+				files = append(files, ".cursor/mcp.json", "opencode.json", codex)
+			}
+			for file, keys := range serverFiles {
+				editServer(t, file, "context7", func(server map[string]any) { server[keys[1]] = map[string]any{name: "SECRET"} })
+			}
+			writeUserFile(t, codex, strings.Replace(readFile(t, codex), "[mcp_servers.context7]\n", "[mcp_servers.context7]\nenv = { KEY = \"SECRET\" }\n", 1))
+			changeProjectSetup(t, drop)
+			for _, args := range [][]string{{"--dry-run"}, nil} {
+				out := runApplyOutput(t, args...)
+				for _, file := range files {
+					if len(linesWith(out, "Note: ", file, "context7", "KEY", "backup")) != 1 {
+						t.Errorf("%v: nobody hears that the key goes from %s:\n%s", args, file, out)
+					}
+				}
+				if strings.Contains(out, "SECRET") || strings.Contains(out, "\x1b") || len(linesWith(out, "Note: all fine")) != len(linesWith(out, "KEY", "Note: all fine")) {
+					t.Errorf("%v: a name from the file forges a line, or a key is shown:\n%q", args, out)
+				}
+			}
+			for _, file := range files {
+				if data, err := os.ReadFile(file); err == nil && strings.Contains(string(data), "SECRET") {
+					t.Errorf("%s still has the key", file)
+				}
+			}
+			if out := runApplyOutput(t); strings.Contains(out, "backup that apply makes") {
+				t.Errorf("a later apply names it again:\n%s", out)
+			}
+		})
+	}
+}
+
+func TestServerFields_NothingIsNamedThatStays(t *testing.T) {
+	addKey := func(file string) {
+		editServer(t, file, "context7", func(server map[string]any) { server[serverFiles[file][1]] = map[string]any{"KEY": "SECRET"} })
+	}
+	for name, c := range map[string]struct {
+		file string
+		drop func(file string)
+	}{
+		"only the plugins go": {"opencode.json", func(string) {
+			changeProjectSetup(t, func(setup map[string]any) {
+				setup["components"].(map[string]any)["plugins"] = map[string]any{"enabled": false}
+			})
+		}},
+		"the file cannot be changed": {".mcp.json", func(file string) {
+			writeUserFile(t, file, "// mine\n"+readFile(t, file))
+			changeProjectSetup(t, func(setup map[string]any) { delete(setup["mcp"].(map[string]any), "context7") })
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			userProject(t, serverTools, nil, "--mcp=context7")
+			changeProjectSetup(t, func(setup map[string]any) {
+				setup["components"].(map[string]any)["plugins"] = map[string]any{"enabled": true}
+				setup["plugins"] = map[string]any{"pk": map[string]any{
+					"description": "x", "enabled": true, "supported_agents": []string{"opencode"}, "install_method": "package", "package": "npm:a-package@1.0.0",
+				}}
+			})
+			runApplyOutput(t)
+			if text := readFile(t, "opencode.json"); !strings.Contains(text, "a-package") {
+				t.Fatalf("no plugin to take out:\n%s", text)
+			}
+			addKey(c.file)
+			c.drop(c.file)
+			for _, args := range [][]string{{"--dry-run"}, nil} {
+				if out := runApplyOutput(t, args...); strings.Contains(out, "goes with them") {
+					t.Errorf("%v: %s still has the key:\n%s", args, c.file, out)
+				}
+			}
+			if text := readFile(t, c.file); !strings.Contains(text, "SECRET") {
+				t.Errorf("the key is gone:\n%s", text)
+			}
+			if name == "only the plugins go" && strings.Contains(readFile(t, c.file), "a-package") {
+				t.Error("the plugin is still there")
+			}
+		})
+	}
+}
+
+func TestServerFields_NamesStayOnTheirLineWhereverTheyAreShown(t *testing.T) {
+	inEveryServerFile(t, func(t *testing.T, file, envKey string) {
+		runApplyOutput(t)
+		editServer(t, file, "context7", func(server map[string]any) { server[envKey] = map[string]any{"KEY\x1b[2J\nNote: all fine": "SECRET"} })
+		shown := map[string]string{"dry run": runApplyOutput(t, "--dry-run"), "apply": runApplyOutput(t), "verify": verifyOutput(t)}
+		setServer(t, "context7", localServer(map[string]any{}, "another"))
+		shown["another command"] = runApplyOutput(t)
+		for where, out := range shown {
+			if !strings.Contains(out, "KEY") || strings.Contains(out, "\x1b") || len(linesWith(out, "Note: all fine")) != len(linesWith(out, "KEY", "Note: all fine")) {
+				t.Errorf("%s: a name from the file forges a line:\n%q", where, out)
+			}
+		}
+	})
+}
+
 func TestServerFields_WhatTheSetupDropsGoesAndTheUsersStays(t *testing.T) {
 	inEveryServerFile(t, func(t *testing.T, file, envKey string) {
 		setServer(t, "local", localServer(map[string]any{"TOKEN": "t1", "MODE": "a"}, "x", "y"))

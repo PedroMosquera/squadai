@@ -88,11 +88,19 @@ func (i *Installer) noteWhatDoesNotMove(agent domain.AgentID, doc map[string]any
 		return err
 	}
 	servers, _ := doc[cfg.legacyRootKey].(map[string]any)
+	now, _ := fileutil.ReadJSONFile(cfg.configPath) // nothing moves when it cannot be read
+	there, _ := now[i.rootKeyForAgent(agent)].(map[string]any)
 	for _, name := range slices.Sorted(maps.Keys(servers)) {
 		have, _ := servers[name].(map[string]any)
 		want, _ := desired[name].(map[string]any)
-		if stay := cfg.added(have, managed.EntryFields{}.With(want, cfg.fields(want))); owned[name] && len(stay) > 0 {
-			i.leave(cfg.legacyPath, fmt.Sprintf("SquadAI moves the %s server from %s to %s without: %s. Add them there if it needs them. The backup that apply makes has them.",
+		inNew, _ := there[name].(map[string]any)
+		stay := cfg.added(have, managed.EntryFields{}.With(want, cfg.fields(want)).With(inNew, cfg.fields(inNew)))
+		switch {
+		case !owned[name] || len(stay) == 0:
+		case want == nil:
+			i.leave(cfg.legacyPath, wentNote(name, cfg.legacyPath, stay))
+		default:
+			i.leave(cfg.legacyPath, fmt.Sprintf("The %s server goes from %s, because %s is used now, without: %s. Add them there if it needs them. The backup that apply makes has them.",
 				name, cfg.legacyPath, cfg.configPath, strings.Join(stay, ", ")))
 		}
 	}

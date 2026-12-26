@@ -208,6 +208,39 @@ func TestLegacyMigration_NamesTheSettingsThatDoNotMove(t *testing.T) {
 	}
 }
 
+func TestLegacyMigration_TheNoteFitsWhatHappensToTheServer(t *testing.T) {
+	const url = "https://mcp.context7.com/mcp"
+	remote := func(headers map[string]any) map[string]any {
+		return map[string]any{"type": "http", "url": url, "headers": headers}
+	}
+	for name, c := range map[string]struct {
+		server string
+		inNew  map[string]any
+		want   string
+	}{
+		"dropped from the setup":  {"gone", nil, "The setup does not use the gone server now"},
+		"already in the new file": {"context7", remote(map[string]any{"KEY": "SECRET"}), ""},
+		"another key there":       {"context7", remote(map[string]any{"KEY": "OTHER"}), ": headers.KEY."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := t.TempDir()
+			seedLegacyVSCode(t, project, map[string]any{c.server: remote(map[string]any{"KEY": "SECRET"})}, nil)
+			if err := managed.WriteManagedEntries(project, legacyVSCodeRel, "servers", []string{c.server}); err != nil {
+				t.Fatal(err)
+			}
+			if c.inNew != nil {
+				writeTestJSON(t, filepath.Join(project, ".mcp.json"), map[string]any{"mcpServers": map[string]any{c.server: c.inNew}})
+			}
+			inst := newTestInstaller()
+			planAndApply(t, inst, vscode.New(), project)
+			said := strings.Join(inst.Notes(), "\n")
+			if c.want == "" && said != "" || !strings.Contains(said, c.want) || strings.Contains(said, "SECRET") {
+				t.Errorf("the notes say %q, want %q", said, c.want)
+			}
+		})
+	}
+}
+
 func TestLegacyMigration_VSCode_OldServersStayWhileTheNewFileCannotBeWritten(t *testing.T) {
 	project := t.TempDir()
 	legacyPath := seedLegacyVSCode(t, project, map[string]any{"context7": squadaiContext7VSCode}, nil)
