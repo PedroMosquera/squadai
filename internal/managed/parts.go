@@ -35,7 +35,8 @@ var onlyListed = []string{"availableModels", "enabled_providers"}
 // value: a command line breaks when a repeated word goes or a new one comes last.
 var sets = [][]string{
 	{hooksKey}, {"permissions"}, {"sandbox"}, {"enabledMcpjsonServers"}, {"disabledMcpjsonServers"},
-	{"instructions"}, {"plugin"}, {"disabled_providers"}, {"watcher"},
+	{"deniedMcpServers"}, {"claudeMdExcludes"},
+	{"instructions"}, {"plugin"}, {"disabled_providers"}, {"watcher"}, {"skills"},
 }
 
 func isSet(path []string) bool {

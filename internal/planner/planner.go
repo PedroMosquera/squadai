@@ -162,12 +162,21 @@ func (p *Planner) planComponents(cfg *domain.MergedConfig, adapters []domain.Ada
 		}
 
 		// Settings component.
+		settled := make(map[string][]byte) // what a file holds once its settings are written
 		if settingsCfg, ok := cfg.Components[string(domain.ComponentSettings)]; ok && settingsCfg.Enabled {
 			settingsActions, err := p.settingsInstaller.Plan(adapter, homeDir, projectDir)
 			if err != nil {
 				return nil, fmt.Errorf("plan settings for %s: %w", adapter.ID(), err)
 			}
 			actions = append(actions, settingsActions...)
+			for _, a := range settingsActions {
+				if a.Action != domain.ActionUpdate || a.Stays() {
+					continue
+				}
+				if settled[a.TargetPath], err = p.settingsInstaller.RenderContent(a); err != nil {
+					return nil, fmt.Errorf("plan settings for %s: %w", adapter.ID(), err)
+				}
+			}
 		}
 
 		// Permissions component (runs after settings so the file exists first).
@@ -175,6 +184,11 @@ func (p *Planner) planComponents(cfg *domain.MergedConfig, adapters []domain.Ada
 			permActions, err := p.permissionsInstaller.Plan(adapter, homeDir, projectDir)
 			if err != nil {
 				return nil, fmt.Errorf("plan permissions for %s: %w", adapter.ID(), err)
+			}
+			for i, a := range permActions {
+				if content := settled[a.TargetPath]; content != nil {
+					permActions[i] = p.permissionsInstaller.After(a, content)
+				}
 			}
 			actions = append(actions, permActions...)
 		}

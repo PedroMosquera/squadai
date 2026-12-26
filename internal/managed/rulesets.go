@@ -107,6 +107,16 @@ func (p part) weakens(current any) bool {
 	return ruleSet(p.path) != nil && RuleStrength(p.value) < RuleStrength(current)
 }
 
+// ruleCovers reports whether p is a rule for all that q, of the same rules, is for.
+func (p part) ruleCovers(q part, covers func(broad, narrow string) bool) bool {
+	set := ruleSet(p.path)
+	if set == nil || !slices.Equal(set, ruleSet(q.path)) {
+		return false
+	}
+	broad, narrow := p.path[len(set):], q.path[len(set):]
+	return len(broad) <= len(narrow) && slices.EqualFunc(broad, narrow[:len(broad)], covers)
+}
+
 // RuleStrength orders rules by how little they let through. For a section it is
 // that of its strictest rule, and -1 for what is no rule.
 func RuleStrength(rule any) int {

@@ -332,3 +332,11 @@ func TestMergeSettings_HooksKeepToTheirOwnGroup(t *testing.T) {
 		t.Errorf("kept %q", m.Kept)
 	}
 }
+
+func TestMergeSettings_ListsOfSeparateEntriesKeepWhatTheUserAdds(t *testing.T) {
+	for _, path := range [][]string{{"deniedMcpServers"}, {"claudeMdExcludes"}, {"skills", "paths"}} {
+		if !isSet(path) {
+			t.Errorf("%v: an entry the user adds later goes with the next apply", path)
+		}
+	}
+}

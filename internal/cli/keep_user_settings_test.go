@@ -220,3 +220,41 @@ func TestSettings_DeclaredStartAgentReplacesTheOneOfSquadAI(t *testing.T) {
 		t.Errorf("agent = %v, want the declared one", got)
 	}
 }
+
+func TestPermissions_OwnAskGivesWayToADeclaredDenyAndComesBack(t *testing.T) {
+	project := setUpTDD(t)
+	declare := func(permission map[string]any) {
+		editProjectConfig(t, project, func(cfg map[string]any) {
+			object(cfg, "components")["settings"] = map[string]any{"enabled": true}
+			object(object(cfg, "adapters"), "opencode")["settings"] = map[string]any{"permission": permission}
+		})
+		mustRun(t, runApply, "--no-review")
+	}
+	rules := func() any {
+		return object(jsonObject(t, filepath.Join(project, "opencode.json")), "permission")["bash"]
+	}
+	for name, declared := range map[string]map[string]any{
+		"word":    {"bash": "deny", "webfetch": "ask"},
+		"section": {"bash": map[string]any{"*": "deny", "ls": "allow"}},
+		"command": {"bash": map[string]any{"sudo *": "deny"}},
+		"all":     {"*": "deny"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			declare(declared)
+			if bash, _ := rules().(map[string]any); bash["sudo rm*"] != nil {
+				t.Errorf("the ask of SquadAI weakens the declared deny: %v", bash)
+			}
+			passesEveryVerify(t)
+			declare(map[string]any{"webfetch": "ask"})
+			if bash, _ := rules().(map[string]any); bash["sudo rm*"] != "ask" {
+				t.Errorf("the rules of SquadAI are not back: %v", rules())
+			}
+			passesEveryVerify(t)
+		})
+	}
+	declare(map[string]any{"bash": "allow"})
+	if bash, _ := rules().(map[string]any); bash["*"] != "allow" || bash["sudo rm*"] != "ask" {
+		t.Errorf("the ask of SquadAI must stay next to a declared allow: %v", rules())
+	}
+	passesEveryVerify(t)
+}

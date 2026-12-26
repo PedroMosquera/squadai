@@ -138,6 +138,19 @@ func readSettings(projectDir, path string, agent domain.AgentID) (map[string]any
 	return doc, nil
 }
 
+// After returns action, one of Plan, for a file that gets content first. A rule
+// that the settings drop can leave room for one of the overlay.
+func (i *Installer) After(action domain.PlannedAction, content []byte) domain.PlannedAction {
+	doc, err := fileutil.DecodeJSONObject(content)
+	if action.Action != domain.ActionSkip || action.Stays() || err != nil {
+		return action
+	}
+	if len(missingFrom(doc, fileutil.ReadKeyOrder(content), action.Agent)) > 0 {
+		action.Action, action.Description = domain.ActionUpdate, "merge security permissions overlay"
+	}
+	return action
+}
+
 // missingRules names what the overlay would add to doc, read from path. The user
 // can already have decided a rule in another way, which counts as there.
 func missingRules(projectDir string, doc map[string]any, path string, agent domain.AgentID) ([]string, error) {
@@ -145,6 +158,10 @@ func missingRules(projectDir string, doc map[string]any, path string, agent doma
 	if err != nil && !managed.Unwritable(err) {
 		return nil, err
 	}
+	return missingFrom(doc, order, agent), nil
+}
+
+func missingFrom(doc map[string]any, order *fileutil.KeyOrder, agent domain.AgentID) []string {
 	before, merged := withOverlay(doc, order, agent)
 	var missing []string
 	for _, key := range slices.Sorted(maps.Keys(overlayForAgent(agent))) {
@@ -158,7 +175,7 @@ func missingRules(projectDir string, doc map[string]any, path string, agent doma
 			missing = append(missing, strings.Join(append([]string{key}, path...), " "))
 		}
 	}
-	return missing, nil
+	return missing
 }
 
 // chosenByUser lists the settings with a single value that the user set to

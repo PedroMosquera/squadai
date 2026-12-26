@@ -273,6 +273,7 @@ func (i *Installer) merge(agent domain.AgentID, projectDir, path string, policy 
 	parts, err := managed.MergeSettings(projectDir, path, yieldingKeys(agent), want, existing, managed.SettingsOptions{
 		Overwrite: policy.EffectiveOverrides(path, slices.Concat(slices.Collect(maps.Keys(want)), yieldingKeys(agent))),
 		Elsewhere: func(text string) bool { return text == claude.AgentTeamsEnvVar || hooks.MentionsOwned([]byte(text)) },
+		Covers:    permissions.Covers,
 	})
 	if err != nil {
 		return merge{}, fmt.Errorf("read what the settings set: %w", err)

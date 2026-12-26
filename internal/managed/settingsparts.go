@@ -30,6 +30,8 @@ type SettingsOptions struct {
 	// Elsewhere reports whether another component looks after a hook command or
 	// a variable without a record.
 	Elsewhere func(text string) bool
+	// Covers reports whether the pattern broad of a rule matches all that narrow does.
+	Covers func(broad, narrow string) bool
 }
 
 type SettingsMerge struct {
@@ -155,6 +157,17 @@ func (m *SettingsMerge) merge(key string, want, have any, entry managedFileEntry
 			wrote = append(wrote, p)
 		} else if !p.among(paths) {
 			found = append(found, p)
+		}
+	}
+	// An ask of the permissions component would let through what the setup denies.
+	for _, p := range wanted {
+		if current, state := p.find(doc); opts.Covers == nil || state != present || !same(current, p.value) {
+			continue
+		}
+		for _, q := range partsOf(key, doc[key]) {
+			if !mine[q.id] && q.among(paths) && q.weakens(p.value) && p.ruleCovers(q, opts.Covers) {
+				q.drop(doc)
+			}
 		}
 	}
 	for _, p := range foundParts {
