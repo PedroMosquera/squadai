@@ -634,3 +634,20 @@ func TestCodexConfig_RestoringSomethingElseLeavesTheRecord(t *testing.T) {
 		t.Error("the record went back although the file did not")
 	}
 }
+
+func TestRemove_NamesWhatTheUserAddedToACodexServer(t *testing.T) {
+	path := codexProject(t, "model = \"gpt-6.2-sol\"\n")
+	mustRun(t, runApply, "--no-review")
+	config := readFile(t, path)
+	if _, _, found := strings.Cut(config, "[mcp_servers.context7]\n"); !found {
+		t.Fatalf("precondition: no context7 in\n%s", config)
+	}
+	changed := strings.Replace(config, "[mcp_servers.context7]\n", "[mcp_servers.context7]\nstartup_timeout_sec = 90\n\"bad\\nkept: x\\u001b[2J\" = 1\n", 1)
+	writeUserFile(t, path, changed+"\n[mcp_servers.context7.env]\nMINE = \"1\"\n\n[mcp_servers.context7.tools.search]\napproval_mode = \"approve\"\n")
+	for _, flag := range []string{"--dry-run", "--force"} {
+		out := mustRun(t, runRemove, flag)
+		if !strings.Contains(out, "config.toml: context7 (bad?kept: x?[2J, env.MINE, startup_timeout_sec)") {
+			t.Errorf("remove %s does not name what goes:\n%s", flag, out)
+		}
+	}
+}

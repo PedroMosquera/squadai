@@ -109,6 +109,17 @@ func WriteEntryFields(projectRoot, configFile, key string, entries map[string]En
 // UserFields names what the user added to or changed in the children that
 // SquadAI wrote into the file at path, as in "context7 (env.KEY, timeout)".
 func UserFields(projectRoot, path string) ([]string, error) {
+	var out []string
+	if codexconfig.IsConfig(path) {
+		p, err := codexconfig.PlanFor(path, projectRoot, nil)
+		fields := p.UserFields()
+		for _, name := range slices.Sorted(maps.Keys(fields)) {
+			if len(fields[name]) > 0 {
+				out = append(out, fmt.Sprintf("%s (%s)", name, strings.Join(fields[name], ", ")))
+			}
+		}
+		return out, err
+	}
 	mu.Lock()
 	defer mu.Unlock()
 
@@ -124,7 +135,6 @@ func UserFields(projectRoot, path string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	var out []string
 	for _, key := range slices.Sorted(maps.Keys(entry.EntryFields)) {
 		children, _ := file[key].(map[string]any)
 		for _, name := range slices.Sorted(maps.Keys(entry.EntryFields[key])) {

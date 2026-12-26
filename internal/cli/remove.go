@@ -678,7 +678,7 @@ func planRemoval(projectDir, path string, squadAIs bool, whyKeep func(path strin
 			return r, nil
 		}
 	}
-	if strings.EqualFold(filepath.Ext(path), ".json") {
+	if strings.EqualFold(filepath.Ext(path), ".json") || codexconfig.IsConfig(path) {
 		if r.userFields, err = managed.UserFields(projectDir, path); err != nil {
 			return removal{}, err
 		}
@@ -734,7 +734,7 @@ func printStaying(w io.Writer, stay []string, result removeResult) {
 	if len(result.UserFields) > 0 {
 		fmt.Fprintln(w, "Note: you added something to these MCP servers of SquadAI, which goes with them. The backup keeps it.")
 		for _, path := range slices.Sorted(maps.Keys(result.UserFields)) {
-			fmt.Fprintf(w, "  %s: %s\n", path, strings.Join(result.UserFields[path], ", "))
+			fmt.Fprintf(w, "  %s: %s\n", path, strings.ReplaceAll(printable(strings.Join(result.UserFields[path], ", ")), "\n", "?"))
 		}
 	}
 	if instructions := result.Instructions; len(instructions) > 0 {

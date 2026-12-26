@@ -159,6 +159,49 @@ func (p *Plan) resolve(servers, wrote map[string]string) map[string]string {
 	return want
 }
 
+// UserFields names what the user added to or changed in the servers of SquadAI
+// that Next leaves out, by server.
+func (p Plan) UserFields() map[string][]string {
+	now, err := split(p.Now)
+	if err != nil {
+		return nil
+	}
+	next, err := split(p.Next)
+	if err != nil {
+		return nil
+	}
+	mainOf := func(f *file, name string) *table {
+		if i := slices.IndexFunc(f.tables, func(t table) bool { return t.server() == name && len(t.path) == 2 }); i >= 0 {
+			return &f.tables[i]
+		}
+		return nil
+	}
+	fields := map[string][]string{}
+	for name, table := range p.wrote(nil) {
+		if mainOf(now, name) == nil || mainOf(next, name) != nil {
+			continue
+		}
+		was := serverIn(table)
+		for key, value := range serverIn(now.serverText(name, mainOf(now, name))) {
+			if key == "tools" || reflect.DeepEqual(value, was[key]) {
+				continue // Codex adds tools when the user approves one
+			}
+			parts, _ := value.(map[string]any)
+			had, _ := was[key].(map[string]any)
+			for part, v := range parts {
+				if !reflect.DeepEqual(v, had[part]) {
+					fields[name] = append(fields[name], key+"."+part)
+				}
+			}
+			if len(parts) == 0 {
+				fields[name] = append(fields[name], key)
+			}
+		}
+		slices.Sort(fields[name])
+	}
+	return fields
+}
+
 // Current reports whether the file has the servers that this project asks for, and
 // none that only it asked for before. What others left does not count. A server of
 // SquadAI's that somebody replaced in the block does, until apply says so.
