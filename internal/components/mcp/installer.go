@@ -115,11 +115,16 @@ type Installer struct {
 
 	// notes are what the user should know after an apply.
 	notes []string
+	// blocked is the file that cannot be changed because it cannot be read.
+	blocked []string
 }
 
 // Notes returns what the user should know after an apply about servers that
 // SquadAI left as they are.
 func (i *Installer) Notes() []string { return i.notes }
+
+// Blocked returns the files that the last plan could not change.
+func (i *Installer) Blocked() []string { return i.blocked }
 
 // Options controls optional MCP installer behavior.
 type Options struct {

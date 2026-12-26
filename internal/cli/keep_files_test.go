@@ -712,11 +712,11 @@ func TestDiffAndApplyWithATokenCap_LeaveTheUsersFiles(t *testing.T) {
 		}
 	}
 	applyOutput(t)
-	pending, kept, err := PendingFiles(os.Getenv("HOME"), project)
+	files, err := PlanFiles(os.Getenv("HOME"), project)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pending) > 0 || !slices.Contains(kept, filepath.Join(project, filepath.FromSlash(mine))) {
-		t.Errorf("pending %v, kept %v", pending, kept)
+	if len(files.Pending) > 0 || !slices.Contains(files.Kept, filepath.Join(project, filepath.FromSlash(mine))) {
+		t.Errorf("got %+v", files)
 	}
 }

@@ -29,6 +29,7 @@ type homeState struct {
 	files     []governance.DriftResult // files SquadAI wrote, changed or not
 	pending   []string                 // files the next apply would write or delete
 	kept      []string                 // files with values of the user that apply leaves alone
+	blocked   []string                 // files that lack a part apply cannot write
 	tools     []cli.AdapterSelection
 	lastApply time.Time
 }
@@ -59,7 +60,7 @@ func loadHomeState(homeDir string) homeState {
 	if s.files, s.err = governance.CheckDrift(projectDir); s.err != nil {
 		return s
 	}
-	pending, kept, err := cli.PendingFiles(homeDir, projectDir)
+	plan, err := cli.PlanFiles(homeDir, projectDir)
 	if err != nil {
 		s.err = err
 		return s
@@ -72,7 +73,7 @@ func loadHomeState(homeDir string) homeState {
 		slices.Sort(out)
 		return slices.Compact(out)
 	}
-	s.pending, s.kept = shown(pending), shown(kept)
+	s.pending, s.kept, s.blocked = shown(plan.Pending), shown(plan.Kept), shown(plan.Blocked)
 	s.tools = cli.ComputeSelection(homeDir, s.config, nil)
 	if backups, err := projectBackups(homeDir, projectDir); err == nil {
 		for _, b := range backups {
@@ -326,6 +327,9 @@ func (m Model) homeHeadline() (headline, detail string) {
 	case len(s.pending) > 0:
 		return bold(warnStyle, "! "+count(len(s.pending), "file does", "files do")+" not match your setup"),
 			"Apply shows the differences before it writes them."
+	case len(s.blocked) > 0:
+		return bold(warnStyle, "! "+count(len(s.blocked), "file", "files")+" could not be set up"),
+			"First one: " + visible(s.blocked[0]) + ". Check says why."
 	case len(leftover) > 0:
 		return bold(warnStyle, "! "+count(len(leftover), "file", "files")+" gone that your setup no longer needs"),
 			"First one: " + visible(leftover[0].Path) + ". Nothing to do, unless you want that part back."
@@ -362,7 +366,7 @@ func (m Model) homeBranches() []branch {
 	if !projectConfigured(workingDir()) || !s.loaded || s.err != nil {
 		return nil
 	}
-	written, missing, edited, unwritten := make(map[domain.AgentID]int), make(map[domain.AgentID]int), make(map[domain.AgentID]int), make(map[domain.AgentID]int)
+	written, missing, edited, unwritten, blocked := make(map[domain.AgentID]int), make(map[domain.AgentID]int), make(map[domain.AgentID]int), make(map[domain.AgentID]int), make(map[domain.AgentID]int)
 	tracked := make(map[string]bool)
 	for _, f := range s.files {
 		id := ownerOf(f.Path)
@@ -383,6 +387,9 @@ func (m Model) homeBranches() []branch {
 			unwritten[ownerOf(path)]++
 		}
 	}
+	for _, path := range s.blocked {
+		blocked[ownerOf(path)]++
+	}
 	tools := make(map[domain.AgentID]cli.AdapterSelection)
 	for _, t := range s.tools {
 		tools[domain.AgentID(t.Agent)] = t
@@ -402,7 +409,7 @@ func (m Model) homeBranches() []branch {
 		for _, part := range []struct {
 			n    int
 			what string
-		}{{missing[id], "missing"}, {edited[id], "edited"}, {unwritten[id], "to write"}} {
+		}{{missing[id], "missing"}, {edited[id], "edited"}, {unwritten[id], "to write"}, {blocked[id], "not set up"}} {
 			if part.n > 0 {
 				b.mark = markWarn
 				parts = append(parts, fmt.Sprintf("%d %s", part.n, part.what))

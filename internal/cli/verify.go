@@ -251,7 +251,11 @@ func checkStrictDrift(homeDir, projectDir string) (*strictDrift, error) {
 	drift := &strictDrift{}
 	seen := make(map[string]bool)
 	if len(shared.drifted) > 0 {
-		here, _, err := pendingActions(homeDir, projectDir)
+		plan, err := planApply(homeDir, projectDir, applyOptions{})
+		if err != nil {
+			return nil, err
+		}
+		here, _, err := pendingActions(plan, projectDir)
 		if err != nil {
 			return nil, err
 		}

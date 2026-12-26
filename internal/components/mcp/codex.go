@@ -54,7 +54,7 @@ func (i *Installer) planTOMLConfigFile(adapter domain.Adapter, targetPath string
 	if err != nil {
 		return nil, err
 	}
-	i.notes = nil
+	i.notes, i.blocked = nil, nil
 	for _, name := range slices.Sorted(maps.Keys(p.Shared)) {
 		i.notes = append(i.notes, fmt.Sprintf("Codex has one %s server for all projects, and keeps the one that %s set up. To change it, change the setup of both projects and run 'squadai apply' in each. Settings that you add to it in %s stay.", name, p.Shared[name], targetPath))
 	}
@@ -71,6 +71,7 @@ func (i *Installer) planTOMLConfigFile(adapter domain.Adapter, targetPath string
 		action.Action = domain.ActionSkip
 		action.Description = tomlPrefix + "MCP server configuration left as it is: " + p.Problem.Error()
 		i.notes = []string{fmt.Sprintf("Codex's MCP servers were not changed, because of a problem in %s: %v. Fix it and run 'squadai apply' again.", targetPath, p.Problem)}
+		i.blocked = []string{targetPath}
 		return []domain.PlannedAction{action}, nil
 	case p.Next == p.Now && p.OnRecord():
 		if len(i.servers) == 0 {

@@ -7,6 +7,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/components/mcp"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
+	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/planner"
 	"github.com/PedroMosquera/squadai/internal/planner/budget"
 )
@@ -34,22 +35,49 @@ type applyPlan struct {
 	fit       *budget.FitResult // nil without a token cap
 }
 
-// PendingFiles returns the files that a plain `squadai apply` would write or
-// delete here now. kept holds the files that differ from the setup only in what
-// the user wrote, which apply leaves alone. It writes nothing.
-func PendingFiles(homeDir, projectDir string) (pending, kept []string, err error) {
-	actions, kept, err := pendingActions(homeDir, projectDir)
-	for _, a := range actions {
-		pending = append(pending, a.TargetPath)
-	}
-	return pending, kept, err
+// PlannedFiles sorts the files that a plain `squadai apply` looks at here.
+type PlannedFiles struct {
+	Pending []string // apply would write or delete them now
+	Kept    []string // they differ from the setup only in what the user wrote
+	Blocked []string // they lack a part of the setup that apply cannot write
 }
 
-func pendingActions(homeDir, projectDir string) (pending []domain.PlannedAction, kept []string, err error) {
+// PlanFiles reports what a plain `squadai apply` would do now. It writes nothing.
+func PlanFiles(homeDir, projectDir string) (PlannedFiles, error) {
 	plan, err := planApply(homeDir, projectDir, applyOptions{})
 	if err != nil {
-		return nil, nil, err
+		return PlannedFiles{}, err
 	}
+	actions, kept, err := pendingActions(plan, projectDir)
+	if err != nil {
+		return PlannedFiles{}, err
+	}
+	files := PlannedFiles{Kept: kept, Blocked: blockedFiles(plan, projectDir)}
+	for _, a := range actions {
+		files.Pending = append(files.Pending, a.TargetPath)
+	}
+	return files, nil
+}
+
+func blockedFiles(plan applyPlan, projectDir string) []string {
+	var blocked []string
+	for _, a := range plan.actions {
+		if a.Mode == domain.ModeLeftAlone && a.Component != domain.ComponentCleanup {
+			blocked = append(blocked, a.TargetPath)
+		}
+	}
+	for _, r := range managed.LeftAsIsResults(projectDir, plan.actions, true) {
+		if !r.Passed {
+			blocked = append(blocked, r.Path)
+		}
+	}
+	if servers, ok := plan.planner.ComponentInstallers()[domain.ComponentMCP].(*mcp.Installer); ok {
+		blocked = append(blocked, servers.Blocked()...)
+	}
+	return blocked
+}
+
+func pendingActions(plan applyPlan, projectDir string) (pending []domain.PlannedAction, kept []string, err error) {
 	installers := plan.planner.ComponentInstallers()
 	for _, a := range plan.actions {
 		if a.Mode == domain.ModeKeptForUser && a.Component != domain.ComponentCleanup {
