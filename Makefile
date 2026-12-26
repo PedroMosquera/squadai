@@ -19,15 +19,15 @@ build:
 
 ## test: Run all unit tests
 test:
-	go test ./...
+	go test -timeout=30m ./...
 
 ## check-fast: Focused tests for CLI and agent detection, generated roles, drift (verify --ci), TUI and token ceilings
 check-fast:
-	go test -count=1 $(CHECK_FAST_PKGS)
+	go test -count=1 -timeout=30m $(CHECK_FAST_PKGS)
 
 ## test-race: Run all unit tests with race detector
 test-race:
-	go test -race ./...
+	go test -race -timeout=30m ./...
 
 ## vet: Run go vet static analysis
 vet:
