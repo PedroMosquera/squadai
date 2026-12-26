@@ -209,7 +209,21 @@ func serverIn(text string) map[string]any {
 }
 
 func sameStart(a, b map[string]any) bool {
-	return a != nil && b != nil && !slices.ContainsFunc(startKeys, func(key string) bool { return !reflect.DeepEqual(a[key], b[key]) })
+	return a != nil && b != nil && reflect.DeepEqual(a["url"], b["url"]) && slices.EqualFunc(words(a), words(b), func(v, w any) bool { return reflect.DeepEqual(v, w) })
+}
+
+// words returns the command of server and its arguments, which can be in one list,
+// and an empty list of arguments says the same as none.
+func words(server map[string]any) []any {
+	var out []any
+	for _, key := range []string{"command", "args"} {
+		if list, ok := server[key].([]any); ok {
+			out = append(out, list...)
+		} else if server[key] != nil {
+			out = append(out, server[key])
+		}
+	}
+	return out
 }
 
 // merged is one of SquadAI's servers together with what the user added to it.
@@ -368,6 +382,12 @@ func withoutTrust(key string, value any) any {
 func missing(key string, had, next any) []string {
 	if had == nil || reflect.DeepEqual(had, next) {
 		return nil
+	}
+	if list, ok := had.([]any); ok {
+		all, _ := next.([]any)
+		if !slices.ContainsFunc(list, func(v any) bool { return !contains(all, v) }) {
+			return nil
+		}
 	}
 	parts, ok := had.(map[string]any)
 	if !ok {

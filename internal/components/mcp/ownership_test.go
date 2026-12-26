@@ -367,13 +367,11 @@ func TestOwnership_WhatTheUserAddedDoesNotGoToAnotherCommand(t *testing.T) {
 	remote := func(url string) domain.MCPServerDef {
 		return domain.MCPServerDef{Type: "remote", URL: url, Enabled: true}
 	}
-	var catalog domain.CuratedMCPServer
+	catalog := map[string]domain.MCPServerDef{}
 	for _, s := range domain.DefaultMCPCatalog() {
-		if s.Name == "context7" {
-			catalog = s
-		}
+		catalog[s.Name] = local(append([]string{s.Command}, s.Args...)...)
 	}
-	offered := local(append([]string{catalog.Command}, catalog.Args...)...)
+	offered := catalog["context7"]
 	older := local("npx", "-y", "@upstash/context7-mcp@0.0.1")
 	withEnv := offered
 	withEnv.Environment = map[string]string{"npm_config_registry": "https://r"}
@@ -397,6 +395,7 @@ func TestOwnership_WhatTheUserAddedDoesNotGoToAnotherCommand(t *testing.T) {
 		"away from SquadAI's":   {"context7", offered, older, false},
 		"to SquadAI's own":      {"context7", local("npx", "mine"), offered, false},
 		"SquadAI's name is not": {"db", older, offered, false},
+		"another of SquadAI's":  {"context7", older, catalog["memory"], false},
 	} {
 		for _, adapter := range ownershipAdapters() {
 			t.Run(name+", "+string(adapter.ID()), func(t *testing.T) {
@@ -409,8 +408,8 @@ func TestOwnership_WhatTheUserAddedDoesNotGoToAnotherCommand(t *testing.T) {
 				planAndApply(t, New(map[string]domain.MCPServerDef{c.server: c.was}), adapter, project)
 				doc := readTestJSON(t, path)
 				server := doc[rootKey].(map[string]any)[c.server].(map[string]any)
-				server[field], server["disabledTools"], server["approved"] = map[string]any{"KEY": "SECRET"}, []any{"drop"}, []any{"SECRET"}
-				server["enabled"] = false
+				server[field], server["autoApprove"], server["alwaysAllow"] = map[string]any{"KEY": "SECRET"}, []any{"SECRET"}, []any{"SECRET"}
+				server["disabledTools"], server["timeout"], server["enabled"] = []any{"drop"}, 77, false
 				writeTestJSON(t, path, doc)
 
 				installer := New(map[string]domain.MCPServerDef{c.server: c.now})
@@ -418,14 +417,126 @@ func TestOwnership_WhatTheUserAddedDoesNotGoToAnotherCommand(t *testing.T) {
 				said := strings.Join(installer.Notes(), "\n")
 
 				raw := string(rawServer(t, path, rootKey, c.server))
-				if strings.Contains(raw, "SECRET") != c.kept || !strings.Contains(raw, "disabledTools") || !strings.Contains(raw, "false") {
+				if strings.Contains(raw, "SECRET") != c.kept || !strings.Contains(raw, "disabledTools") || !strings.Contains(raw, "77") || !strings.Contains(raw, "false") {
 					t.Errorf("kept should be %v: %s", c.kept, raw)
 				}
-				if names := strings.Contains(said, "The "+c.server+" server") && strings.Contains(said, path+": approved, "+field+".KEY."); names == c.kept || c.kept && said != "" || strings.Contains(said, "SECRET") {
+				if names := strings.Contains(said, "The "+c.server+" server") && strings.Contains(said, path+": alwaysAllow, autoApprove, "+field+".KEY."); names == c.kept || c.kept && said != "" || strings.Contains(said, "SECRET") {
 					t.Errorf("kept is %v, and the notes say: %s", c.kept, said)
 				}
 			})
 		}
+	}
+}
+
+func TestOwnership_TheSameCommandInAnotherSpellingKeepsTheKey(t *testing.T) {
+	servers := map[string]domain.MCPServerDef{"db": {Type: "local", Command: []string{"tool"}, Enabled: true}}
+	for _, adapter := range ownershipAdapters() {
+		for name, change := range map[string]func(map[string]any){
+			"no arguments": func(s map[string]any) { s["args"] = []any{} },
+			"in one list":  func(s map[string]any) { delete(s, "args"); s["command"] = []any{"tool"} },
+		} {
+			t.Run(name+", "+string(adapter.ID()), func(t *testing.T) {
+				project := t.TempDir()
+				path, rootKey := mcpTarget(adapter, project), adapter.MCPRootKey()
+				planAndApply(t, New(servers), adapter, project)
+				doc := readTestJSON(t, path)
+				server := doc[rootKey].(map[string]any)["db"].(map[string]any)
+				change(server)
+				server[adapter.MCPEnvKey()] = map[string]any{"KEY": "SECRET"}
+				writeTestJSON(t, path, doc)
+
+				installer := New(servers)
+				planAndApply(t, installer, adapter, project)
+				if raw := string(rawServer(t, path, rootKey, "db")); !strings.Contains(raw, "SECRET") || len(installer.Notes()) != 0 {
+					t.Errorf("notes %q, server %s", installer.Notes(), raw)
+				}
+			})
+		}
+	}
+}
+
+func TestOwnership_NamesTheSettingsThatGoWithTheServer(t *testing.T) {
+	db := map[string]domain.MCPServerDef{
+		"db":  {Type: "local", Command: []string{"npx", "db"}, Environment: map[string]string{"MODE": "a"}, Enabled: true},
+		"own": {Type: "local", Command: []string{"npx", "own"}, Enabled: true},
+	}
+	for _, adapter := range ownershipAdapters() {
+		for name, settings := range map[string]string{"edited": "KEY.", "as written": "", "edited, old record": "KEY, " + adapter.MCPEnvKey() + ".MODE."} {
+			t.Run(name+", "+string(adapter.ID()), func(t *testing.T) {
+				edited := settings != ""
+				project := t.TempDir()
+				path, rootKey := mcpTarget(adapter, project), adapter.MCPRootKey()
+				planAndApply(t, New(db), adapter, project)
+				if edited {
+					doc := readTestJSON(t, path)
+					server := doc[rootKey].(map[string]any)["db"].(map[string]any)
+					server[adapter.MCPEnvKey()].(map[string]any)["KEY"] = "SECRET"
+					writeTestJSON(t, path, doc)
+				}
+				if strings.Contains(name, "old record") {
+					record := filepath.Join(project, ".squadai", "managed.json")
+					doc := readTestJSON(t, record)
+					for _, entry := range doc["managed_files"].(map[string]any) {
+						delete(entry.(map[string]any), "entry_fields")
+					}
+					writeTestJSON(t, record, doc)
+				}
+				installer := New(map[string]domain.MCPServerDef{"own": db["own"]})
+				planAndApply(t, installer, adapter, project)
+				said := strings.Join(installer.Notes(), "\n")
+				if named := strings.Contains(said, "does not use the db server") && strings.Contains(said, path) && strings.Contains(said, ": "+adapter.MCPEnvKey()+"."+settings+" "); named != edited || !edited && said != "" || strings.Contains(said, "SECRET") {
+					t.Errorf("the notes say %q", said)
+				}
+				planAndApply(t, installer, adapter, project)
+				if said := installer.Notes(); len(said) != 0 {
+					t.Errorf("a second apply says %q", said)
+				}
+			})
+		}
+	}
+}
+
+func TestOwnership_AValueThatTheNewCommandGetsTooIsNotNamed(t *testing.T) {
+	db := func(version string, env map[string]string) *Installer {
+		return New(map[string]domain.MCPServerDef{"db": {Type: "local", Command: []string{"npx", "db@" + version}, Environment: env, Enabled: true}})
+	}
+	adapter, project := opencode.New(), t.TempDir()
+	path := mcpTarget(adapter, project)
+	planAndApply(t, db("1.0.0", nil), adapter, project)
+	doc := readTestJSON(t, path)
+	server := doc["mcp"].(map[string]any)["db"].(map[string]any)
+	server["environment"] = map[string]any{"KEY": "SECRET", "MODE": "same"}
+	writeTestJSON(t, path, doc)
+
+	installer := db("2.0.0", map[string]string{"MODE": "same"})
+	planAndApply(t, installer, adapter, project)
+	if raw := string(rawServer(t, path, "mcp", "db")); !strings.Contains(raw, "same") || strings.Contains(raw, "SECRET") {
+		t.Errorf("the server is %s", raw)
+	}
+	if said := installer.Notes(); len(said) != 1 || !strings.Contains(said[0], ": environment.KEY.") {
+		t.Errorf("the notes say %q", said)
+	}
+}
+
+func TestOwnership_TwoToolsWithOneFileGiveOneNote(t *testing.T) {
+	db := func(version string) *Installer {
+		return New(map[string]domain.MCPServerDef{"db": {Type: "local", Command: []string{"npx", "db@" + version}, Enabled: true}})
+	}
+	project := t.TempDir()
+	path := mcpTarget(claude.New(), project)
+	planAndApply(t, db("1.0.0"), claude.New(), project)
+	doc := readTestJSON(t, path)
+	doc["mcpServers"].(map[string]any)["db"].(map[string]any)["env"] = map[string]any{"KEY": "SECRET"}
+	writeTestJSON(t, path, doc)
+
+	installer := db("2.0.0")
+	for _, adapter := range []domain.Adapter{claude.New(), vscode.New()} {
+		if _, err := installer.Plan(adapter, t.TempDir(), project); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if said := installer.Notes(); len(said) != 1 {
+		t.Errorf("the notes say %q", said)
 	}
 }
 

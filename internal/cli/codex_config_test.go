@@ -640,6 +640,24 @@ func TestCodexConfig_NamesTheSettingsThatDoNotGoToAnotherServer(t *testing.T) {
 	}
 }
 
+func TestCodexConfig_NamesTheSettingsThatGoWithTheServer(t *testing.T) {
+	path := codexProject(t, "")
+	runApplyOutput(t)
+	writeUserFile(t, path, strings.Replace(readFile(t, path), "[mcp_servers.context7]\n", "[mcp_servers.context7]\nenv = { TOKEN = \"SECRET\" }\n", 1))
+	for _, args := range [][]string{{"--profile=cheap", "--dry-run"}, {"--profile=cheap"}} {
+		out := runApplyOutput(t, args...)
+		if len(linesWith(out, "Note: ", "context7 server", path, ": env.TOKEN.")) != 1 || strings.Count(out, "together with") != 1 || strings.Contains(out, "SECRET") {
+			t.Errorf("%v: nobody hears that the key goes:\n%s", args, out)
+		}
+	}
+	if out := runApplyOutput(t); strings.Contains(out, "TOKEN") {
+		t.Errorf("a later apply names it again:\n%s", out)
+	}
+	if out := runApplyOutput(t, "--profile=cheap"); strings.Contains(readFile(t, path), "[mcp_servers.context7]") || strings.Contains(out, "together with") {
+		t.Errorf("a server with nothing of the user's needs no note:\n%s", out)
+	}
+}
+
 func TestCodexConfig_NamesTheValuesThatNoRecordExplains(t *testing.T) {
 	path := codexProject(t, "model = \"x\"\n\n# squadai:mcp:start\n[mcp_servers.context7]\ncommand = \"npx\"\nargs = [\"-y\", \"@upstash/context7-mcp@4.3.0\"]\nenv = { TOKEN = \"SECRET\" }\n# squadai:mcp:end\n")
 	for _, args := range [][]string{{"--dry-run"}, nil} {

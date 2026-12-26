@@ -132,6 +132,17 @@ func (i *Installer) Notes() []string {
 	return notes
 }
 
+func (i *Installer) leave(path, note string) {
+	if i.leftOut == nil {
+		i.leftOut = map[string][]string{}
+	}
+	i.leftOut[path] = append(i.leftOut[path], note)
+}
+
+func wentNote(name, path string, settings []string) string {
+	return fmt.Sprintf("The setup does not use the %s server now, so it goes from %s, together with: %s. The backup that apply makes has them.", name, path, strings.Join(settings, ", "))
+}
+
 func leftOutNote(name, path string, settings []string) string {
 	return fmt.Sprintf("The %s server runs something else now, so your settings for the earlier one were left out of %s: %s. Add them again if the new one needs them.", name, path, strings.Join(settings, ", "))
 }

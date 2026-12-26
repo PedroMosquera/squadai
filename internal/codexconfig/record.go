@@ -382,10 +382,12 @@ func (p *Plan) wrote(servers map[string]string) map[string]string {
 		offered := named && (same(offer(name)) || name == "github" && same(oldGitHub))
 		if twice(name) || older && offered || !p.known && same(StartOf(asked)) {
 			out[name] = f.common(t, asked)
-			known := serverIn(out[name])
+			known, all := serverIn(out[name]), serverIn(f.serverText(name, &t))
 			for _, key := range []string{"env", "http_headers"} {
-				if asked != nil {
-					p.Unknown[name] = append(p.Unknown[name], missing(key, in[key], known[key])...)
+				for _, setting := range missing(key, all[key], known[key]) {
+					if asked != nil && slices.Contains(missing(key, all[key], asked[key]), setting) {
+						p.Unknown[name] = append(p.Unknown[name], setting)
+					}
 				}
 			}
 		}

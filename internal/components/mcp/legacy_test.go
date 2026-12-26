@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/PedroMosquera/squadai/internal/adapters/claude"
@@ -180,6 +181,30 @@ func TestLegacyMigration_VSCode_ServerOfTheUserInTheNewFileStays(t *testing.T) {
 	}
 	if left := serverNames(t, legacyPath, "servers"); left["context7"] || !left["mine"] {
 		t.Errorf("servers in the old file: %v, want only the user's", left)
+	}
+}
+
+func TestLegacyMigration_NamesTheSettingsThatDoNotMove(t *testing.T) {
+	project := t.TempDir()
+	const url = "https://mcp.context7.com/mcp"
+	legacyPath := seedLegacyVSCode(t, project, map[string]any{
+		"context7": map[string]any{"type": "http", "url": url, "headers": map[string]any{"KEY": "SECRET", "MODE": "a"}},
+		"plain":    map[string]any{"type": "http", "url": url},
+		"mine":     map[string]any{"command": "x", "env": map[string]any{"KEY": "SECRET"}},
+	}, nil)
+	inst := New(map[string]domain.MCPServerDef{
+		"context7": {Type: "remote", URL: url, Headers: map[string]string{"MODE": "a"}, Enabled: true},
+		"plain":    {Type: "remote", URL: url, Enabled: true},
+	})
+	planAndApply(t, inst, vscode.New(), project)
+	said := inst.Notes()
+	if len(said) != 1 || !strings.Contains(said[0], "context7 server") || !strings.Contains(said[0], legacyPath) || !strings.Contains(said[0], filepath.Join(project, ".mcp.json")) ||
+		!strings.Contains(said[0], ": headers.KEY.") || strings.Contains(said[0], "SECRET") {
+		t.Errorf("the notes say %q", said)
+	}
+	planAndApply(t, inst, vscode.New(), project)
+	if said := inst.Notes(); len(said) != 0 {
+		t.Errorf("a second apply says %q", said)
 	}
 }
 

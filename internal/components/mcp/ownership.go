@@ -43,6 +43,7 @@ type keptServer struct {
 	fields []string // where it differs, nil when it is not there
 	whole  bool     // all of it is the user's
 	left   bool     // the setup dropped it, and SquadAI cannot take it out
+	gone   bool     // the setup dropped it, and SquadAI takes it out
 }
 
 func (m serverMerge) changed() bool { return !reflect.DeepEqual(m.before, m.doc) }
@@ -222,6 +223,9 @@ func (i *Installer) mergeServers(agent domain.AgentID, path, projectDir string, 
 		have, isMap := current[name].(map[string]any)
 		if record, known := fields[name]; !known || !isMap || record.Started(have) {
 			delete(servers, name)
+			if went := cfg.added(have, record); len(went) > 0 {
+				m.dropped = append(m.dropped, keptServer{name: name, fields: went, gone: true})
+			}
 		}
 	}
 
@@ -277,6 +281,16 @@ func (cfg agentMCPConfig) fields(server map[string]any) map[string]any {
 		}
 	}
 	return out
+}
+
+// added names what is in server and not on record as SquadAI's, except for what
+// every server has.
+func (cfg agentMCPConfig) added(server map[string]any, record managed.EntryFields) []string {
+	fields := cfg.fields(server)
+	maps.DeleteFunc(fields, func(field string, value any) bool {
+		return record.Wrote(field, value) || slices.Contains(startFields, field) || field == "type"
+	})
+	return slices.Sorted(maps.Keys(fields))
 }
 
 // harmlessFields hold nothing that another command could use.
@@ -350,12 +364,13 @@ func (i *Installer) planServers(adapter domain.Adapter, targetPath, projectDir, 
 	if err != nil {
 		return nil, err
 	}
-	if i.leftOut == nil {
-		i.leftOut = map[string][]string{}
-	}
-	i.leftOut[targetPath] = nil
+	delete(i.leftOut, targetPath)
 	for _, d := range m.dropped {
-		i.leftOut[targetPath] = append(i.leftOut[targetPath], leftOutNote(d.name, targetPath, d.fields))
+		note := leftOutNote
+		if d.gone {
+			note = wentNote
+		}
+		i.leave(targetPath, note(d.name, targetPath, d.fields))
 	}
 	if len(i.servers) == 0 && m.before[i.rootKeyForAgent(agent)] == nil {
 		return nil, nil

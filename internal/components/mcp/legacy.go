@@ -2,8 +2,10 @@ package mcp
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
@@ -50,11 +52,12 @@ func (i *Installer) legacyPending(agent domain.AgentID) (bool, error) {
 }
 
 func (i *Installer) planLegacyMigration(agent domain.AgentID) ([]domain.PlannedAction, error) {
+	cfg := i.agentConfigs[agent]
+	delete(i.leftOut, cfg.legacyPath)
 	pending, err := i.legacyPending(agent)
 	if err != nil || !pending {
 		return nil, err
 	}
-	cfg := i.agentConfigs[agent]
 	action := domain.PlannedAction{
 		ID:          fmt.Sprintf("%s-mcp-legacy", agent),
 		Agent:       agent,
@@ -63,11 +66,37 @@ func (i *Installer) planLegacyMigration(agent domain.AgentID) ([]domain.PlannedA
 		TargetPath:  cfg.legacyPath,
 		Description: legacyPrefix + "move squadai MCP servers to " + relToProject(cfg.projectDir, cfg.configPath),
 	}
-	_, err = fileutil.ReadJSONFile(cfg.legacyPath)
+	doc, err := fileutil.ReadJSONFile(cfg.legacyPath)
 	if managed.Unwritable(err) {
 		action.Action = domain.ActionSkip // nothing is missing from the old file
+	} else if err := i.noteWhatDoesNotMove(agent, doc); err != nil {
+		return nil, err
 	}
 	return []domain.PlannedAction{managed.LeaveAsIs(action, err)}, nil
+}
+
+// noteWhatDoesNotMove names what the servers of SquadAI in the legacy document
+// have and the setup does not.
+func (i *Installer) noteWhatDoesNotMove(agent domain.AgentID, doc map[string]any) error {
+	cfg := i.agentConfigs[agent]
+	desired, err := i.desiredServers(agent)
+	if err != nil {
+		return err
+	}
+	owned, _, err := ownedServers(cfg.projectDir, cfg.legacyPath, cfg.legacyRootKey, desired)
+	if err != nil {
+		return err
+	}
+	servers, _ := doc[cfg.legacyRootKey].(map[string]any)
+	for _, name := range slices.Sorted(maps.Keys(servers)) {
+		have, _ := servers[name].(map[string]any)
+		want, _ := desired[name].(map[string]any)
+		if stay := cfg.added(have, managed.EntryFields{}.With(want, cfg.fields(want))); owned[name] && len(stay) > 0 {
+			i.leave(cfg.legacyPath, fmt.Sprintf("SquadAI moves the %s server from %s to %s without: %s. Add them there if it needs them. The backup that apply makes has them.",
+				name, cfg.legacyPath, cfg.configPath, strings.Join(stay, ", ")))
+		}
+	}
+	return nil
 }
 
 func (i *Installer) verifyLegacyMigration(agent domain.AgentID) ([]domain.VerifyResult, error) {

@@ -53,6 +53,10 @@ func (i *Installer) tomlPlan(agent domain.AgentID, path string) (codexconfig.Pla
 	for _, name := range slices.Sorted(maps.Keys(p.Stayed)) {
 		notes = append(notes, fmt.Sprintf("This project gives the %s server other values now. Your settings for it stay in %s: %s.", name, path, strings.Join(p.Stayed[name], ", ")))
 	}
+	went := p.UserFields()
+	for _, name := range slices.Sorted(maps.Keys(went)) {
+		notes = append(notes, wentNote(name, path, went[name]))
+	}
 	for _, name := range slices.Sorted(maps.Keys(p.Unknown)) {
 		notes = append(notes, fmt.Sprintf("SquadAI has no record of who set these on the %s server in %s, so they stay: %s. Take out what is not yours, it could be from another project.", name, path, strings.Join(p.Unknown[name], ", ")))
 	}

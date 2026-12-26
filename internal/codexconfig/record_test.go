@@ -603,6 +603,7 @@ func TestPlanFor_NamesTheApprovalThatTheUserLeftWithoutAServer(t *testing.T) {
 func TestPlanFor_NamesTheValuesThatNoRecordExplains(t *testing.T) {
 	const api, headers = "[mcp_servers.api]\nurl = \"https://a\"", "\nhttp_headers = { X = \"1\", Y = \"2\" }"
 	const env, approval = "\nenv = { A = \"1\", B = \"2\" }", "\nstartup_timeout_sec = 20\ndefault_tools_approval_mode = \"approve\"\n\n[mcp_servers.context7.tools.q]\napproval_mode = \"approve\""
+	const table = "\n\n[mcp_servers.context7.env]\nA = \"1\"\nB = \"2\""
 	for name, c := range map[string]struct {
 		has, server, asked string
 		want               []string
@@ -611,6 +612,9 @@ func TestPlanFor_NamesTheValuesThatNoRecordExplains(t *testing.T) {
 		"headers":               {api + headers, "api", api, []string{"http_headers.X", "http_headers.Y"}},
 		"one that is asked for": {context7 + env, "context7", context7 + "\nenv = { A = \"1\" }", []string{"env.B"}},
 		"asked for otherwise":   {context7 + env, "context7", context7 + "\nenv = { A = \"3\", B = \"2\" }", nil},
+		"in a table":            {context7 + table, "context7", context7, []string{"env.A", "env.B"}},
+		"headers in a table":    {api + "\n\n[mcp_servers.api.http_headers]\nX = \"1\"", "api", api, []string{"http_headers.X"}},
+		"in a table, asked for": {context7 + table, "context7", context7 + "\nenv = { A = \"1\", B = \"2\" }", nil},
 		"nothing more":          {context7, "context7", context7, nil},
 		"only approvals":        {context7 + approval, "context7", context7, nil},
 		"left out":              {context7 + env, "context7", ownContext, nil},
@@ -657,6 +661,55 @@ func TestPlanFor_SaysNothingAboutSettingsThatStay(t *testing.T) {
 				t.Errorf("dropped = %v:\n%s", p.Dropped, p.Next)
 			}
 		})
+	}
+}
+
+func TestPlanFor_ANameTheUserAddedToAListStaysWithoutANote(t *testing.T) {
+	github := func(tag, env string) string {
+		start := slices.Clone(offer("github"))
+		last := len(start) - 1
+		start[last] = AnyVersion(start)[last] + ":" + tag
+		return fmt.Sprintf("[mcp_servers.github]\ncommand = %q\nargs = [\"%s\"]\nenv_vars = [%s\"GITHUB_PERSONAL_ACCESS_TOKEN\"]", start[0], strings.Join(start[1:], "\", \""), env)
+	}
+	start := offer("github")
+	_, tag, _ := strings.Cut(start[len(start)-1], ":")
+	offered := github(tag, "")
+	for name, c := range map[string]struct {
+		was, asked string
+		recorded   bool
+	}{
+		"update":              {github("v0.0.1", ""), offered, true},
+		"update, no record":   {github("v0.0.1", ""), offered, false},
+		"other values":        {offered, offered + "\nenv = { MODE = \"b\" }", true},
+		"the same, no record": {offered, offered, false},
+		"another command":     {offered, strings.Replace(offered, "docker", "podman", 1), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path, dir := home(t, begin+c.was+"\n"+end), project(t)
+			if c.recorded {
+				apply(t, path, dir, one("github", c.was))
+			}
+			doc, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, path, strings.Replace(string(doc), "env_vars = [", "env_vars = [\"MINE\", ", 1))
+			p := apply(t, path, dir, one("github", c.asked))
+			goes := name == "another command"
+			if slices.Equal(p.Dropped["github"], []string{"env_vars"}) != goes || strings.Contains(p.Next, "MINE") == goes {
+				t.Errorf("dropped = %v:\n%s", p.Dropped, p.Next)
+			}
+		})
+	}
+}
+
+func TestPlanFor_ACommandWithoutArgumentsHasOneSpellingMore(t *testing.T) {
+	const tool = "[mcp_servers.tool]\ncommand = \"tool\""
+	path, dir := home(t, ""), project(t)
+	p := apply(t, path, dir, one("tool", tool))
+	writeFile(t, path, strings.Replace(p.Next, tool, tool+"\nargs = []\nenv = { KEY = \"SECRET\" }", 1))
+	if p := apply(t, path, dir, one("tool", tool)); len(p.Dropped)+len(p.Kept) != 0 || !strings.Contains(p.Next, "SECRET") || strings.Count(p.Next, "[mcp_servers.tool]") != 1 {
+		t.Errorf("dropped = %v, kept = %v:\n%s", p.Dropped, p.Kept, p.Next)
 	}
 }
 
