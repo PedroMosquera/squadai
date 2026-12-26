@@ -8,6 +8,8 @@ import (
 
 	"github.com/PedroMosquera/squadai/internal/cleanup"
 	"github.com/PedroMosquera/squadai/internal/components/mcp"
+	"github.com/PedroMosquera/squadai/internal/components/permissions"
+	"github.com/PedroMosquera/squadai/internal/components/settings"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
@@ -154,6 +156,30 @@ func (plan applyPlan) withConsent(policy domain.ApplyPolicy) ([]domain.PlannedAc
 		return plan.actions, nil
 	}
 	return servers.WithConsent(plan.actions, policy)
+}
+
+// rulesAfterConsent plans the permissions in actions again for each file in which
+// the settings replace what the user agreed to: a rule that goes can leave room.
+func (plan applyPlan) rulesAfterConsent(actions []domain.PlannedAction, policy domain.ApplyPolicy) error {
+	installers := plan.planner.ComponentInstallers()
+	values, hasValues := installers[domain.ComponentSettings].(*settings.Installer)
+	rules, hasRules := installers[domain.ComponentPermissions].(*permissions.Installer)
+	if !hasValues || !hasRules {
+		return nil
+	}
+	content := make(map[string][]byte)
+	for i, a := range actions {
+		switch {
+		case a.Component == domain.ComponentSettings && a.Action == domain.ActionUpdate && !a.Stays():
+			var err error
+			if content[a.TargetPath], err = values.RenderWithConsent(a, policy); err != nil {
+				return fmt.Errorf("plan settings for %s: %w", a.Agent, err)
+			}
+		case a.Component == domain.ComponentPermissions && content[a.TargetPath] != nil:
+			actions[i] = rules.After(a, content[a.TargetPath])
+		}
+	}
+	return nil
 }
 
 // serversNotAsSetUp returns the actions for files that SquadAI can write, but

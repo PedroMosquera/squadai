@@ -379,6 +379,9 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	if applyPolicy.OverwriteAll {
 		actions = settings.WithConsent(actions)
 	}
+	if err := plan.rulesAfterConsent(actions, applyPolicy); err != nil {
+		return err
+	}
 
 	// Create backup store for apply safety.
 	backupDir := backup.ResolveBackupDir(merged.Paths.BackupDir, homeDir)

@@ -521,6 +521,15 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 	return results, nil
 }
 
+// RenderWithConsent returns the content that Apply writes for action under policy.
+func (i *Installer) RenderWithConsent(action domain.PlannedAction, policy domain.ApplyPolicy) ([]byte, error) {
+	m, err := i.merge(action.Agent, i.projectDir, action.TargetPath, policy)
+	if err != nil {
+		return nil, err
+	}
+	return m.render(action.Agent, action.ProjectDir, action.TargetPath, m.doc)
+}
+
 // RenderContent returns the content that Apply would write for the given action,
 // without performing the write. Used by the diff renderer.
 func (i *Installer) RenderContent(action domain.PlannedAction) ([]byte, error) {

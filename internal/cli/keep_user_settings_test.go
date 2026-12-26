@@ -518,6 +518,19 @@ func TestPermissions_ARuleForOneToolIsNoConsentForAnother(t *testing.T) {
 	}
 }
 
+func TestPermissions_AConsentLeavesNoAskOut(t *testing.T) {
+	project := setUpTDD(t)
+	path := filepath.Join(project, "opencode.json")
+	writeUserFile(t, path, `{"permission": {"bash": {"git *": "deny"}}}`)
+	mustRun(t, runApply, "--no-review")
+	declareForOpenCode(t, project, map[string]any{"bash": map[string]any{"git *": "allow"}})
+	mustRun(t, runApply, "--no-review", "--overwrite-unmanaged")
+	if effects := openCodeEffects(t, path); !strings.Contains(effects, "bash git push -f origin: ask") {
+		t.Errorf("the asks of SquadAI are missing:\n%s", effects)
+	}
+	passesEveryVerify(t)
+}
+
 func TestPermissions_ALaterAllowDoesNotLiftAnAskOfTheUser(t *testing.T) {
 	type rules = map[string]any
 	project := setUpTDD(t)
