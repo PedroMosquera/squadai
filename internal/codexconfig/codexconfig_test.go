@@ -48,13 +48,13 @@ func wrote(names ...string) map[string]string {
 
 func set(t *testing.T, doc string, servers map[string]string, written ...string) Result {
 	t.Helper()
-	res, err := Set(doc, servers, wrote(written...))
+	res, err := Set(doc, servers, wrote(written...), nil)
 	if err != nil {
 		t.Fatalf("Set: %v\n%s", err, doc)
 	}
 	next := wrote(written...)
 	maps.Copy(next, servers)
-	again, err := Set(res.Content, servers, next)
+	again, err := Set(res.Content, servers, next, nil)
 	if err != nil {
 		t.Fatalf("second Set: %v\n%s", err, res.Content)
 	}
@@ -190,7 +190,7 @@ func TestSet_RemovalGivesTheFileBack(t *testing.T) {
 func TestSet_DropsOnlyServersKnownToBeOurs(t *testing.T) {
 	doc := begin + context7 + "\n\n[mcp_servers.old]\ncommand = \"old\"\n\n# not theirs\n[mcp_servers.unknown]\ncommand = \"z\"\n" + end
 
-	res, err := Set(doc, map[string]string{"squadai": squadai}, map[string]string{"context7": context7, "old": "[mcp_servers.old]\ncommand = \"old\""})
+	res, err := Set(doc, map[string]string{"squadai": squadai}, map[string]string{"context7": context7, "old": "[mcp_servers.old]\ncommand = \"old\""}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +225,7 @@ func TestSet_LeavesAFileItCannotEditSafely(t *testing.T) {
 		"end marker in a text":      {"notes = \"\"\"first \\\n" + end + "last\"\"\"\n", "marker"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			res, err := Set(c.doc, both(), nil)
+			res, err := Set(c.doc, both(), nil, nil)
 			if err == nil || !strings.Contains(err.Error(), c.why) {
 				t.Errorf("err = %v, want one that says %q", err, c.why)
 			}
@@ -246,7 +246,7 @@ func TestSet_RemovalRepairsAFileThatV011Broke(t *testing.T) {
 
 func TestSet_LeavesTheFileWhenAKeyRightAfterTheBlockWouldMove(t *testing.T) {
 	doc := begin + squadai + "\n" + end + "model = \"x\"\n"
-	if res, err := Set(doc, nil, wrote("squadai")); err == nil || res.Content != doc {
+	if res, err := Set(doc, nil, wrote("squadai"), nil); err == nil || res.Content != doc {
 		t.Errorf("err = %v, content:\n%s", err, res.Content)
 	}
 }
@@ -305,7 +305,7 @@ func TestSet_RandomFilesKeepTheUsersSettings(t *testing.T) {
 			t.Fatal("the test lost the user's server")
 		}
 
-		res, err := Set(doc, both(), both())
+		res, err := Set(doc, both(), both(), nil)
 		if err != nil {
 			t.Fatalf("%d: %v\n%s", n, err, doc)
 		}
@@ -317,13 +317,13 @@ func TestSet_RandomFilesKeepTheUsersSettings(t *testing.T) {
 		if hasOwn != slices.Contains(res.Kept, "context7") {
 			t.Fatalf("%d: kept %v\n%s", n, res.Kept, doc)
 		}
-		again, err := Set(res.Content, both(), both())
+		again, err := Set(res.Content, both(), both(), nil)
 		if err != nil || again.Content != res.Content {
 			t.Fatalf("%d: a second run changes the file: %v\nfirst:\n%s\nsecond:\n%s", n, err, res.Content, again.Content)
 		}
 
 		for step, from := range map[string]string{"removed": doc, "updated and removed": res.Content} {
-			gone, err := Set(from, nil, both())
+			gone, err := Set(from, nil, both(), nil)
 			if err != nil {
 				t.Fatalf("%d %s: %v\n%s", n, step, err, from)
 			}
@@ -363,21 +363,21 @@ func TestSet_KeepsCommentsAndKeysThatOnlyThePositionTies(t *testing.T) {
 // Codex and the user may add anything to a server of SquadAI's.
 func TestSet_KeepsWhatTheUserAddedToOurServer(t *testing.T) {
 	const api = "[mcp_servers.api]\nurl = \"https://a.b\"\nhttp_headers = { X = \"1\" }"
-	const tool = "[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@1.0.0\"]\nenv = { A = \"1\" }\nenv_vars = [\"T\"]"
+	const tool = "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]\nenv = { A = \"1\" }\nenv_vars = [\"T\"]"
 	remote := "[mcp_servers.tool]\nurl = \"https://t\""
 	newer := strings.NewReplacer("1.0.0", "2.0.0", "A = \"1\"", "A = \"2\"").Replace(tool)
 	for name, c := range map[string]struct{ in, now, was, want string }{
 		"key of its own":       {tool + "\ncwd = \"/x\"", newer, tool, newer + "\ncwd = \"/x\""},
-		"env changed":          {strings.Replace(tool, "A = \"1\"", "A = \"1\", KEY = \"s\"", 1), newer, tool, "[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@2.0.0\"]\nenv = { A = \"2\", KEY = \"s\" }\nenv_vars = [\"T\"]"},
-		"env value changed":    {strings.Replace(tool, "A = \"1\"", "A = \"mine\"", 1), newer, tool, "[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@2.0.0\"]\nenv = { A = \"mine\" }\nenv_vars = [\"T\"]"},
-		"one env var goes":     {strings.Replace(tool, "A = \"1\"", "A = \"1\", KEY = \"s\"", 1), "[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@1.0.0\"]", tool, "[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@1.0.0\"]\nenv = { KEY = \"s\" }"},
+		"env changed":          {strings.Replace(tool, "A = \"1\"", "A = \"1\", KEY = \"s\"", 1), newer, tool, "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@2.0.0\"]\nenv = { A = \"2\", KEY = \"s\" }\nenv_vars = [\"T\"]"},
+		"env value changed":    {strings.Replace(tool, "A = \"1\"", "A = \"mine\"", 1), newer, tool, "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@2.0.0\"]\nenv = { A = \"mine\" }\nenv_vars = [\"T\"]"},
+		"one env var goes":     {strings.Replace(tool, "A = \"1\"", "A = \"1\", KEY = \"s\"", 1), "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]", tool, "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]\nenv = { KEY = \"s\" }"},
 		"env_vars added":       {strings.Replace(tool, "[\"T\"]", "[\"MINE\", \"T\"]", 1), strings.Replace(tool, "[\"T\"]", "[\"T2\"]", 1), tool, strings.Replace(tool, "[\"T\"]", "[\"MINE\", \"T2\"]", 1)},
-		"env as dotted keys":   {"[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@1.0.0\"]\nenv.KEY = \"s\"\nenv.B = \"2\"", newer, "[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@1.0.0\"]", "[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@2.0.0\"]\nenv = { A = \"2\", KEY = \"s\", B = \"2\" }\nenv_vars = [\"T\"]"},
-		"our env as a table":   {"[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@1.0.0\"]\nenv_vars = [\"T\"]\n\n[mcp_servers.tool.env]\nA = \"1\"", newer, tool, newer},
-		"their env as a table": {"[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@1.0.0\"]\nenv_vars = [\"T\"]\n\n[mcp_servers.tool.env]\nA = \"9\"", newer, tool, "[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@2.0.0\"]\nenv_vars = [\"T\"]\nenv = { A = \"9\" }"},
-		"env we no longer set": {tool, "[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@1.0.0\"]", tool, "[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@1.0.0\"]"},
+		"env as dotted keys":   {"[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]\nenv.KEY = \"s\"\nenv.B = \"2\"", newer, "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]", "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@2.0.0\"]\nenv = { A = \"2\", KEY = \"s\", B = \"2\" }\nenv_vars = [\"T\"]"},
+		"our env as a table":   {"[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]\nenv_vars = [\"T\"]\n\n[mcp_servers.tool.env]\nA = \"1\"", newer, tool, newer},
+		"their env as a table": {"[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]\nenv_vars = [\"T\"]\n\n[mcp_servers.tool.env]\nA = \"9\"", newer, tool, "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@2.0.0\"]\nenv_vars = [\"T\"]\nenv = { A = \"9\" }"},
+		"env we no longer set": {tool, "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]", tool, "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]"},
 		"local to remote":      {tool + "\nenabled = false\ncwd = \"/x\"\n\n[mcp_servers.tool.tools.a]\napproval_mode = \"approve\"", remote, tool, remote + "\nenabled = false"},
-		"local to remote, env": {"[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@1.0.0\"]\n\n[mcp_servers.tool.env]\nK = \"s\"", remote, "[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@1.0.0\"]", remote},
+		"local to remote, env": {"[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]\n\n[mcp_servers.tool.env]\nK = \"s\"", remote, "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]", remote},
 		"remote to local":      {api + "\nbearer_token_env_var = \"T\"\nrequired = true\n\n[mcp_servers.api.env_http_headers]\nK = \"s\"", "[mcp_servers.api]\ncommand = \"a\"", api, "[mcp_servers.api]\ncommand = \"a\"\nrequired = true"},
 		"header helper":        {api + "\nhttp_headers_helper = \"/usr/local/bin/tok\"\nsome_new_key = 1", "[mcp_servers.api]\ncommand = \"a\"", api, "[mcp_servers.api]\ncommand = \"a\""},
 		"leftover env table":   {"[mcp_servers.tool.env]\nK = \"s\"\n\n[mcp_servers.tool.tools.a]\napproval_mode = \"approve\"", remote, remote, remote},
@@ -391,14 +391,14 @@ func TestSet_KeepsWhatTheUserAddedToOurServer(t *testing.T) {
 				if strings.Contains(c.in, "servers.api") {
 					id = "api"
 				}
-				res, err := Set(doc, map[string]string{id: c.now}, map[string]string{id: c.was})
+				res, err := Set(doc, map[string]string{id: c.now}, map[string]string{id: c.was}, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
 				if got, want := serversIn(t, res.Content)[id], serversIn(t, c.want)[id]; !reflect.DeepEqual(got, want) {
 					t.Errorf("got  %v\nwant %v\n%s", got, want, res.Content)
 				}
-				again, err := Set(res.Content, map[string]string{id: c.now}, map[string]string{id: c.now})
+				again, err := Set(res.Content, map[string]string{id: c.now}, map[string]string{id: c.now}, nil)
 				if err != nil || again.Content != res.Content {
 					t.Errorf("a second run changes the file (%v):\n%s\nfirst:\n%s", err, again.Content, res.Content)
 				}
@@ -462,7 +462,7 @@ func TestSet_CommentsOfTheUserStayWhenAValueIsMerged(t *testing.T) {
 		"table":       "[mcp_servers.tool]\ncommand = \"t\"\nenv_vars = [\"T\"]\n\n[mcp_servers.tool.env]\nA = \"1\"\n# note one\nMINE = \"#x\" # note two # more",
 	} {
 		t.Run(name, func(t *testing.T) {
-			res, err := Set(begin+table+"\n"+end, map[string]string{"tool": now}, map[string]string{"tool": wrote})
+			res, err := Set(begin+table+"\n"+end, map[string]string{"tool": now}, map[string]string{"tool": wrote}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -471,7 +471,7 @@ func TestSet_CommentsOfTheUserStayWhenAValueIsMerged(t *testing.T) {
 					t.Errorf("%q is not there once:\n%s", note, res.Content)
 				}
 			}
-			again, err := Set(res.Content, map[string]string{"tool": now}, map[string]string{"tool": now})
+			again, err := Set(res.Content, map[string]string{"tool": now}, map[string]string{"tool": now}, nil)
 			if err != nil || again.Content != res.Content {
 				t.Errorf("a second run changes it (%v):\n%s", err, again.Content)
 			}
@@ -495,11 +495,11 @@ func TestSet_AServerInTheBlockThatSquadAIDidNotWriteIsTheUsers(t *testing.T) {
 		"no record":     {"squadai": squadai, "context7": ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			res, err := Set(doc, both(), was)
+			res, err := Set(doc, both(), was, nil)
 			if err != nil || !slices.Equal(res.Kept, []string{"context7"}) || !strings.Contains(res.Content, mine) {
 				t.Errorf("err = %v, kept %v:\n%s", err, res.Kept, res.Content)
 			}
-			gone, err := Set(res.Content, nil, both())
+			gone, err := Set(res.Content, nil, both(), nil)
 			if err != nil || strings.TrimSpace(gone.Content) != mine {
 				t.Errorf("after removal (%v):\n%s", err, gone.Content)
 			}
@@ -540,7 +540,7 @@ func TestSet_RefusesAServerThatStopsCodex(t *testing.T) {
 		"headers on a tool": "[mcp_servers.x]\ncommand = \"c\"\nhttp_headers = { A = \"1\" }",
 	} {
 		t.Run(name, func(t *testing.T) {
-			if res, err := Set("model = \"x\"\n", map[string]string{"x": table}, nil); err == nil || res.Content != "model = \"x\"\n" {
+			if res, err := Set("model = \"x\"\n", map[string]string{"x": table}, nil, nil); err == nil || res.Content != "model = \"x\"\n" {
 				t.Errorf("err = %v, content:\n%s", err, res.Content)
 			}
 		})

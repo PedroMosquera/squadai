@@ -48,10 +48,15 @@ func (i *Installer) tomlPlan(agent domain.AgentID, path string) (codexconfig.Pla
 		notes = append(notes, fmt.Sprintf("Codex has one %s server for all projects: SquadAI's own one replaces the one that %s set up. Settings that you add to it in %s stay.", name, p.Replaced[name], path))
 	}
 	for _, name := range slices.Sorted(slices.Values(p.Adopted)) {
-		notes = append(notes, fmt.Sprintf("An older version of SquadAI set up the %s server in %s, and did not note for which project. It is now as this project asks, for all projects.", name, path))
+		notes = append(notes, fmt.Sprintf("Another project, or an older version of SquadAI, set up the %s server in %s. It is now as this project asks, for all projects.", name, path))
 	}
 	for _, name := range slices.Sorted(maps.Keys(p.Dropped)) {
-		notes = append(notes, fmt.Sprintf("The %s server starts another way now, so your settings for the earlier one were left out of %s: %s. Add them again if the new one needs them.", name, path, strings.Join(p.Dropped[name], ", ")))
+		settings := strings.Join(p.Dropped[name], ", ")
+		if tables[name] == "" {
+			notes = append(notes, fmt.Sprintf("Codex does not start with settings for a server that it does not have, and there is no %s server in %s. SquadAI took these out: %s.", name, path, settings))
+			continue
+		}
+		notes = append(notes, fmt.Sprintf("The %s server runs something else now, so your settings for the earlier one were left out of %s: %s. Add them again if the new one needs them.", name, path, settings))
 	}
 	return p, notes, err
 }

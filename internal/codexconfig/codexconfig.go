@@ -40,8 +40,8 @@ type Result struct {
 	Content string
 	// Kept are the servers it left out, because the user has one of that name.
 	Kept []string
-	// Dropped are the settings that the user added to a server and that do not go
-	// to the one that takes its place, by server.
+	// Dropped are the settings of the user that it left out, by server: they were
+	// made for a server that runs something else, or for one that is not there.
 	Dropped map[string][]string
 }
 
@@ -49,10 +49,10 @@ type Result struct {
 // complete table. wrote are the tables that SquadAI wrote there before, empty
 // for a name of which only the leftovers may still be there. A server that
 // starts another way is the user's and stays, and so does what they added to one
-// of SquadAI's as long as that is there. When it starts another way now, keys and
-// approvals do not go to the new one. When SquadAI cannot change doc safely, it
-// returns doc and an error that says why.
-func Set(doc string, servers, wrote map[string]string) (Result, error) {
+// of SquadAI's as long as that is there. When it starts another way now, or is one
+// of moved, keys and approvals do not go to the new one. When SquadAI cannot change
+// doc safely, it returns doc and an error that says why.
+func Set(doc string, servers, wrote map[string]string, moved []string) (Result, error) {
 	unchanged := Result{Content: doc}
 	f, err := split(doc)
 	if err != nil {
@@ -90,6 +90,15 @@ func Set(doc string, servers, wrote map[string]string) (Result, error) {
 	}
 
 	var res Result
+	drop := func(name string, settings []string) {
+		if len(settings) == 0 {
+			return
+		}
+		if res.Dropped == nil {
+			res.Dropped = map[string][]string{}
+		}
+		res.Dropped[name] = slices.Sorted(slices.Values(append(res.Dropped[name], settings...)))
+	}
 	own := map[string]*merged{}
 	for _, name := range slices.Sorted(maps.Keys(servers)) {
 		if isTheirs(name) {
@@ -100,19 +109,21 @@ func Set(doc string, servers, wrote map[string]string) (Result, error) {
 		if t, ok := ours[name]; ok {
 			old = &t
 		}
-		if own[name], err = f.merge(name, servers[name], wrote[name], old); err != nil {
+		if own[name], err = f.merge(name, servers[name], wrote[name], old, slices.Contains(moved, name)); err != nil {
 			return unchanged, err
 		}
-		if dropped := own[name].dropped; len(dropped) > 0 {
-			if res.Dropped == nil {
-				res.Dropped = map[string][]string{}
-			}
-			res.Dropped[name] = dropped
-		}
+		drop(name, own[name].dropped)
 	}
 	mayBeOurs := func(name string) bool {
 		_, known := wrote[name]
 		return (known || own[name] != nil) && !isTheirs(name)
+	}
+	for name, table := range wrote {
+		if left, _ := rest[name].(map[string]any); table == "" && own[name] == nil && !isTheirs(name) {
+			for key, value := range left {
+				drop(name, missing(key, value, nil))
+			}
+		}
 	}
 	if res.Content, err = f.rebuild(own, isOurs, mayBeOurs); err != nil {
 		return unchanged, err
@@ -216,7 +227,7 @@ type merged struct {
 // wrote is the user's and stays, unless Codex would refuse it now or it was meant
 // for a server that starts another way. old is the main table of the server, nil
 // when it is new.
-func (f *file) merge(name, now, wrote string, old *table) (*merged, error) {
+func (f *file) merge(name, now, wrote string, old *table, moved bool) (*merged, error) {
 	notes := map[string]string{}
 	if old != nil {
 		for i, k := range old.keys {
@@ -241,7 +252,7 @@ func (f *file) merge(name, now, wrote string, old *table) (*merged, error) {
 	}
 
 	m := &merged{server: map[string]any{}, drop: map[string]bool{}}
-	another := !sameServer(name, in, want)
+	another := moved || !sameServer(name, in, want)
 	for key, value := range in {
 		next := want[key]
 		if !slices.Contains(startKeys, key) {
@@ -278,7 +289,6 @@ func (f *file) merge(name, now, wrote string, old *table) (*merged, error) {
 			m.server[key] = want[key]
 		}
 	}
-	slices.Sort(m.dropped)
 	take := func(key string) string {
 		line := lines[key]
 		delete(lines, key)

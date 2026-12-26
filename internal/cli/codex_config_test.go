@@ -626,6 +626,18 @@ func TestCodexConfig_NamesTheSettingsThatDoNotGoToAnotherServer(t *testing.T) {
 	}
 }
 
+func TestCodexConfig_NamesTheApprovalsThatHaveNoServer(t *testing.T) {
+	path := codexProject(t, "model = \"x\"\n\n# squadai:mcp:start\n# squadai:mcp:end\n\n[mcp_servers.github.tools.create_issue]\napproval_mode = \"approve\"\n")
+	for _, args := range [][]string{{"--dry-run"}, nil} {
+		if out := runApplyOutput(t, args...); !strings.Contains(out, "no github server") || !strings.Contains(out, "tools.create_issue") {
+			t.Errorf("%v: nobody hears about it:\n%s", args, out)
+		}
+	}
+	if strings.Contains(readFile(t, path), "create_issue") {
+		t.Error("Codex does not start with this")
+	}
+}
+
 func TestCodexConfig_SaysWhenItChangesAServerOfAnOlderVersion(t *testing.T) {
 	codexProject(t, "model = \"x\"\n")
 	runApplyOutput(t)
@@ -635,7 +647,7 @@ func TestCodexConfig_SaysWhenItChangesAServerOfAnOlderVersion(t *testing.T) {
 	}
 	changeServers(t, map[string]any{"context7": map[string]any{"enabled": true, "command": []string{"my-context"}}})
 	for _, args := range [][]string{{"--dry-run"}, nil} {
-		if out := runApplyOutput(t, args...); !strings.Contains(out, "older version of SquadAI set up the context7 server") {
+		if out := runApplyOutput(t, args...); !strings.Contains(out, "context7 server in ") {
 			t.Errorf("%v: nobody hears about it:\n%s", args, out)
 		}
 	}
