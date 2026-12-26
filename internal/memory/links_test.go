@@ -145,3 +145,26 @@ func TestIndexes_NeverReadOutsideTheProject(t *testing.T) {
 		})
 	}
 }
+
+func TestPromote_LeavesTheFileBehindALinkedNote(t *testing.T) {
+	project := t.TempDir()
+	doc, note := filepath.Join(project, "shared.md"), filepath.Join(project, "docs", "memory", "_inbox", "n.md")
+	if err := os.MkdirAll(filepath.Dir(note), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(doc, []byte("team doc\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../../shared.md", note); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	if _, err := Promote(project, note, "decisions"); err == nil {
+		t.Error("want a refusal")
+	}
+	if data, err := os.ReadFile(doc); err != nil || string(data) != "team doc\n" {
+		t.Errorf("the file behind the link = %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(project, "docs", "memory", "decisions", "n.md")); !os.IsNotExist(err) {
+		t.Errorf("a copy was made: %v", err)
+	}
+}

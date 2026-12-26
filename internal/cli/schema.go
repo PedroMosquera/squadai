@@ -96,26 +96,42 @@ func RunSchemaExport(args []string, stdout io.Writer) error {
 	return nil
 }
 
-// writeSchema follows no link out of the project for a file in it.
+// writeSchema follows no link out of the project, or out of the folder of dest
+// when that is not in the project.
 func writeSchema(dest string, data []byte) error {
 	project, err := os.Getwd()
 	if err != nil {
 		return fmt.Errorf("resolve working directory: %w", err)
 	}
+	if root := folderAbove(project, func(dir string) bool { _, err := os.Lstat(filepath.Join(dir, ".git")); return err == nil }); root != "" {
+		project = root
+	}
 	path, err := filepath.Abs(dest)
 	if err != nil {
 		return fmt.Errorf("resolve %s: %w", dest, err)
 	}
-	if rel, err := filepath.Rel(project, path); err != nil || !filepath.IsLocal(rel) {
-		project = ""
+	within := folderAbove(filepath.Dir(path), func(dir string) bool { return fileutil.SameFile(dir, project) })
+	if within == "" {
+		within = filepath.Dir(path)
 	}
-	if _, err := fileutil.Target(project, path); err != nil {
+	if _, err := fileutil.Target(within, path); err != nil {
 		return err
 	}
-	if _, err := fileutil.WriteAtomic(project, path, data, 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(within, path, data, 0644); err != nil {
 		return exitcode.ErrPermission(dest, err)
 	}
 	return nil
+}
+
+// folderAbove returns the first of dir and the folders above it that is one, or "".
+func folderAbove(dir string, is func(string) bool) string {
+	for !is(dir) {
+		if filepath.Dir(dir) == dir {
+			return ""
+		}
+		dir = filepath.Dir(dir)
+	}
+	return dir
 }
 
 // buildProjectSchema returns the JSON Schema for .squadai/project.json.

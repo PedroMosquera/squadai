@@ -21,6 +21,9 @@ func Promote(projectDir, inboxPath, category string) (string, error) {
 	if _, err := fileutil.Target(projectDir, srcPath); err != nil {
 		return "", err
 	}
+	if info, err := os.Lstat(srcPath); err == nil && !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is a link or a folder, not a note", inboxPath)
+	}
 	data, err := os.ReadFile(srcPath)
 	if err != nil {
 		return "", fmt.Errorf("read inbox file: %w", err)
