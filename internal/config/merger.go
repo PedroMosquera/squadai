@@ -295,7 +295,7 @@ func Merge(user *domain.UserConfig, project *domain.ProjectConfig, policy *domai
 func usePlainLineEndings(cfg *domain.MergedConfig) {
 	plain := func(texts ...*string) {
 		for _, text := range texts {
-			*text = fileutil.PlainText(*text)
+			*text = fileutil.PlainSource(*text)
 		}
 	}
 	plain(&cfg.Rules.TeamStandards, &cfg.Copilot.CustomContent)

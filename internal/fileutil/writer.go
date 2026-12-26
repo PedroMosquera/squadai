@@ -113,6 +113,10 @@ func PlainText(s string) string {
 	return lineEnding.ReplaceAllString(s, "\n")
 }
 
+// PlainSource is PlainText for a text that SquadAI writes a newline after. A
+// carriage return at its end would become part of that line ending.
+func PlainSource(s string) string { return strings.TrimRight(PlainText(s), "\r") }
+
 // ReadText is os.ReadFile for text that is compared or merged with SquadAI's. It
 // returns PlainText, for which WriteAtomic puts back the line endings of the file.
 // Git checks files out with Windows line endings under core.autocrlf.

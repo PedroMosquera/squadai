@@ -198,10 +198,13 @@ func TestLineEndings_AppendingAPlainLineToAWindowsCheckout(t *testing.T) {
 }
 
 func TestLineEndings_OfTheTextsInTheSetup(t *testing.T) {
-	for name, ending := range map[string]string{"windows": "\r\n", "converted twice": "\r\r\n"} {
+	for name, ending := range map[string]string{"windows": "\r\n", "converted twice": "\r\r\n", "last newline cut": "\r\n"} {
 		t.Run(name, func(t *testing.T) {
 			project := setUpTDD(t)
 			text, description := "a rule"+ending+"and another"+ending, "First"+ending+"second"
+			if name == "last newline cut" {
+				text, description = strings.TrimSuffix(text, "\n"), description+"\r"
+			}
 			writeUserFile(t, filepath.Join(project, ".squadai", "text.md"), text)
 			editProjectConfig(t, project, func(cfg map[string]any) {
 				cfg["skills"] = map[string]any{

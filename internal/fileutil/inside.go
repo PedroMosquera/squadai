@@ -13,7 +13,7 @@ import (
 var ErrNotInside = errors.New("it must be a regular file inside the project, outside .git")
 
 // ReadInside reads path, relative to root, if it is a regular file below root
-// after all links. It never reads .git, where a checkout may keep credentials.
+// after all links, as PlainSource. It never reads .git, where a checkout may keep credentials.
 func ReadInside(root, path string) ([]byte, error) {
 	root, err := filepath.Abs(root)
 	if err != nil {
@@ -32,5 +32,6 @@ func ReadInside(root, path string) ([]byte, error) {
 	if info, err := os.Stat(target); err != nil || !info.Mode().IsRegular() {
 		return nil, ErrNotInside
 	}
-	return ReadText(target)
+	data, err := ReadText(target)
+	return []byte(PlainSource(string(data))), err
 }
