@@ -3,8 +3,10 @@ package cli
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"slices"
 
+	"github.com/PedroMosquera/squadai/internal/cleanup"
 	"github.com/PedroMosquera/squadai/internal/components/mcp"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
@@ -116,6 +118,32 @@ func recordInTheWay(projectDir string) error {
 	return exitcode.ErrPrecondition(
 		fmt.Sprintf("SquadAI must leave %s alone: %s", link, why),
 		"SquadAI records there what it writes, so that remove can take it out. Put a real file or folder in its place.")
+}
+
+// wholeFiles returns the content of each file that actions replace or delete as a
+// whole. A missing file has no entry.
+func wholeFiles(projectDir string, actions []domain.PlannedAction) map[string]string {
+	files := make(map[string]string)
+	for _, a := range actions {
+		if a.Action == domain.ActionSkip || cleanup.WholeFileComponent(projectDir, a.TargetPath) == "" {
+			continue
+		}
+		if data, err := os.ReadFile(a.TargetPath); err == nil {
+			files[a.TargetPath] = string(data)
+		}
+	}
+	return files
+}
+
+func changedFrom(before, now map[string]string) []string {
+	var changed []string
+	for path := range now {
+		if content, was := before[path]; !was || content != now[path] {
+			changed = append(changed, path)
+		}
+	}
+	slices.Sort(changed)
+	return changed
 }
 
 // withConsent returns the actions of plan for what the user agreed to replace.

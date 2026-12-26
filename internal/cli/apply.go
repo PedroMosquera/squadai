@@ -345,6 +345,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	// Pre-apply review: show the user every file change before touching disk.
 	// Skipped when --no-review, --json, or stdout is not a TTY (CI, pipes).
 	if shouldRunReview(noReview, jsonOut) {
+		planned := wholeFiles(projectDir, actions)
 		entries, err := reviewEntries(p, actions, adapters, homeDir, projectDir)
 		if err != nil {
 			return fmt.Errorf("build review preview: %w", err)
@@ -362,6 +363,11 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			if !decision.Confirmed {
 				fmt.Fprintln(stdout, "Apply canceled.")
 				return ErrApplyCanceled
+			}
+			if changed := changedFrom(planned, wholeFiles(projectDir, actions)); len(changed) > 0 {
+				return exitcode.ErrPrecondition(
+					fmt.Sprintf("%s changed while the review was open, so nothing was written", strings.Join(changed, ", ")),
+					"Run 'squadai apply' again to see what it does with the files as they are now.")
 			}
 			applyPolicy = decision.Policy
 			applyPolicy.KeepUserValues = true
