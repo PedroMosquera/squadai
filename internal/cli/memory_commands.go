@@ -44,6 +44,7 @@ Subcommands:
   add "<note>"           Save a note to docs/memory/_inbox/
   search <query>         Search indexed memory notes (--json for JSON output)
   promote <inbox-path>   Move an inbox note to categorized memory with frontmatter
+                         (--category=<folder>, asked for without it)
   reindex                Rebuild the search index from docs/memory/
   gc                     Archive stale unreferenced notes (--older-than=180d, --dry-run)
   status                 Show inbox, total, and indexed counts
@@ -134,27 +135,36 @@ func RunMemorySearch(args []string) error {
 
 // RunMemoryPromote moves an inbox note to a categorized directory.
 func RunMemoryPromote(args []string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("memory promote: inbox path required\nUsage: squadai memory promote <inbox-path>")
+	inboxPath, category := "", ""
+	for _, arg := range joinFlagValues(args, "--category") {
+		value, isCategory := strings.CutPrefix(arg, "--category=")
+		switch {
+		case isCategory && value != "":
+			category = value
+		case strings.HasPrefix(arg, "-") || inboxPath != "":
+			return fmt.Errorf("unexpected argument %q for memory promote", arg)
+		default:
+			inboxPath = arg
+		}
 	}
-
-	inboxPath := args[0]
+	if inboxPath == "" {
+		return fmt.Errorf("memory promote: inbox path required\nUsage: squadai memory promote <inbox-path> [--category=<folder>]")
+	}
 
 	projectDir, err := resolveProjectDir()
 	if err != nil {
 		return fmt.Errorf("resolve working directory: %w", err)
 	}
 
-	// Prompt for category.
-	fmt.Fprint(os.Stdout, "Category [decisions/learnings/incidents/other]: ")
-	reader := bufio.NewReader(os.Stdin)
-	category, err := reader.ReadString('\n')
-	if err != nil {
-		return fmt.Errorf("read category: %w", err)
-	}
-	category = strings.TrimSpace(category)
 	if category == "" {
-		category = "other"
+		fmt.Fprint(os.Stdout, "Category [decisions/learnings/incidents/other]: ")
+		reader := bufio.NewReader(os.Stdin)
+		if category, err = reader.ReadString('\n'); err != nil {
+			return fmt.Errorf("read category: %w", err)
+		}
+		if category = strings.TrimSpace(category); category == "" {
+			category = "other"
+		}
 	}
 
 	newRel, err := memory.Promote(projectDir, inboxPath, category)
@@ -163,7 +173,7 @@ func RunMemoryPromote(args []string) error {
 	}
 
 	fmt.Fprintf(os.Stdout, "Promoted to %s\n", newRel)
-	return nil
+	return RunMemoryReindex(nil)
 }
 
 // RunMemoryReindex rebuilds the search index.

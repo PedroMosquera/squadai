@@ -515,7 +515,7 @@ Error: backup not found: nonexistent
 Remove old backups, keeping the N most recent.
 
 ```sh
-squadai backup prune [--keep=N] [--dry-run] [--json]
+squadai backup prune [--keep=N] [--json]
 ```
 
 Sorts backups by creation time and deletes all but the most recent N. Default retention is 10 backups.
@@ -523,7 +523,7 @@ Sorts backups by creation time and deletes all but the most recent N. Default re
 | Flag | Description |
 |------|-------------|
 | `--keep=N` | Number of backups to retain (default 10) |
-| `--dry-run` | List backups that would be deleted without deleting |
+| `--json` | Output the result as JSON |
 
 **Example:**
 
@@ -535,16 +535,6 @@ Pruned 5 backup(s), kept 3.
   deleted  20260403T140000Z-ghi11111
   deleted  20260404T150000Z-jkl22222
   deleted  20260405T160000Z-mno33333
-```
-
-**Dry run:**
-
-```sh
-$ squadai backup prune --keep=3 --dry-run
-Dry run: would prune 5 backup(s), keep 3.
-  would delete  20260401T120000Z-abc12345
-  would delete  20260402T130000Z-def67890
-  ...
 ```
 
 ---

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/PedroMosquera/squadai/internal/fileutil"
@@ -12,6 +13,9 @@ import (
 // Promote moves a note from _inbox/ to docs/memory/<category>/<filename>,
 // prepending YAML frontmatter. Returns the new relative path.
 func Promote(projectDir, inboxPath, category string) (string, error) {
+	if category != filepath.Base(category) || strings.ContainsAny(category, "\\\n") || strings.HasPrefix(category, ".") || strings.HasPrefix(category, "_") {
+		return "", fmt.Errorf("%q cannot be a category: use the plain name of a folder, such as decisions", category)
+	}
 	// Resolve the source path (may be relative to projectDir).
 	srcPath := inboxPath
 	if !filepath.IsAbs(inboxPath) {
