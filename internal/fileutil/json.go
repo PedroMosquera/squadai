@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 )
 
 const byteOrderMark = "\uFEFF"
@@ -65,7 +66,7 @@ func DecodeJSONObject(data []byte) (map[string]any, error) {
 			doc = map[string]any{}
 		}
 		if kept == nil {
-			kept = repeatedKey(plain)
+			kept = lossy(plain)
 		}
 		return doc, kept.orNil()
 	}
@@ -80,16 +81,24 @@ func DecodeJSONObject(data []byte) (map[string]any, error) {
 	return nil, problem
 }
 
-// repeatedKey finds a key that an object in the valid JSON data has twice. Only
-// the last one is in a map.
-func repeatedKey(data []byte) *JSONProblem {
+// lossy finds what a map cannot hold of the valid JSON data: a key that an
+// object has twice, and characters that are no Unicode text.
+func lossy(data []byte) *JSONProblem {
+	const unknown = "\uFFFD" // what the decoder makes of such a character
 	dec := json.NewDecoder(bytes.NewReader(data))
 	var objects []map[string]bool // nil for a list
 	isKey := false
 	for {
+		from := dec.InputOffset()
 		token, err := dec.Token()
 		if err != nil {
 			return nil
+		}
+		if text, _ := token.(string); strings.Contains(text, unknown) {
+			raw := string(data[from:dec.InputOffset()])
+			if !strings.Contains(raw, unknown) && !strings.Contains(strings.ToLower(raw), `\ufffd`) {
+				return &JSONProblem{Line: lineOf(data, int(dec.InputOffset())), Reason: "has a character that is not in UTF-8, which rewriting the file would lose"}
+			}
 		}
 		last := len(objects) - 1
 		switch key, isText := token.(string); {

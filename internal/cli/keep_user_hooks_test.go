@@ -339,7 +339,7 @@ func TestUserHooks_CommentedFileFailsCIOnlyWhileTheHooksAreMissing(t *testing.T)
 		t.Errorf("verify --ci: %v, want exit code %d", err, exitcode.Drift)
 	}
 	for _, rel := range files {
-		if len(linesWith(report, "[FAIL]", rel, "line 2", "missing from it", "SquadAI's hooks")) != 1 {
+		if len(linesWith(report, "[FAIL]", rel, "line 2", "not as set up", "SquadAI's hooks")) != 1 {
 			t.Errorf("verify --ci does not say that %s lacks the hooks:\n%s", rel, report)
 		}
 	}

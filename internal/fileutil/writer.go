@@ -113,7 +113,7 @@ func ReadText(path string) ([]byte, error) {
 
 func hasWindowsLines(data []byte) bool {
 	n := bytes.Count(data, []byte("\n"))
-	return n > 0 && n == bytes.Count(data, []byte("\r\n"))
+	return n > 0 && n == bytes.Count(data, []byte("\r\n")) && !bytes.Contains(data, []byte("\r\r\n"))
 }
 
 func plainLines(data []byte) []byte { return bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n")) }

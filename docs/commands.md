@@ -293,7 +293,7 @@ Failed checks include a message explaining what's wrong. A tool that the project
 - It exits 2 (`E-301`) when a file on record in `.squadai/managed.json` is damaged or gone and `apply` does not write it here, for example because it belongs to a tool you do not have. Get it back from git
 - A missing brand banner is no drift, because `apply --no-brand` leaves it out
 
-**Files that SquadAI leaves as they are.** A JSON file with a comment, a trailing comma or a key that is there twice is a warning, because apply can never change that and the tools that allow comments still read the file. The warning names what is missing from it, such as a deny rule, a hook or an MCP server. With `--ci` a file that lacks something fails until you add that by hand. A JSON file that no tool can read always fails until you fix it.
+**Files that SquadAI leaves as they are.** A JSON file with a comment, a trailing comma, a key that is there twice or text that is not UTF-8 is a warning, because apply can never change that and the tools that allow comments still read the file. The warning names what is not as set up in it, such as a missing deny rule or an MCP server that you took out of the setup. With `--ci` such a file fails until you change that by hand. A JSON file that no tool can read always fails until you fix it.
 
 **Your own values.** An MCP server in the setup that you have in another way is a warning in `verify` and a failure in `verify --ci`, because a server is a program that runs on every machine. The message names the file, the server and the fields, not the values. `chat.tools.autoApprove` with another value than `false` is a warning in both.
 

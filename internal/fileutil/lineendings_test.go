@@ -42,6 +42,7 @@ func TestWriteAtomic_KeepsWindowsLineEndings(t *testing.T) {
 		{"text with both", "a\r\nb\r\n", "a\r\nc\n", "a\r\nc\r\n", true},
 		{"plain file", "a\nb\n", "a\nc\n", "a\nc\n", true},
 		{"mixed file", "a\r\nb\n", "a\r\nc\n", "a\r\nc\n", true},
+		{"line with one more", "a\r\r\nb\r\n", "a\r\r\nb\r\n", "a\r\r\nb\r\n", false},
 		{"script", "#!/bin/sh\r\na\r\n", "#!/bin/sh\na\n", "#!/bin/sh\na\n", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {

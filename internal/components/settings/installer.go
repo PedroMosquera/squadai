@@ -95,8 +95,11 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 		action.Action, action.Description = domain.ActionCreate, "create settings file with managed keys"
 	}
 	if err != nil {
-		for _, key := range slices.Sorted(maps.Keys(m.doc)) {
-			if !managedKeysMatch(m.existing, map[string]any{key: m.doc[key]}) {
+		for _, key := range slices.Sorted(maps.Keys(m.parts.Values)) {
+			switch {
+			case m.doc[key] == nil && m.existing[key] != nil:
+				action.Unmet = append(action.Unmet, key+managed.NoLongerSetUp)
+			case m.parts.Conflicts[key] != nil || !managedKeysMatch(m.existing, map[string]any{key: m.doc[key]}):
 				action.Unmet = append(action.Unmet, key)
 			}
 		}

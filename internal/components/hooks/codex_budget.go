@@ -81,7 +81,7 @@ func (i *Installer) planCodexBudget(projectDir string) ([]domain.PlannedAction, 
 		if len(desired) == 0 && !MentionsOwned(out) {
 			return nil, nil
 		}
-		return []domain.PlannedAction{leaveAsIs(domain.PlannedAction{ID: codexBudgetActionID, Agent: domain.AgentCodex, TargetPath: path}, err, changed && len(desired) > 0)}, nil
+		return []domain.PlannedAction{leaveAsIs(domain.PlannedAction{ID: codexBudgetActionID, Agent: domain.AgentCodex, TargetPath: path}, err, changed, len(desired) > 0)}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -139,7 +139,7 @@ func (i *Installer) verifyCodexBudget(projectDir string) []domain.VerifyResult {
 	path := CodexHooksPath(projectDir)
 	_, changed, err := i.renderCodexHooks(path)
 	if managed.Unwritable(err) {
-		r.Severity, r.Message = domain.SeverityWarning, leaveAsIs(domain.PlannedAction{TargetPath: path}, err, changed).Description
+		r.Severity, r.Message = domain.SeverityWarning, leaveAsIs(domain.PlannedAction{TargetPath: path}, err, changed, true).Description
 	} else if err != nil || changed {
 		r.Passed, r.Severity = false, domain.SeverityError
 		r.Message = "SquadAI hooks in .codex/hooks.json are missing or out of date"

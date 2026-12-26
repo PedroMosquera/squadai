@@ -11,11 +11,16 @@ import (
 	"github.com/PedroMosquera/squadai/internal/fileutil"
 )
 
-const missingFromFile = "; missing from it: "
+const (
+	differsInFile = "; not as set up: "
+
+	// NoLongerSetUp goes after the name of a part in Unmet that the setup dropped.
+	NoLongerSetUp = " (no longer in the setup)"
+)
 
 // LeaveAsIs turns a into a skip when err, from fileutil.ReadJSONFile, says that
 // the file cannot be written without damage. Description then names the file, the
-// problem and a.Unmet, which the caller fills with what the file lacks.
+// problem and a.Unmet, which the caller fills with what is not as set up.
 func LeaveAsIs(a domain.PlannedAction, err error) domain.PlannedAction {
 	var problem *fileutil.JSONProblem
 	if !errors.As(err, &problem) {
@@ -23,7 +28,7 @@ func LeaveAsIs(a domain.PlannedAction, err error) domain.PlannedAction {
 	}
 	a.Description = fmt.Sprintf("left %s as it is: %v", a.TargetPath, problem)
 	if len(a.Unmet) > 0 && !problem.Broken {
-		a.Description += missingFromFile + strings.Join(a.Unmet, ", ")
+		a.Description += differsInFile + strings.Join(a.Unmet, ", ")
 	}
 	a.Action, a.Mode = domain.ActionSkip, domain.ModeLeftAsIs
 	return a
@@ -56,7 +61,7 @@ func LeftAsIs(actions []domain.PlannedAction) []domain.PlannedAction {
 	var left []domain.PlannedAction
 	same := func(a, b string) bool { return strings.HasPrefix(a, b) || strings.HasPrefix(b, a) }
 	why := func(a domain.PlannedAction) string {
-		reason, _, _ := strings.Cut(a.Description, missingFromFile)
+		reason, _, _ := strings.Cut(a.Description, differsInFile)
 		return reason
 	}
 	for _, a := range actions {
@@ -74,10 +79,10 @@ func LeftAsIs(actions []domain.PlannedAction) []domain.PlannedAction {
 				unmet = append(unmet, u)
 			}
 		}
-		named := strings.Contains(left[i].Description+a.Description, missingFromFile)
+		named := strings.Contains(left[i].Description+a.Description, differsInFile)
 		left[i].Unmet, left[i].Description = unmet, max(why(a), why(left[i]))
 		if named {
-			left[i].Description += missingFromFile + strings.Join(unmet, ", ")
+			left[i].Description += differsInFile + strings.Join(unmet, ", ")
 		}
 	}
 	return left
@@ -104,7 +109,7 @@ func LeftAsIsResults(projectDir string, actions []domain.PlannedAction, strict b
 			r.Message += ". Fix it and run 'squadai apply' again"
 		} else if strict && len(a.Unmet) > 0 {
 			r.Passed, r.Severity = false, domain.SeverityError
-			r.Message += ". Add that by hand, or make room for it and run 'squadai apply'"
+			r.Message += ". Change that by hand, or make room for it and run 'squadai apply'"
 		}
 		results = append(results, r)
 	}

@@ -96,7 +96,7 @@ func TestUserJSON_OneFileSquadAICannotWriteStopsNothingElse(t *testing.T) {
 		for _, path := range jsonFiles {
 			t.Run(name+"/"+path, func(t *testing.T) {
 				userProject(t, allJSONTools, map[string]string{path: tc.content})
-				says := []string{path, tc.line, tc.reason, "missing from it: "}
+				says := []string{path, tc.line, tc.reason, "not as set up: "}
 				if tc.broken {
 					says = says[:3]
 				} else {
@@ -452,5 +452,59 @@ func TestUserSettings_RulesAreCheckedAndNotOnlyTheMark(t *testing.T) {
 				t.Errorf("verify --ci after apply: %v, want exit code %d", err, want)
 			}
 		})
+	}
+}
+
+func TestUnwritableFile_NamesWhatTheSetupDropped(t *testing.T) {
+	newMachineWithEveryTool(t)
+	project := t.TempDir()
+	t.Chdir(project)
+	initAndApply(t, "--methodology=tdd", "--agents=claude-code", "--mcp=context7,github")
+	editProjectConfig(t, project, func(cfg map[string]any) {
+		cfg["components"].(map[string]any)["settings"] = map[string]any{"enabled": true}
+		cfg["adapters"].(map[string]any)["claude-code"].(map[string]any)["settings"] = map[string]any{"sandbox": map[string]any{"enabled": true}}
+	})
+	applyProject(t)
+	for _, name := range []string{".mcp.json", ".claude/settings.json"} {
+		path := filepath.Join(project, filepath.FromSlash(name))
+		writeUserFile(t, path, "// mine\n"+readFile(t, path))
+	}
+	editProjectConfig(t, project, func(cfg map[string]any) {
+		delete(cfg["mcp"].(map[string]any), "github")
+		delete(cfg["adapters"].(map[string]any)["claude-code"].(map[string]any), "settings")
+	})
+	applyProject(t)
+
+	var out bytes.Buffer
+	if err := RunVerify([]string{"--ci"}, &out); err == nil {
+		t.Error("CI passes although a server and a setting that the setup dropped still work")
+	}
+	report := out.String()
+	for file, part := range map[string]string{".mcp.json": "github server (no longer in the setup)", ".claude/settings.json": "sandbox"} {
+		if len(linesWith(report, "[FAIL]", file, part)) != 1 {
+			t.Errorf("want %s named for %s in\n%s", part, file, report)
+		}
+	}
+}
+
+func TestUnwritableFile_NamesTheUsersFieldOnASquadAIServerAsWithoutAComment(t *testing.T) {
+	newMachineWithEveryTool(t)
+	project := t.TempDir()
+	t.Chdir(project)
+	initAndApply(t, "--methodology=tdd", "--agents=claude-code", "--mcp=context7")
+	path := filepath.Join(project, ".mcp.json")
+	doc := jsonObject(t, path)
+	object(object(doc, "mcpServers"), "context7")["env"] = map[string]any{"MY": "1"}
+	data, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeUserFile(t, path, string(data))
+	for _, comment := range []string{"", "// mine\n"} {
+		writeUserFile(t, path, comment+string(data))
+		report, err := runVerifyOutput("--ci")
+		if exitCodeOf(err) != exitcode.Drift || len(linesWith(report, "[FAIL]", ".mcp.json", "context7 server (env.MY)")) != 1 || strings.Contains(report, "missing") {
+			t.Errorf("with %q before it CI says %v\n%s", comment, err, report)
+		}
 	}
 }

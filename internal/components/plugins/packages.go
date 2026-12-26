@@ -202,6 +202,12 @@ func (i *Installer) planPackages(adapter domain.Adapter, projectDir string) ([]d
 				action.Unmet = append(action.Unmet, m.key+" "+entry)
 			}
 		}
+		after, _ := m.doc[m.key].([]any)
+		for _, entry := range current {
+			if name, isText := entry.(string); isText && !slices.Contains(after, entry) {
+				action.Unmet = append(action.Unmet, m.key+" "+name+managed.NoLongerSetUp)
+			}
+		}
 	}
 	return []domain.PlannedAction{managed.LeaveAsIs(action, m.unwritable)}, nil
 }

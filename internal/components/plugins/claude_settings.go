@@ -182,6 +182,12 @@ func (i *Installer) planClaudeSettings(adapter domain.Adapter, projectDir string
 					action.Unmet = append(action.Unmet, key+" "+name)
 				}
 			}
+			after, _ := m.doc[key].(map[string]any)
+			for _, name := range slices.Sorted(maps.Keys(current)) {
+				if after[name] == nil && current[name] != nil {
+					action.Unmet = append(action.Unmet, key+" "+name+managed.NoLongerSetUp)
+				}
+			}
 		}
 	}
 	return []domain.PlannedAction{managed.LeaveAsIs(action, m.unwritable)}, nil

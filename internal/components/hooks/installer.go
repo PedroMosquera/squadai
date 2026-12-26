@@ -54,7 +54,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 		if len(i.desired) == 0 && !MentionsOwned(data) {
 			return nil, nil
 		}
-		return []domain.PlannedAction{leaveAsIs(domain.PlannedAction{ID: actionID, Agent: adapter.ID(), TargetPath: settingsPath}, err, changed && len(i.desired) > 0)}, nil
+		return []domain.PlannedAction{leaveAsIs(domain.PlannedAction{ID: actionID, Agent: adapter.ID(), TargetPath: settingsPath}, err, changed, len(i.desired) > 0)}, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("check hooks installed: %w", err)
@@ -94,10 +94,13 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	}}, nil
 }
 
-func leaveAsIs(action domain.PlannedAction, err error, lacksHooks bool) domain.PlannedAction {
+func leaveAsIs(action domain.PlannedAction, err error, changed, wanted bool) domain.PlannedAction {
 	action.Component = domain.ComponentHooks
-	if lacksHooks {
+	if changed {
 		action.Unmet = []string{"SquadAI's hooks"}
+		if !wanted {
+			action.Unmet[0] += managed.NoLongerSetUp
+		}
 	}
 	return managed.LeaveAsIs(action, err)
 }
@@ -137,7 +140,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 			Passed:    true,
 			Severity:  domain.SeverityWarning,
 			Component: string(domain.ComponentHooks),
-			Message:   leaveAsIs(domain.PlannedAction{TargetPath: path}, err, changed).Description,
+			Message:   leaveAsIs(domain.PlannedAction{TargetPath: path}, err, changed, true).Description,
 		}}, nil
 	}
 	if err != nil {

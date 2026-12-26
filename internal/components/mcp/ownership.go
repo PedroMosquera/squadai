@@ -41,6 +41,7 @@ type keptServer struct {
 	name   string
 	fields []string // where it differs, nil when it is not there
 	whole  bool     // all of it is the user's
+	left   bool     // the setup dropped it, and SquadAI cannot take it out
 }
 
 func (m serverMerge) changed() bool { return !reflect.DeepEqual(m.before, m.doc) }
@@ -51,6 +52,9 @@ func (m serverMerge) unmet() []string {
 		s := k.name + " server"
 		if k.fields != nil {
 			s += " (" + strings.Join(k.fields, ", ") + ")"
+		}
+		if k.left {
+			s += managed.NoLongerSetUp
 		}
 		out = append(out, s)
 	}
@@ -192,7 +196,7 @@ func (i *Installer) mergeServers(agent domain.AgentID, path, projectDir string, 
 			claimed = true
 		default:
 			m.conflicts = append(m.conflicts, fileutil.MergeConflict{Key: serverKey(rootKey, name), UserValue: current[name], IncomingValue: want})
-			m.kept = append(m.kept, keptServer{name, cfg.differences(have, want), true})
+			m.kept = append(m.kept, keptServer{name: name, fields: cfg.differences(have, want), whole: true})
 			continue
 		}
 		if conflict {
@@ -223,6 +227,11 @@ func (i *Installer) mergeServers(agent domain.AgentID, path, projectDir string, 
 				m.kept = append(m.kept, keptServer{name: name})
 			} else if differs := cfg.differences(have, desired[name].(map[string]any)); len(differs) > 0 {
 				m.kept = append(m.kept, keptServer{name: name, fields: differs})
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(current)) {
+			if servers[name] == nil {
+				m.kept = append(m.kept, keptServer{name: name, left: true})
 			}
 		}
 	}
