@@ -221,6 +221,8 @@ func TestSet_LeavesAFileItCannotEditSafely(t *testing.T) {
 		"defined twice by the user": {"[mcp_servers.a]\ncommand = \"x\"\n[mcp_servers.a]\ncommand = \"y\"\n", "line 3"},
 		"servers in one line":       {"mcp_servers = { mine = { command = \"x\" } }\n", "mcp_servers"},
 		"servers of another type":   {"mcp_servers = \"none\"\n", "mcp_servers"},
+		"start marker in a text":    {"notes = \"\"\"first \\\n" + begin + "last\"\"\"\n", "other settings"},
+		"end marker in a text":      {"notes = \"\"\"first \\\n" + end + "last\"\"\"\n", "other settings"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			res, err := Set(c.doc, both(), nil)

@@ -1,6 +1,7 @@
 package codexconfig
 
 import (
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -88,7 +89,15 @@ func split(doc string) (*file, error) {
 	}
 	f.tables[len(f.tables)-1].end = len(f.lines)
 
-	f.findBlock()
+	if f.findBlock() {
+		was, err := read(doc)
+		if err != nil {
+			return nil, err
+		}
+		if is, err := read(strings.Join(f.lines, "")); err != nil || !reflect.DeepEqual(is, was) {
+			return nil, errOtherSettings
+		}
+	}
 	for i := range f.tables {
 		f.tables[i].inBlock = f.tables[i].header > f.open && f.tables[i].header < f.close
 	}
@@ -96,8 +105,9 @@ func split(doc string) (*file, error) {
 }
 
 // findBlock looks for the markers. Without exactly one start with an end after it
-// nobody can say what is SquadAI's, so there is no block. Other markers go.
-func (f *file) findBlock() {
+// nobody can say what is SquadAI's, so there is no block. Other markers go, and
+// it reports whether there were any.
+func (f *file) findBlock() bool {
 	var starts, ends, stray []int
 	start := -1
 	for i, line := range f.lines {
@@ -124,6 +134,7 @@ func (f *file) findBlock() {
 	for _, i := range stray {
 		f.lines[i] = ""
 	}
+	return len(stray) > 0
 }
 
 // hasBlock reports whether there is a block with at least one table in it.
