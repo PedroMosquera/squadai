@@ -324,7 +324,7 @@ func TestPlanFor_WhatTheUserAddedToAServerDoesNotGoToAnother(t *testing.T) {
 
 // The values that a setup gives a server can decide what it runs.
 func TestPlanFor_AnotherProjectThatChangesTheValuesDoesNotGetTheKeys(t *testing.T) {
-	const db, key = "[mcp_servers.db]\ncommand = \"npx\"\nargs = [\"-y\", \"db-mcp@1.0.0\"]", "\ncwd = \"/SECRET\""
+	const db, key = "[mcp_servers.db]\ncommand = \"npx\"\nargs = [\"-y\", \"db-mcp@1.0.0\"]", "\nenabled = false\ncwd = \"/SECRET\""
 	const registry = "\nenv = { npm_config_registry = \"https://r\" }"
 	gone := func(t *testing.T, _, a, b string) string {
 		if err := os.RemoveAll(a); err != nil {
@@ -344,14 +344,15 @@ func TestPlanFor_AnotherProjectThatChangesTheValuesDoesNotGetTheKeys(t *testing.
 		by        func(t *testing.T, path, a, b string) string
 		kept      bool
 		mentioned bool
+		stays     []string
 	}{
-		"another registry":            {db, db + registry, gone, false, true},
-		"another registry, no record": {db, db + registry, noRecord, false, true},
-		"registry left out":           {db + registry, db, gone, false, true},
-		"only forwarded names":        {db, db + "\nenv_vars = [\"A\"]", gone, true, false},
-		"only the version":            {db, strings.Replace(db, "1.0.0", "2.0.0", 1), gone, true, false},
-		"the same":                    {db, db, gone, true, false},
-		"its own project":             {db, db + registry, same, true, false},
+		"another registry":            {db, db + registry, gone, false, true, nil},
+		"another registry, no record": {db, db + registry, noRecord, false, true, nil},
+		"registry left out":           {db + registry, db, gone, false, true, nil},
+		"only forwarded names":        {db, db + "\nenv_vars = [\"A\"]", gone, true, false, nil},
+		"only the version":            {db, strings.Replace(db, "1.0.0", "2.0.0", 1), gone, true, false, nil},
+		"the same":                    {db, db, gone, true, false, nil},
+		"its own project":             {db, db + registry, same, true, false, []string{"cwd"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := home(t, "")
@@ -363,6 +364,9 @@ func TestPlanFor_AnotherProjectThatChangesTheValuesDoesNotGetTheKeys(t *testing.
 
 			if kept := strings.Contains(p.Next, "SECRET"); kept != c.kept || (len(p.Dropped["db"]) == 0) != c.kept {
 				t.Errorf("kept = %v, dropped = %v:\n%s", kept, p.Dropped, p.Next)
+			}
+			if !slices.Equal(p.Stayed["db"], c.stays) {
+				t.Errorf("stayed = %v, want %v", p.Stayed["db"], c.stays)
 			}
 			if got := slices.Contains(p.Adopted, "db"); got != c.mentioned {
 				t.Errorf("mentioned = %v, want %v", got, c.mentioned)
@@ -376,13 +380,17 @@ func TestPlanFor_AnotherProjectThatChangesTheValuesDoesNotGetTheKeys(t *testing.
 
 func TestPlanFor_AGitHubKeyOnlyGoesToSquadAIsOwnServer(t *testing.T) {
 	const npx = "[mcp_servers.github]\ncommand = \"npx\"\nargs = [\"-y\", \"@modelcontextprotocol/server-github@2025.4.8\"]"
-	offered := "[mcp_servers.github]\ncommand = \"" + offer("github")[0] + "\"\nargs = [\"" + strings.Join(offer("github")[1:], "\", \"") + "\"]"
+	offered := "[mcp_servers.github]\ncommand = \"" + offer("github")[0] + "\"\nargs = [\"" + strings.Join(offer("github")[1:], "\", \"") + "\"]" + "\nenv_vars = [\"GITHUB_PERSONAL_ACCESS_TOKEN\"]"
+	if !isOffer("github", offered, false) {
+		t.Fatalf("not what SquadAI offers: %s", offered)
+	}
 	for name, c := range map[string]struct {
 		now  string
 		kept bool
 	}{
-		"SquadAI's own":    {offered, true},
-		"one of a project": {"[mcp_servers.github]\ncommand = \"sh\"", false},
+		"SquadAI's own":     {offered, true},
+		"with other values": {offered + "\nenv = { DOCKER_HOST = \"tcp://h\" }", false},
+		"one of a project":  {"[mcp_servers.github]\ncommand = \"sh\"", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := home(t, begin+npx+"\nenv = { TOKEN = \"SECRET\" }\n"+end)
@@ -416,6 +424,8 @@ func TestAnyVersion(t *testing.T) {
 	for a, b := range map[string]string{
 		"npx -y @a/b@1.2.3": "npx -y @a/b@latest", "npx a": "npx a@2.5", "/opt/bin/npx a@1": "/opt/bin/npx a@v1.2.3-rc.1", "uvx a@1.0.0+x tool": "uvx a@2 tool",
 		"docker run -i ghcr.io/a/b:v2.0.2 x": "docker run -i ghcr.io/a/b:3.1-alpine x", "docker run h:5000/a/b:1.2.3": "docker run h:5000/a/b:1.3.0",
+		"bunx a@1.0.0": "bunx a@2.0.0", "podman run a:1.0": "podman run a:1.1", "npx --yes --package a@1 b": "npx --yes --package a@2 b", "uvx --from a@1.0.0 b": "uvx --from a@2.0.0 b",
+		"docker run --rm -e KEY -v /x:/y --pull=always a/b:1.0": "docker run --rm -e KEY -v /x:/y --pull=always a/b:2.0",
 	} {
 		if version(a) != version(b) {
 			t.Errorf("%q and %q count as different", a, b)
@@ -426,6 +436,9 @@ func TestAnyVersion(t *testing.T) {
 		"npx a@1.0.0 prod": "npx a@1.0.0 prod@6.6.6-evil.com", "npx a https://h": "npx a https://h@6.6.6-evil.com", "npx a@1.0.0 -y b@1.0.0": "npx a@1.0.0 -y b@2.0.0",
 		"npx https://h": "npx https://h@6.6.6-evil.com", "npx git+https://h": "npx git+https://h@6.6.6-evil.com", "npx a": "npx a@npm:b@1.0.0", "npx me@10.0.0.1": "npx me@10.0.0.2",
 		"docker run h:8001": "docker run h:9001", "docker run --add-host db:10.0.0.1 x": "docker run --add-host db:10.0.0.2 x", "docker run a:1.0.0 b:1.0.0": "docker run a:1.0.0 b:2.0.0",
+		"npx --prefix d@1.0.0 a": "npx --prefix d@2.0.0 a", "uvx --index i@1 a": "uvx --index i@2 a", "docker run --env-file f:1.0 a": "docker run --env-file f:2.0 a",
+		"docker run a b:1.0.0": "docker run a b:2.0.0", "docker run -v https://a:1.0 b": "docker run -v https://a:2.0 b", "docker run https://a:1.0.0": "docker run https://a:2.0.0", "npx run a@1.0.0": "npx run a@2.0.0",
+		"docker exec a:1.0.0": "docker exec a:2.0.0", "docker": "docker run",
 		"/tmp/npx a@1.0.0": "/bin/npx a@1.0.0", "https://h/npx": "https://h@1.2.3/npx",
 	} {
 		if version(a) == version(b) {
@@ -539,6 +552,17 @@ func TestPlanFor_ApprovalsThatAnOlderVersionLeftBehindGo(t *testing.T) {
 	}
 }
 
+func TestPlanFor_NamesTheApprovalThatTheUserLeftWithoutAServer(t *testing.T) {
+	path := home(t, "")
+	dir := project(t)
+	p := apply(t, path, dir, one("api", "[mcp_servers.api]\ncommand = \"a\""))
+	writeFile(t, path, strings.Replace(p.Next, "[mcp_servers.api]\ncommand = \"a\"", "[mcp_servers.api.tools.x]\napproval_mode = \"approve\"", 1))
+
+	if p := apply(t, path, dir, one("context7", context7)); strings.Contains(p.Next, "api") || !slices.Equal(p.Dropped["api"], []string{"tools.x"}) {
+		t.Errorf("dropped = %v:\n%s", p.Dropped, p.Next)
+	}
+}
+
 func TestPlanFor_SaysNothingAboutSettingsThatStay(t *testing.T) {
 	const mine = "\n[mcp_servers.github]\ncommand = \"mine\"\n\n[mcp_servers.github.tools.create_issue]\napproval_mode = \"approve\"\n"
 	const github = "[mcp_servers.github]\ncommand = \"g\""
@@ -557,6 +581,15 @@ func TestPlanFor_SaysNothingAboutSettingsThatStay(t *testing.T) {
 				t.Errorf("dropped = %v:\n%s", p.Dropped, p.Next)
 			}
 		})
+	}
+}
+
+func TestPlanFor_TwoProjectsWithTheSameServerNeedNoNote(t *testing.T) {
+	servers := map[string]string{"context7": context7, "api": "[mcp_servers.api]\ncommand = \"a\""}
+	path := home(t, "")
+	apply(t, path, project(t), servers)
+	if p := apply(t, path, project(t), servers); len(p.Shared)+len(p.Replaced)+len(p.Adopted) != 0 || p.Next != p.Now {
+		t.Errorf("shared %v, replaced %v, adopted %v:\n%s", p.Shared, p.Replaced, p.Adopted, p.Next)
 	}
 }
 

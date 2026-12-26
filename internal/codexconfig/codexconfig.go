@@ -43,6 +43,9 @@ type Result struct {
 	// Dropped are the settings of the user that it left out, by server: they were
 	// made for a server that runs something else, or for one that is not there.
 	Dropped map[string][]string
+	// Stayed are the keys and approvals of the user that it left in a server that
+	// has other values now, by server.
+	Stayed map[string][]string
 }
 
 // Set returns doc with exactly servers as SquadAI's servers, each given as its
@@ -89,15 +92,11 @@ func Set(doc string, servers, wrote map[string]string, moved []string) (Result, 
 		return def["command"] != nil || def["url"] != nil
 	}
 
-	var res Result
-	drop := func(name string, settings []string) {
-		if len(settings) == 0 {
-			return
+	res := Result{Dropped: map[string][]string{}, Stayed: map[string][]string{}}
+	note := func(in map[string][]string, name string, settings []string) {
+		if len(settings) > 0 {
+			in[name] = slices.Sorted(slices.Values(append(in[name], settings...)))
 		}
-		if res.Dropped == nil {
-			res.Dropped = map[string][]string{}
-		}
-		res.Dropped[name] = slices.Sorted(slices.Values(append(res.Dropped[name], settings...)))
 	}
 	own := map[string]*merged{}
 	for _, name := range slices.Sorted(maps.Keys(servers)) {
@@ -112,16 +111,18 @@ func Set(doc string, servers, wrote map[string]string, moved []string) (Result, 
 		if own[name], err = f.merge(name, servers[name], wrote[name], old, slices.Contains(moved, name)); err != nil {
 			return unchanged, err
 		}
-		drop(name, own[name].dropped)
+		note(res.Dropped, name, own[name].dropped)
+		note(res.Stayed, name, own[name].stayed)
 	}
 	mayBeOurs := func(name string) bool {
 		_, known := wrote[name]
 		return (known || own[name] != nil) && !isTheirs(name)
 	}
-	for name, table := range wrote {
-		if left, _ := rest[name].(map[string]any); table == "" && own[name] == nil && !isTheirs(name) {
+	for name := range wrote {
+		_, there := ours[name]
+		if left, _ := rest[name].(map[string]any); !there && own[name] == nil && !isTheirs(name) {
 			for key, value := range left {
-				drop(name, missing(key, value, nil))
+				note(res.Dropped, name, missing(key, value, nil))
 			}
 		}
 	}
@@ -219,8 +220,9 @@ type merged struct {
 	server map[string]any
 	// drop are the keys whose text goes, also a table such as [mcp_servers.x.env].
 	drop map[string]bool
-	// dropped names the user's settings that are left out.
-	dropped []string
+	// dropped names the user's settings that are left out, and stayed their keys
+	// and approvals that stay next to new values.
+	dropped, stayed []string
 }
 
 // merge brings the server name up to date. A value that is not the one SquadAI
@@ -252,7 +254,8 @@ func (f *file) merge(name, now, wrote string, old *table, moved bool) (*merged, 
 	}
 
 	m := &merged{server: map[string]any{}, drop: map[string]bool{}}
-	another := moved || !sameServer(name, in, want)
+	another := moved || !sameServer(name, in, now)
+	changed := differs(wrote, now)
 	for key, value := range in {
 		next := want[key]
 		if !slices.Contains(startKeys, key) {
@@ -263,7 +266,11 @@ func (f *file) merge(name, now, wrote string, old *table, moved bool) (*merged, 
 			if stays != nil {
 				next = mergeValue(stays, want[key], was[key])
 			}
-			m.dropped = append(m.dropped, missing(key, mergeValue(value, nil, was[key]), next)...)
+			theirs := mergeValue(value, nil, was[key])
+			m.dropped = append(m.dropped, missing(key, theirs, next)...)
+			if !another && changed && theirs != nil {
+				m.stayed = append(m.stayed, missing(key, theirs, withoutTrust(key, theirs))...)
+			}
 		}
 		if next != nil {
 			m.server[key] = next
@@ -324,10 +331,10 @@ func (f *file) merge(name, now, wrote string, old *table, moved bool) (*merged, 
 	return m, nil
 }
 
-// sameServer reports whether now starts what was does, in any version.
-func sameServer(name string, was, now map[string]any) bool {
-	from, to := anyVersion(startOf(was)), anyVersion(startOf(now))
-	return slices.Equal(from, to) || name == "github" && slices.Equal(from, oldGitHub) && slices.Equal(to, anyVersion(offer(name)))
+// sameServer reports whether the table now starts what was does, in any version.
+func sameServer(name string, was map[string]any, now string) bool {
+	from := anyVersion(startOf(was))
+	return slices.Equal(from, anyVersion(startOf(serverIn(now)))) || name == "github" && slices.Equal(from, oldGitHub) && isOffer(name, now, false)
 }
 
 // withoutTrust returns the part of a setting of the user that may go to a server

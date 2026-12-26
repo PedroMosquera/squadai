@@ -624,6 +624,17 @@ func TestCodexConfig_NamesTheSettingsThatDoNotGoToAnotherServer(t *testing.T) {
 	if api := codexServers(t, path)["api"]; api["url"] != "https://two" || api["bearer_token"] != nil {
 		t.Errorf("api = %v", api)
 	}
+
+	writeUserFile(t, path, strings.Replace(readFile(t, path), "url = \"https://two\"", "url = \"https://two\"\nbearer_token = \"SECRET\"", 1))
+	changeServers(t, map[string]any{"api": map[string]any{"enabled": true, "type": "remote", "url": "https://two", "headers": map[string]string{"X": "1"}}})
+	for _, args := range [][]string{{"--dry-run"}, nil} {
+		if out := runApplyOutput(t, args...); !strings.Contains(out, "settings for it stay") || !strings.Contains(out, "bearer_token") || strings.Contains(out, "SECRET") {
+			t.Errorf("%v: nobody hears that the key stays:\n%s", args, out)
+		}
+	}
+	if api := codexServers(t, path)["api"]; api["bearer_token"] != "SECRET" {
+		t.Errorf("api = %v", api)
+	}
 }
 
 func TestCodexConfig_NamesTheApprovalsThatHaveNoServer(t *testing.T) {

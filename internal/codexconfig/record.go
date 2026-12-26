@@ -41,6 +41,9 @@ type Plan struct {
 	Replaced map[string]string
 	// Dropped are the settings of the user that Next leaves out, by server.
 	Dropped map[string][]string
+	// Stayed are the keys and approvals of the user that stay although this project
+	// gives its server other values now.
+	Stayed map[string][]string
 	// Adopted are the servers that this project changes although it did not set them
 	// up: a project that is gone did, or an older version, which kept no record.
 	Adopted []string
@@ -93,7 +96,7 @@ func (p Plan) fill(servers map[string]string) (Plan, error) {
 		p.Problem = err
 		return p, nil
 	}
-	p.Next, p.Dropped = res.Content, res.Dropped
+	p.Next, p.Dropped, p.Stayed = res.Content, res.Dropped, res.Stayed
 	p.Adopted = slices.DeleteFunc(p.Adopted, func(name string) bool { return slices.Contains(res.Kept, name) })
 	for _, name := range res.Kept {
 		if _, mine := servers[name]; mine {
@@ -438,32 +441,55 @@ func startOf(server map[string]any) []string {
 	return out
 }
 
-// A version counts only in the name of a package or image that one of these runs. In
-// other places it can be an address: https://h@1.2.3-x.org is the host 1.2.3-x.org.
+// runner is a program that downloads the package or image that it runs.
+type runner struct {
+	// name is what the package looks like, with its version at the end.
+	name *regexp.Regexp
+	// first is the word in front of the package, if there has to be one.
+	first string
+	// options may stand right in front of the package. What follows another
+	// option can be its value.
+	options []string
+}
+
+// A version counts only in the name of the package. In other places it can be an
+// address: https://h@1.2.3-x.org is the host 1.2.3-x.org.
 var (
-	packageRunners = []string{"npx", "bunx", "uvx"}
-	imageRunners   = []string{"docker", "podman"}
-	packageVersion = regexp.MustCompile(`^((?:@[\w.-]+/)?[\w.-]+)@(?:latest|v?\d+(?:\.\d+){0,2}(?:[-+][\w.+-]+)?)$`)
-	imageVersion   = regexp.MustCompile(`^([\w.-]+(?::\d+)?(?:/[\w.-]+)*):(?:latest|v?\d+(?:\.\d+){1,2}(?:-[\w.-]+)?)$`)
+	npm = runner{
+		name:    regexp.MustCompile(`^((?:@[\w.-]+/)?[\w.-]+)@(?:latest|v?\d+(?:\.\d+){0,2}(?:[-+][\w.+-]+)?)$`),
+		options: []string{"-y", "--yes", "-p", "--package", "--from"},
+	}
+	docker = runner{
+		name:    regexp.MustCompile(`^([\w.-]+(?::\d+)?(?:/[\w.-]+)*):(?:latest|v?\d+(?:\.\d+){1,2}(?:-[\w.-]+)?)$`),
+		first:   "run",
+		options: []string{"-i", "-t", "-it", "--interactive", "--tty", "--rm", "--init"},
+	}
+	runners = map[string]runner{"npx": npm, "bunx": npm, "uvx": npm, "docker": docker, "podman": docker}
 )
 
 // anyVersion returns start without the version of the package that it runs.
 func anyVersion(start []string) []string {
-	if len(start) == 0 {
-		return nil
-	}
 	out := slices.Clone(start)
-	runner := filepath.Base(start[0])
-	for i, arg := range start {
-		switch {
-		case i == 0 || strings.HasPrefix(arg, "-"):
-		case slices.Contains(packageRunners, runner):
-			out[i] = packageVersion.ReplaceAllString(arg, "$1")
-			return out
-		case slices.Contains(imageRunners, runner) && imageVersion.MatchString(arg):
-			out[i] = imageVersion.ReplaceAllString(arg, "$1")
-			return out
+	if len(out) < 2 {
+		return out
+	}
+	r, ok := runners[filepath.Base(out[0])]
+	args := out[1:]
+	if r.first != "" {
+		ok, args = ok && args[0] == r.first, args[1:]
+	}
+	if !ok {
+		return out
+	}
+	for i, arg := range args {
+		if strings.HasPrefix(arg, "-") {
+			continue
 		}
+		if i > 0 && strings.HasPrefix(args[i-1], "-") && !strings.Contains(args[i-1], "=") && !slices.Contains(r.options, args[i-1]) {
+			continue
+		}
+		args[i] = r.name.ReplaceAllString(arg, "$1")
+		break
 	}
 	return out
 }

@@ -50,6 +50,9 @@ func (i *Installer) tomlPlan(agent domain.AgentID, path string) (codexconfig.Pla
 	for _, name := range slices.Sorted(slices.Values(p.Adopted)) {
 		notes = append(notes, fmt.Sprintf("Another project, or an older version of SquadAI, set up the %s server in %s. It is now as this project asks, for all projects.", name, path))
 	}
+	for _, name := range slices.Sorted(maps.Keys(p.Stayed)) {
+		notes = append(notes, fmt.Sprintf("This project gives the %s server other values now. Your settings for it stay in %s: %s.", name, path, strings.Join(p.Stayed[name], ", ")))
+	}
 	for _, name := range slices.Sorted(maps.Keys(p.Dropped)) {
 		settings := strings.Join(p.Dropped[name], ", ")
 		if tables[name] == "" {
