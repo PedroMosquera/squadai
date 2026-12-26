@@ -349,18 +349,19 @@ func (p *Plan) asked(name string) bool {
 	return false
 }
 
-// differs reports whether two definitions of a server differ in more than the version
-// of the package. The names of forwarded variables do not count: older versions did
-// not write them, and their values are the user's.
+// differs reports whether two definitions of a server start something else or have
+// other settings.
 func differs(a, b string) bool {
-	was, is := serverIn(a), serverIn(b)
-	if !slices.Equal(anyVersion(startOf(was)), anyVersion(startOf(is))) {
-		return true
-	}
-	for _, server := range []map[string]any{was, is} {
-		maps.DeleteFunc(server, func(key string, _ any) bool { return key == "env_vars" || slices.Contains(startKeys, key) })
-	}
-	return !reflect.DeepEqual(was, is)
+	return !slices.Equal(startOf(serverIn(a)), startOf(serverIn(b))) || !reflect.DeepEqual(settingsOf(a), settingsOf(b))
+}
+
+// settingsOf returns what table has next to the command. The names of forwarded
+// variables do not count: older versions did not write them, and their values are
+// the user's.
+func settingsOf(table string) map[string]any {
+	server := serverIn(table)
+	maps.DeleteFunc(server, func(key string, _ any) bool { return key == "env_vars" || slices.Contains(startKeys, key) })
+	return server
 }
 
 // common returns t with what starts the server, and of its other values the parts

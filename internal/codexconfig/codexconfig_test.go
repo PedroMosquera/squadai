@@ -122,22 +122,27 @@ func TestSet_KeepsWhatCodexWroteIntoTheBlock(t *testing.T) {
 }
 
 func TestSet_ToolApprovalLivesAndGoesWithItsServer(t *testing.T) {
+	older := strings.Replace(context7, "4.3.0", "4.2.0", 1)
 	approval := "[mcp_servers.context7.tools.query-docs]\napproval_mode = \"approve\""
 	for name, doc := range map[string]string{
-		"in the block":     begin + context7 + "\n\n" + approval + "\n\n" + squadai + "\n" + end,
-		"after the block":  begin + context7 + "\n\n" + squadai + "\n" + end + "\n" + approval + "\n",
-		"before the block": approval + "\n\n" + begin + context7 + "\n\n" + squadai + "\n" + end,
+		"in the block":     begin + older + "\n\n" + approval + "\n\n" + squadai + "\n" + end,
+		"after the block":  begin + older + "\n\n" + squadai + "\n" + end + "\n" + approval + "\n",
+		"before the block": approval + "\n\n" + begin + older + "\n\n" + squadai + "\n" + end,
 	} {
 		t.Run(name, func(t *testing.T) {
-			updated := both()
-			updated["context7"] = strings.Replace(context7, "4.3.0", "5.0.0", 1)
-			res := set(t, doc, updated, "context7", "squadai")
+			res, err := Set(doc, both(), map[string]string{"context7": older, "squadai": squadai}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
 			c7, _ := serversIn(t, res.Content)["context7"].(map[string]any)
-			if c7["tools"] == nil || !strings.Contains(res.Content, "5.0.0") {
+			if c7["tools"] == nil || !strings.Contains(res.Content, "4.3.0") {
 				t.Errorf("the approval is gone or the server is old:\n%s", res.Content)
 			}
 
-			res = set(t, doc, map[string]string{"squadai": squadai}, "context7", "squadai")
+			res, err = Set(doc, map[string]string{"squadai": squadai}, map[string]string{"context7": older, "squadai": squadai}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if got := slices.Sorted(maps.Keys(serversIn(t, res.Content))); !slices.Equal(got, []string{"squadai"}) {
 				t.Errorf("servers after dropping context7: %v\n%s", got, res.Content)
 			}
@@ -365,16 +370,17 @@ func TestSet_KeepsWhatTheUserAddedToOurServer(t *testing.T) {
 	const api = "[mcp_servers.api]\nurl = \"https://a.b\"\nhttp_headers = { X = \"1\" }"
 	const tool = "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]\nenv = { A = \"1\" }\nenv_vars = [\"T\"]"
 	remote := "[mcp_servers.tool]\nurl = \"https://t\""
-	newer := strings.NewReplacer("1.0.0", "2.0.0", "A = \"1\"", "A = \"2\"").Replace(tool)
+	newer := strings.Replace(tool, "A = \"1\"", "A = \"2\"", 1)
 	for name, c := range map[string]struct{ in, now, was, want string }{
 		"key of its own":       {tool + "\ncwd = \"/x\"", newer, tool, newer + "\ncwd = \"/x\""},
-		"env changed":          {strings.Replace(tool, "A = \"1\"", "A = \"1\", KEY = \"s\"", 1), newer, tool, "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@2.0.0\"]\nenv = { A = \"2\", KEY = \"s\" }\nenv_vars = [\"T\"]"},
-		"env value changed":    {strings.Replace(tool, "A = \"1\"", "A = \"mine\"", 1), newer, tool, "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@2.0.0\"]\nenv = { A = \"mine\" }\nenv_vars = [\"T\"]"},
+		"another version":      {tool + "\nenabled = false\ncwd = \"/x\"", strings.Replace(tool, "1.0.0", "2.0.0", 1), tool, strings.Replace(tool, "1.0.0", "2.0.0", 1) + "\nenabled = false"},
+		"env changed":          {strings.Replace(tool, "A = \"1\"", "A = \"1\", KEY = \"s\"", 1), newer, tool, "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]\nenv = { A = \"2\", KEY = \"s\" }\nenv_vars = [\"T\"]"},
+		"env value changed":    {strings.Replace(tool, "A = \"1\"", "A = \"mine\"", 1), newer, tool, "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]\nenv = { A = \"mine\" }\nenv_vars = [\"T\"]"},
 		"one env var goes":     {strings.Replace(tool, "A = \"1\"", "A = \"1\", KEY = \"s\"", 1), "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]", tool, "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]\nenv = { KEY = \"s\" }"},
 		"env_vars added":       {strings.Replace(tool, "[\"T\"]", "[\"MINE\", \"T\"]", 1), strings.Replace(tool, "[\"T\"]", "[\"T2\"]", 1), tool, strings.Replace(tool, "[\"T\"]", "[\"MINE\", \"T2\"]", 1)},
-		"env as dotted keys":   {"[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]\nenv.KEY = \"s\"\nenv.B = \"2\"", newer, "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]", "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@2.0.0\"]\nenv = { A = \"2\", KEY = \"s\", B = \"2\" }\nenv_vars = [\"T\"]"},
+		"env as dotted keys":   {"[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]\nenv.KEY = \"s\"\nenv.B = \"2\"", newer, "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]", "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]\nenv = { A = \"2\", KEY = \"s\", B = \"2\" }\nenv_vars = [\"T\"]"},
 		"our env as a table":   {"[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]\nenv_vars = [\"T\"]\n\n[mcp_servers.tool.env]\nA = \"1\"", newer, tool, newer},
-		"their env as a table": {"[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]\nenv_vars = [\"T\"]\n\n[mcp_servers.tool.env]\nA = \"9\"", newer, tool, "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@2.0.0\"]\nenv_vars = [\"T\"]\nenv = { A = \"9\" }"},
+		"their env as a table": {"[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]\nenv_vars = [\"T\"]\n\n[mcp_servers.tool.env]\nA = \"9\"", newer, tool, "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]\nenv_vars = [\"T\"]\nenv = { A = \"9\" }"},
 		"env we no longer set": {tool, "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]", tool, "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]"},
 		"local to remote":      {tool + "\nenabled = false\ncwd = \"/x\"\n\n[mcp_servers.tool.tools.a]\napproval_mode = \"approve\"", remote, tool, remote + "\nenabled = false"},
 		"local to remote, env": {"[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]\n\n[mcp_servers.tool.env]\nK = \"s\"", remote, "[mcp_servers.tool]\ncommand = \"npx\"\nargs = [\"x@1.0.0\"]", remote},

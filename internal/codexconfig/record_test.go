@@ -1,6 +1,7 @@
 package codexconfig
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -294,7 +295,9 @@ func TestPlanFor_WhatTheUserAddedToAServerDoesNotGoToAnother(t *testing.T) {
 		"env, now remote":        {local, "\nenv = { TOKEN = \"SECRET\" }", otherRemote, []string{"env.TOKEN"}},
 		"every tool":             {local, "\ndefault_tools_approval_mode = \"approve\"", otherLocal, []string{"default_tools_approval_mode"}},
 		"one tool":               {local, tools, otherLocal, []string{"tools.drop"}},
-		"only the version":       {local, "\nenv = { TOKEN = \"SECRET\" }" + tools, strings.Replace(local, "1.0.0", "1.1.0", 1), nil},
+		"nothing":                {local, "\nenv = { TOKEN = \"SECRET\" }" + tools, local, nil},
+		"another version":        {local, "\nenv = { TOKEN = \"SECRET\" }" + tools, strings.Replace(local, "1.0.0", "1.1.0", 1), []string{"env.TOKEN", "tools.drop"}},
+		"a file like a version":  {local, "\nenv = { TOKEN = \"SECRET\" }", strings.Replace(local, "1.0.0", "1.0.0-x.tgz", 1), []string{"env.TOKEN"}},
 		"another machine":        {ssh, "\nenv = { TOKEN = \"SECRET\" }", strings.Replace(ssh, "10.0.0.1", "99.1.1.1", 1), []string{"env.TOKEN"}},
 		"another port":           {proxy, "\nenv = { TOKEN = \"SECRET\" }", strings.Replace(proxy, "8001", "9001", 1), []string{"env.TOKEN"}},
 	} {
@@ -350,7 +353,7 @@ func TestPlanFor_AnotherProjectThatChangesTheValuesDoesNotGetTheKeys(t *testing.
 		"another registry, no record": {db, db + registry, noRecord, false, true, nil},
 		"registry left out":           {db + registry, db, gone, false, true, nil},
 		"only forwarded names":        {db, db + "\nenv_vars = [\"A\"]", gone, true, false, nil},
-		"only the version":            {db, strings.Replace(db, "1.0.0", "2.0.0", 1), gone, true, false, nil},
+		"another version":             {db, strings.Replace(db, "1.0.0", "2.0.0", 1), gone, false, true, nil},
 		"the same":                    {db, db, gone, true, false, nil},
 		"its own project":             {db, db + registry, same, true, false, []string{"cwd"}},
 	} {
@@ -490,7 +493,7 @@ func TestPlanFor_SaysWhenItChangesAServerOfAnOlderVersion(t *testing.T) {
 		says  bool
 	}{
 		"the same":        {context7, false},
-		"another version": {olderContext, false},
+		"another version": {olderContext, true},
 		"forwarded names": {context7 + "\nenv_vars = [\"KEY\"]", false},
 		"more env":        {context7 + env, true},
 		"another command": {ownContext, true},
@@ -614,6 +617,45 @@ func TestPlanFor_TwoProjectsWithTheSameServerNeedNoNote(t *testing.T) {
 	apply(t, path, project(t), servers)
 	if p := apply(t, path, project(t), servers); len(p.Shared)+len(p.Replaced)+len(p.Adopted) != 0 || p.Next != p.Now {
 		t.Errorf("shared %v, replaced %v, adopted %v:\n%s", p.Shared, p.Replaced, p.Adopted, p.Next)
+	}
+}
+
+func TestPlanFor_SettingsStayOnlyWhenSquadAIItselfUpdatesItsServer(t *testing.T) {
+	table := func(name string, start []string, env []string) string {
+		out := fmt.Sprintf("[mcp_servers.%s]\ncommand = %q\nargs = [\"%s\"]", name, start[0], strings.Join(start[1:], "\", \""))
+		if len(env) > 0 {
+			out += "\nenv_vars = [\"" + strings.Join(env, "\", \"") + "\"]"
+		}
+		return out
+	}
+	for _, s := range domain.DefaultMCPCatalog() {
+		start := offer(s.Name)
+		if len(start) < 2 || s.Name == "squadai" {
+			continue
+		}
+		older := slices.Clone(start)
+		for i, arg := range anyVersion(start) {
+			if arg != start[i] {
+				older[i] = arg + start[i][len(arg):len(arg)+1] + "0.0.1"
+			}
+		}
+		offered, earlier := table(s.Name, start, s.RequiredEnvVars), table(s.Name, older, s.RequiredEnvVars)
+		for name, c := range map[string]struct {
+			was, now string
+			kept     bool
+		}{"to SquadAI's own": {earlier, offered, true}, "away from it": {offered, earlier, false}} {
+			t.Run(s.Name+", "+name, func(t *testing.T) {
+				path := home(t, "")
+				dir := project(t)
+				p := apply(t, path, dir, one(s.Name, c.was))
+				writeFile(t, path, strings.Replace(p.Next, c.was, c.was+"\ncwd = \"/mine\"", 1))
+
+				p = apply(t, path, dir, one(s.Name, c.now))
+				if strings.Contains(p.Next, "/mine") != c.kept || (len(p.Dropped) == 0) != c.kept || len(p.Stayed)+len(p.Adopted) != 0 {
+					t.Errorf("kept should be %v, dropped %v, stayed %v, adopted %v:\n%s", c.kept, p.Dropped, p.Stayed, p.Adopted, p.Next)
+				}
+			})
+		}
 	}
 }
 
