@@ -10,18 +10,21 @@ import (
 type settingsRecord struct {
 	// Wrote holds the parts it wrote, with their values.
 	Wrote any `json:"wrote,omitempty"`
-	// Found holds the parts that the setup asks for and the file had already,
-	// or that an older version may have written.
+	// Found holds the parts that the setup asks for and the file had already.
 	Found any `json:"found,omitempty"`
+	// Older holds such rules from the first run after an upgrade. Up to 0.11.0
+	// the record does not tell the setup's from the user's, so the setup can add
+	// to them, but a change needs consent and a removal leaves them.
+	Older any `json:"older,omitempty"`
 	// Mixed keys hold something the user would miss. They are not written to
 	// managed_keys, because versions up to 0.11.0 replace those as a whole.
 	Mixed bool `json:"mixed,omitempty"`
 }
 
-func (r settingsRecord) ours() bool { return r.Wrote != nil || r.Found != nil }
+func (r settingsRecord) ours() bool { return r.Wrote != nil || r.Found != nil || r.Older != nil }
 
-func (r settingsRecord) parts(key string) (wrote, found []part) {
-	return partsOf(key, r.Wrote), partsOf(key, r.Found)
+func (r settingsRecord) parts(key string) (wrote, found, older []part) {
+	return partsOf(key, r.Wrote), partsOf(key, r.Found), partsOf(key, r.Older)
 }
 
 type SettingsOptions struct {
@@ -55,6 +58,12 @@ type SettingsMerge struct {
 // Wrote returns the parts of key that are the settings component's own.
 func (m SettingsMerge) Wrote(key string) any { return m.records[key].Wrote }
 
+// Shared returns the parts of key that the setup asks for and that can be the user's.
+func (m SettingsMerge) Shared(key string) any {
+	_, found, older := m.records[key].parts(key)
+	return valueOf(key, slices.Concat(found, older))
+}
+
 // MergeSettings merges the values that the setup declares into have, part by
 // part, and takes out those it no longer declares. What the user added stays.
 // So does a part that the user changed when its key is one of yielding, or when
@@ -80,9 +89,9 @@ func MergeSettings(projectRoot, configFile string, yielding []string, want, have
 }
 
 func (m *SettingsMerge) merge(key string, want, have any, entry managedFileEntry, record settingsRecord, onRecord, firm bool, opts SettingsOptions) {
-	forms := inOneForm(key, want, have, record.Wrote, record.Found)
+	forms := inOneForm(key, want, have, record.Wrote, record.Found, record.Older)
 	inFile := have
-	want, have, record.Wrote, record.Found = forms[0], forms[1], forms[2], forms[3]
+	want, have, record.Wrote, record.Found, record.Older = forms[0], forms[1], forms[2], forms[3], forms[4]
 	doc := map[string]any{key: clone(have)}
 	if have == nil {
 		delete(doc, key)
@@ -98,8 +107,11 @@ func (m *SettingsMerge) merge(key string, want, have any, entry managedFileEntry
 		return opts.Elsewhere != nil && p.kind != element && opts.Elsewhere(text)
 	}
 
-	wroteParts, foundParts := record.parts(key)
-	recorded := make(map[string]any)
+	wroteParts, foundParts, olderParts := record.parts(key)
+	recorded, fromOlder := make(map[string]any), make(map[string]bool)
+	for _, p := range olderParts {
+		fromOlder[p.id] = true
+	}
 	for _, p := range wroteParts {
 		recorded[p.id] = p.value
 	}
@@ -123,15 +135,39 @@ func (m *SettingsMerge) merge(key string, want, have any, entry managedFileEntry
 	}
 	paths, _ = entry.recorded(key, doc[key])
 
-	// A new rule can weaken those that the user had first, wherever it goes.
+	for _, p := range wanted {
+		if current, state := p.find(doc); oldClaim && state == present && same(current, p.value) && ruleSet(p.path) != nil && !p.among(paths) {
+			olderParts, fromOlder[p.id] = append(olderParts, p), true
+		}
+	}
+
+	// A new rule can weaken those for the same tool that the user had first, wherever it goes.
 	rulesFirst := func(p part) bool {
 		set := ruleSet(p.path)
-		beside := func(q part) bool { return slices.Equal(ruleSet(q.path), set) }
-		return set != nil && !entry.whole(key) && !slices.ContainsFunc(wroteParts, beside) &&
-			slices.ContainsFunc(partsOf(key, have), func(q part) bool { return beside(q) && !q.among(paths) })
+		if set == nil || entry.whole(key) {
+			return false
+		}
+		beside := func(q part) bool {
+			return slices.Equal(ruleSet(q.path), set) && sameTool(p.path[len(set):], q.path[len(set):])
+		}
+		if slices.ContainsFunc(wroteParts, beside) {
+			return false
+		}
+		older := slices.ContainsFunc(olderParts, beside)
+		return slices.ContainsFunc(partsOf(key, have), func(q part) bool {
+			switch {
+			case !beside(q) || q.among(paths):
+				return false
+			case !older:
+				return true
+			}
+			settled := slices.ContainsFunc(wanted, func(w part) bool { return w.id == q.id && same(w.value, q.value) })
+			stronger := RuleStrength(q.value) - RuleStrength(p.value)
+			return !settled && (stronger < 0 || stronger > 0 && coversTools(q.path[len(set):], p.path[len(set):]))
+		})
 	}
 	agreed := slices.Contains(opts.Overwrite, key)
-	var wrote, found, clashes []part
+	var wrote, found, older, clashes []part
 	mine := make(map[string]bool)
 	for _, p := range wanted {
 		current, state := p.find(doc)
@@ -156,13 +192,17 @@ func (m *SettingsMerge) merge(key string, want, have any, entry managedFileEntry
 			m.Kept = append(m.Kept, p.label())
 			continue
 		}
-		if mine[p.id] {
+		switch {
+		case mine[p.id]:
 			wrote = append(wrote, p)
-		} else if !p.among(paths) {
+		case p.among(paths):
+		case fromOlder[p.id]:
+			older = append(older, p)
+		default:
 			found = append(found, p)
 		}
 	}
-	for _, p := range foundParts {
+	for _, p := range slices.Concat(foundParts, olderParts) {
 		if current, state := p.find(doc); !asked[p.id] && state == present && same(current, p.value) {
 			m.Unsure = append(m.Unsure, p.label())
 		}
@@ -179,10 +219,13 @@ func (m *SettingsMerge) merge(key string, want, have any, entry managedFileEntry
 	// replaces the key by what the setup asks for.
 	settled := oldClaim || onRecord && !record.Mixed
 	harmless := make(map[string]bool)
+	for _, p := range older {
+		harmless[p.id] = true
+	}
 	for _, p := range found {
 		harmless[p.id] = oldClaim || settled && slices.ContainsFunc(foundParts, func(q part) bool { return q.id == p.id })
 	}
-	next := settingsRecord{Wrote: valueOf(key, wrote), Found: valueOf(key, found)}
+	next := settingsRecord{Wrote: valueOf(key, wrote), Found: valueOf(key, found), Older: valueOf(key, older)}
 	for _, p := range partsOf(key, doc[key]) {
 		if mine[p.id] || harmless[p.id] || p.among(paths) || elsewhere(p) && (settled || p.kind == hook) {
 			continue

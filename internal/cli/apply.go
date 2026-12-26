@@ -446,12 +446,6 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			}
 			return execErr
 		}
-		if errors.Is(execErr, domain.ErrMergeConflict) {
-			fmt.Fprintln(stdout, "Apply halted: user-owned keys would be overwritten.")
-			fmt.Fprintln(stdout, "Re-run without --no-review to resolve interactively, or")
-			fmt.Fprintln(stdout, "pass --overwrite-unmanaged to grant blanket consent.")
-			return execErr
-		}
 		return fmt.Errorf("apply: %w", execErr)
 	}
 

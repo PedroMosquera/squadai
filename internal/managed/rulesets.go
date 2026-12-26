@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 )
 
 // rulesKey is OpenCode's, at the top level and in each role: the last rule
@@ -38,6 +39,27 @@ func ruleSet(path []string) []string {
 		return path[:3]
 	}
 	return nil
+}
+
+// sameTool reports whether two rules of one set, as paths in it, can be for the
+// same tool. OpenCode 2 reads bash as shell.
+func sameTool(a, b []string) bool {
+	if len(a) == 0 || len(b) == 0 || strings.ContainsAny(a[0]+b[0], "*?") {
+		return true
+	}
+	name := func(section string) string {
+		if section == "bash" {
+			return "shell"
+		}
+		return section
+	}
+	return name(a[0]) == name(b[0])
+}
+
+// coversTools reports whether rule a, as a path in its set like b, is in another
+// section that is for more tools than one.
+func coversTools(a, b []string) bool {
+	return len(a) > 0 && len(b) > 0 && a[0] != b[0] && strings.ContainsAny(a[0], "*?")
 }
 
 // inOneForm returns values, all of key, with OpenCode's rules in the same form.

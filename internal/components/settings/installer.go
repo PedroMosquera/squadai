@@ -329,27 +329,28 @@ func (m merge) order(agent domain.AgentID, projectDir, path string, doc map[stri
 			for _, name := range path {
 				at = at.Child(name)
 			}
-			own, overlay := map[string]any{path[0]: m.parts.Wrote(path[0])}, map[string]any{path[0]: treeOf(m.parts.Others[path[0]])}
-			placeRules(at, valueAt(doc, path), valueAt(own, path), valueAt(overlay, path))
+			of := func(values any) any { return valueAt(map[string]any{path[0]: values}, path) }
+			placeRules(at, valueAt(doc, path), of(m.parts.Wrote(path[0])), of(m.parts.Shared(path[0])), of(treeOf(m.parts.Others[path[0]])))
 		}
 	}
 	return order, nil
 }
 
 // placeRules gives the rules that order lacks a place. OpenCode applies the last
-// one that matches: a rule of the setup goes after those of its own that sort
+// one that matches: a rule of the setup goes after those it asks for that sort
 // before it, the general ones, and after each that it restricts, but ahead of a
 // deny that is not its own and that it is weaker than, and of each stricter one
 // of the setup that sorts after it.
-func placeRules(order *fileutil.KeyOrder, rules, own, overlay any) {
+func placeRules(order *fileutil.KeyOrder, rules, own, shared, overlay any) {
 	all, _ := rules.(map[string]any)
 	mine, _ := own.(map[string]any)
+	both, _ := shared.(map[string]any)
 	asks, _ := overlay.(map[string]any)
 	for _, name := range slices.Sorted(maps.Keys(all)) {
 		if keys := order.Keys(); !slices.Contains(keys, name) {
 			at, strength := 0, managed.RuleStrength(all[name])
 			for i, key := range keys {
-				general := mine[name] != nil && key < name && (mine[key] != nil || asks[key] != nil && permissions.SameTool(key, name))
+				general := mine[name] != nil && key < name && (mine[key] != nil || both[key] != nil || asks[key] != nil && permissions.SameTool(key, name))
 				restricts := permissions.Covers(key, name) || all[name] == "deny" && mine[key] == nil && asks[key] == nil && permissions.Overlap(key, name) && !permissions.Covers(name, key)
 				if general || restricts && managed.RuleStrength(all[key]) < strength {
 					at = i + 1
@@ -369,7 +370,7 @@ func placeRules(order *fileutil.KeyOrder, rules, own, overlay any) {
 			}
 			order.Insert(at, name)
 		}
-		placeRules(order.Child(name), all[name], mine[name], asks[name])
+		placeRules(order.Child(name), all[name], mine[name], both[name], asks[name])
 	}
 }
 

@@ -144,9 +144,9 @@ func (f EntryFields) and(other EntryFields) EntryFields {
 
 // and keeps a part that either side found: there it can be the user's.
 func (r settingsRecord) and(key string, other settingsRecord) settingsRecord {
-	forms := inOneForm(key, r.Wrote, r.Found, other.Wrote, other.Found)
-	wrote, found := settingsRecord{Wrote: forms[0], Found: forms[1]}.parts(key)
-	otherWrote, otherFound := settingsRecord{Wrote: forms[2], Found: forms[3]}.parts(key)
+	forms := inOneForm(key, r.Wrote, r.Found, r.Older, other.Wrote, other.Found, other.Older)
+	wrote, found, older := settingsRecord{Wrote: forms[0], Found: forms[1], Older: forms[2]}.parts(key)
+	otherWrote, otherFound, otherOlder := settingsRecord{Wrote: forms[3], Found: forms[4], Older: forms[5]}.parts(key)
 	known := make(map[string]bool)
 	first := func(parts []part) []part {
 		return slices.DeleteFunc(parts, func(p part) bool {
@@ -156,6 +156,7 @@ func (r settingsRecord) and(key string, other settingsRecord) settingsRecord {
 		})
 	}
 	found = first(slices.Concat(found, otherFound))
+	older = first(slices.Concat(older, otherOlder))
 	wrote = first(slices.Concat(wrote, otherWrote))
-	return settingsRecord{Wrote: valueOf(key, wrote), Found: valueOf(key, found), Mixed: r.Mixed || other.Mixed}
+	return settingsRecord{Wrote: valueOf(key, wrote), Found: valueOf(key, found), Older: valueOf(key, older), Mixed: r.Mixed || other.Mixed}
 }

@@ -448,15 +448,74 @@ func TestPermissions_ADenyOfTheUserStaysWhenTheSetupAddsTheOtherName(t *testing.
 func TestPermissions_ADeclaredDenyCountsAfterABroadAllowOfTheUser(t *testing.T) {
 	project := setUpTDD(t)
 	path := filepath.Join(project, "opencode.json")
-	declareForOpenCode(t, project, map[string]any{"webfetch": "ask"})
+	declareForOpenCode(t, project, map[string]any{"bash": map[string]any{"zip *": "ask"}})
 	mustRun(t, runApply, "--no-review")
 	editJSONRules(t, path, "sudo *", "allow")
-	declareForOpenCode(t, project, map[string]any{"webfetch": "ask", "bash": map[string]any{"*prod*": "deny"}})
+	declareForOpenCode(t, project, map[string]any{"bash": map[string]any{"zip *": "ask", "*prod*": "deny"}})
 	mustRun(t, runApply, "--no-review")
 	if effects := openCodeEffects(t, path); !strings.Contains(effects, "bash sudo rm prod: deny") {
 		t.Errorf("the declared deny does not count:\n%s", effects)
 	}
 	passesEveryVerify(t)
+}
+
+func TestPermissions_AFirstDeclaredRuleForAnotherToolIsNoConflict(t *testing.T) {
+	for name, tt := range map[string]struct {
+		mine, declared map[string]any
+		conflict       bool
+	}{
+		"another tool":          {map[string]any{"bash": map[string]any{"make *": "deny"}}, map[string]any{"webfetch": "ask"}, false},
+		"every tool of mine":    {map[string]any{"*": "deny"}, map[string]any{"webfetch": "ask"}, true},
+		"every tool of theirs":  {map[string]any{"bash": map[string]any{"make *": "deny"}}, map[string]any{"*": "allow"}, true},
+		"the other name for it": {map[string]any{"bash": map[string]any{"make *": "deny"}}, map[string]any{"shell": "allow"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := setUpTDD(t)
+			path := filepath.Join(project, "opencode.json")
+			addRules(t, path, tt.mine)
+			declareForOpenCode(t, project, tt.declared)
+			err := runApply([]string{"--no-review"}, &bytes.Buffer{})
+			if tt.conflict {
+				if err == nil {
+					t.Error("apply did not ask about the rules of the user")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			rules := object(jsonObject(t, path), "permission")
+			if rules["webfetch"] != "ask" || object(rules, "bash")["make *"] != "deny" {
+				t.Errorf("rules = %v", rules)
+			}
+			passesEveryVerify(t)
+		})
+	}
+}
+
+func TestPermissions_ARuleForOneToolIsNoConsentForAnother(t *testing.T) {
+	type rules = map[string]any
+	for name, before := range map[string]func(t *testing.T, project, path string){
+		"a rule of the user": func(t *testing.T, _, path string) { addRules(t, path, rules{"bash": rules{"ls*": "ask"}}) },
+		"a dropped rule after an upgrade": func(t *testing.T, project, _ string) {
+			declareForOpenCode(t, project, rules{"bash": rules{"ls*": "ask"}})
+			mustRun(t, runApply, "--no-review")
+			asRecordedBy0_11(t, project, "opencode.json")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := setUpTDD(t)
+			path := filepath.Join(project, "opencode.json")
+			mustRun(t, runApply, "--no-review")
+			before(t, project, path)
+			declareForOpenCode(t, project, rules{"webfetch": "ask"})
+			mustRun(t, runApply, "--no-review")
+			declareForOpenCode(t, project, rules{"webfetch": "ask", "bash": rules{"*": "deny"}})
+			if err := runApply([]string{"--no-review"}, &bytes.Buffer{}); err == nil {
+				t.Errorf("apply did not say that an ask stands against the new deny:\n%s", openCodeEffects(t, path))
+			}
+		})
+	}
 }
 
 // addRules adds rules to the OpenCode file at path. Sections and rules sort by name.
