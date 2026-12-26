@@ -331,10 +331,9 @@ func (f *file) merge(name, now, wrote string, old *table, moved bool) (*merged, 
 	return m, nil
 }
 
-// SameServer reports whether what the user gave the server was may go to now. A
-// command that a project wrote has to be the same: what looks like another version
-// can be a file or an address. Only a server that is offered, which is SquadAI's
-// own, can be newer.
+// SameServer reports whether what the user gave the server was may go to now. The
+// command of a project has to be the same, also in its version. Only a server that
+// is offered, which is SquadAI's own, can be newer.
 func SameServer(name string, was, now map[string]any, offered bool) bool {
 	if sameStart(was, now) {
 		return true
