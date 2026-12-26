@@ -278,6 +278,11 @@ func checkStrictDrift(homeDir, projectDir string) (*strictDrift, error) {
 		drift.gone++
 		drift.results = append(drift.results, driftResult(false, filepath.ToSlash(r.Path), fmt.Sprintf("%s: %s (%s)", r.Path, r.Detail, r.Kind)))
 	}
+	if drift.pending > 0 {
+		if err := recordInTheWay(projectDir); err != nil {
+			return nil, err
+		}
+	}
 	if len(drift.results) == 0 {
 		drift.results = append(drift.results, driftResult(true, "", "no managed files have drifted"))
 	}

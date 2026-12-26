@@ -8,6 +8,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/components/mcp"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/planner"
 	"github.com/PedroMosquera/squadai/internal/planner/budget"
@@ -105,6 +106,18 @@ func pendingActions(plan applyPlan, projectDir string) (pending []domain.Planned
 	return pending, kept, nil
 }
 
+// recordInTheWay returns why no apply can run when a link keeps SquadAI from
+// writing its record.
+func recordInTheWay(projectDir string) error {
+	link, why := fileutil.LinkProblem(projectDir, managed.SidecarPath(projectDir))
+	if link == "" {
+		return nil
+	}
+	return exitcode.ErrPrecondition(
+		fmt.Sprintf("SquadAI must leave %s alone: %s", link, why),
+		"SquadAI records there what it writes, so that remove can take it out. Put a real file or folder in its place.")
+}
+
 // withConsent returns the actions of plan for what the user agreed to replace.
 func (plan applyPlan) withConsent(policy domain.ApplyPolicy) ([]domain.PlannedAction, error) {
 	servers, ok := plan.planner.ComponentInstallers()[domain.ComponentMCP].(*mcp.Installer)
@@ -192,6 +205,7 @@ func fitActions(p *planner.Planner, merged *domain.MergedConfig, actions []domai
 		return nil, fmt.Errorf("budget token estimate: %w", err)
 	}
 	fit, err := budget.Fit(actions, budget.Options{
+		Required:        requiredComponents(merged),
 		MaxTokens:       tokenCap,
 		Model:           fitModel,
 		Profile:         merged.ActiveProfileName,

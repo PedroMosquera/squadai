@@ -23,7 +23,6 @@ import (
 	"github.com/PedroMosquera/squadai/internal/config"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
-	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/pipeline"
 	"github.com/PedroMosquera/squadai/internal/planner"
@@ -290,10 +289,8 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		fmt.Fprintln(stdout, "Warning: No project.json found. Running with default config (--force).")
 	}
 
-	if link, why := fileutil.LinkProblem(projectDir, managed.SidecarPath(projectDir)); link != "" {
-		return exitcode.ErrPrecondition(
-			fmt.Sprintf("SquadAI must leave %s alone: %s", link, why),
-			"SquadAI records there what it writes, so that remove can take it out. Put a real file or folder in its place.")
+	if err := recordInTheWay(projectDir); err != nil {
+		return err
 	}
 
 	plan, err := planApply(homeDir, projectDir, applyOptions{

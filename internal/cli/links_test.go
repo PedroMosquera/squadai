@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/PedroMosquera/squadai/internal/exitcode"
 	"github.com/PedroMosquera/squadai/internal/managed"
 )
 
@@ -730,6 +731,32 @@ func TestLinksIntoGit_NeitherChangeNorShowItsFiles(t *testing.T) {
 			}
 			if !strings.Contains(shown.String(), "into a .git folder") {
 				t.Errorf("no command says why it leaves %s alone:\n%s", tt.link, shown.String())
+			}
+		})
+	}
+}
+
+// The git hook refuses a commit for outdated files because apply repairs them.
+func TestVerifyStrict_RecordBehindALinkIsNotDriftThatApplyRepairs(t *testing.T) {
+	for _, linked := range []string{".squadai", ".squadai/managed.json"} {
+		t.Run(linked, func(t *testing.T) {
+			newMachineWithEveryTool(t)
+			project := t.TempDir()
+			t.Chdir(project)
+			initAndApply(t, "--methodology=tdd", "--agents=claude-code")
+			path, outside := filepath.Join(project, filepath.FromSlash(linked)), filepath.Join(t.TempDir(), "shared")
+			if err := os.Rename(path, outside); err != nil {
+				t.Fatal(err)
+			}
+			link(t, outside, path)
+			if err := os.Remove(filepath.Join(project, "CLAUDE.md")); err != nil {
+				t.Fatal(err)
+			}
+			if err := RunApply([]string{"--no-review"}, io.Discard); err == nil {
+				t.Fatal("precondition: apply runs")
+			}
+			if _, err := runVerifyOutput("--strict"); err == nil || exitCodeOf(err) == exitcode.Drift {
+				t.Errorf("verify --strict: %v, want a failure with another exit code than %d", err, exitcode.Drift)
 			}
 		})
 	}
