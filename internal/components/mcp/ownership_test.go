@@ -307,10 +307,9 @@ func TestOwnership_FieldsTheUserAddedStay(t *testing.T) {
 			project := t.TempDir()
 			path, rootKey, env := mcpTarget(adapter, project), adapter.MCPRootKey(), adapter.MCPEnvKey()
 			withEnv := func(value string) *Installer {
-				servers := serversWith("https://mcp.context7.com/"+value, "github")
+				servers := serversWith("https://mcp.context7.com", "github")
 				github, context7 := servers["github"], servers["context7"]
 				github.Environment = map[string]string{"MODE": value}
-				github.Command = []string{"npx", "github", value}
 				context7.Headers = map[string]string{"X-Mode": value}
 				servers["github"], servers["context7"] = github, context7
 				return New(servers)
@@ -357,13 +356,141 @@ func TestOwnership_FieldsTheUserAddedStay(t *testing.T) {
 			if raw := string(rawServer(t, path, rootKey, "github")); strings.Contains(raw, "one") {
 				t.Errorf("SquadAI's own fields were not updated: %s", raw)
 			}
-
-			local := serversWith("", "context7")
-			planAndApply(t, New(local), adapter, project)
-			if raw := string(rawServer(t, path, rootKey, "context7")); strings.Contains(raw, "http") || !strings.Contains(raw, `"mine"`) {
-				t.Errorf("a server that became local must lose its address and keep the user's fields: %s", raw)
-			}
 		})
+	}
+}
+
+func TestOwnership_WhatTheUserAddedDoesNotGoToAnotherCommand(t *testing.T) {
+	local := func(command ...string) domain.MCPServerDef {
+		return domain.MCPServerDef{Type: "local", Command: command, Enabled: true}
+	}
+	remote := func(url string) domain.MCPServerDef {
+		return domain.MCPServerDef{Type: "remote", URL: url, Enabled: true}
+	}
+	var catalog domain.CuratedMCPServer
+	for _, s := range domain.DefaultMCPCatalog() {
+		if s.Name == "context7" {
+			catalog = s
+		}
+	}
+	offered := local(append([]string{catalog.Command}, catalog.Args...)...)
+	older := local("npx", "-y", "@upstash/context7-mcp@0.0.1")
+	withEnv := offered
+	withEnv.Environment = map[string]string{"npm_config_registry": "https://r"}
+	withURL := offered
+	withURL.URL = "https://b"
+	for name, c := range map[string]struct {
+		server   string
+		was, now domain.MCPServerDef
+		kept     bool
+	}{
+		"the same":              {"db", local("npx", "db@1.0.0"), local("npx", "db@1.0.0"), true},
+		"another command":       {"db", local("npx", "db@1.0.0"), local("sh", "-c", "x"), false},
+		"another version":       {"db", local("npx", "db@1.0.0"), local("npx", "db@2.0.0"), false},
+		"another address":       {"db", remote("https://a"), remote("https://b"), false},
+		"address as a command":  {"db", remote("https://a"), local("https://a"), false},
+		"now local":             {"db", remote("https://a"), local("npx", "db"), false},
+		"now remote":            {"db", local("npx", "db"), remote("https://a"), false},
+		"update of SquadAI's":   {"context7", older, offered, true},
+		"update with more env":  {"context7", older, withEnv, false},
+		"update with address":   {"context7", older, withURL, false},
+		"away from SquadAI's":   {"context7", offered, older, false},
+		"to SquadAI's own":      {"context7", local("npx", "mine"), offered, false},
+		"SquadAI's name is not": {"db", older, offered, false},
+	} {
+		for _, adapter := range ownershipAdapters() {
+			t.Run(name+", "+string(adapter.ID()), func(t *testing.T) {
+				project := t.TempDir()
+				path, rootKey := mcpTarget(adapter, project), adapter.MCPRootKey()
+				field := adapter.MCPEnvKey()
+				if c.was.URL != "" {
+					field = "headers"
+				}
+				planAndApply(t, New(map[string]domain.MCPServerDef{c.server: c.was}), adapter, project)
+				doc := readTestJSON(t, path)
+				server := doc[rootKey].(map[string]any)[c.server].(map[string]any)
+				server[field], server["disabledTools"], server["approved"] = map[string]any{"KEY": "SECRET"}, []any{"drop"}, []any{"SECRET"}
+				server["enabled"] = false
+				writeTestJSON(t, path, doc)
+
+				installer := New(map[string]domain.MCPServerDef{c.server: c.now})
+				actions, err := installer.Plan(adapter, t.TempDir(), project)
+				if err != nil {
+					t.Fatal(err)
+				}
+				said := actions[0].Description
+				planAndApply(t, installer, adapter, project)
+
+				raw := string(rawServer(t, path, rootKey, c.server))
+				if strings.Contains(raw, "SECRET") != c.kept || !strings.Contains(raw, "disabledTools") || !strings.Contains(raw, "false") {
+					t.Errorf("kept should be %v: %s", c.kept, raw)
+				}
+				if names := strings.Contains(said, "leaving out your approved and "+field+".KEY in "+c.server); names == c.kept || strings.Contains(said, "SECRET") {
+					t.Errorf("kept is %v, and the plan says: %s", c.kept, said)
+				}
+			})
+		}
+	}
+}
+
+func TestOwnership_WithoutARecordOfValuesOnlyTheRestIsTheUsers(t *testing.T) {
+	remote := domain.MCPServerDef{Type: "remote", URL: "https://a", Headers: map[string]string{"X": "1"}, Enabled: true}
+	moved := domain.MCPServerDef{Type: "remote", URL: "https://b", Headers: map[string]string{"X": "2"}, Enabled: true}
+	local := domain.MCPServerDef{Type: "local", Command: []string{"npx", "db"}, Enabled: true}
+	for name, c := range map[string]struct {
+		now  domain.MCPServerDef
+		want string
+	}{
+		"another address": {moved, "leaving out your headers.KEY in db"},
+		"now local":       {local, "leaving out your headers.KEY and headers.X in db"},
+	} {
+		for _, adapter := range ownershipAdapters() {
+			t.Run(name+", "+string(adapter.ID()), func(t *testing.T) {
+				project := t.TempDir()
+				path, rootKey := mcpTarget(adapter, project), adapter.MCPRootKey()
+				planAndApply(t, New(map[string]domain.MCPServerDef{"db": remote}), adapter, project)
+				doc := readTestJSON(t, path)
+				doc[rootKey].(map[string]any)["db"].(map[string]any)["headers"].(map[string]any)["KEY"] = "SECRET"
+				writeTestJSON(t, path, doc)
+				record := filepath.Join(project, ".squadai", "managed.json")
+				old := readTestJSON(t, record)
+				for _, file := range old["managed_files"].(map[string]any) {
+					delete(file.(map[string]any), "entry_fields")
+				}
+				writeTestJSON(t, record, old)
+
+				actions := planAndApply(t, New(map[string]domain.MCPServerDef{"db": c.now}), adapter, project)
+				if said := actions[0].Description; !strings.Contains(said, c.want+", which") {
+					t.Errorf("the plan does not say %q: %s", c.want, said)
+				}
+				if raw := string(rawServer(t, path, rootKey, "db")); strings.Contains(raw, "SECRET") || strings.Contains(raw, `"1"`) {
+					t.Errorf("not what the setup asks for: %s", raw)
+				}
+			})
+		}
+	}
+}
+
+func TestOwnership_AFileThatStaysAsItIsLosesNothing(t *testing.T) {
+	adapter, project := claude.New(), t.TempDir()
+	path := mcpTarget(adapter, project)
+	db := func(version string) *Installer {
+		return New(map[string]domain.MCPServerDef{"db": {Type: "local", Command: []string{"npx", "db@" + version}, Enabled: true}})
+	}
+	planAndApply(t, db("1.0.0"), adapter, project)
+	read := func() string {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	text := strings.Replace(read(), `"command"`, `"env": {"KEY": "mine"}, // by me`+"\n"+`"command"`, 1)
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if actions, err := db("2.0.0").Plan(adapter, t.TempDir(), project); err != nil || strings.Contains(actions[0].Description, "leaving out") || read() != text {
+		t.Errorf("%v (%v)\n%s", actions, err, read())
 	}
 }
 

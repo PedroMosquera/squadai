@@ -32,6 +32,7 @@ type serverMerge struct {
 	before, doc map[string]any
 	conflicts   []fileutil.MergeConflict
 	kept        []keptServer
+	dropped     []keptServer // the user's fields that do not go to another command
 	owned       map[string]managed.EntryFields
 	unwritable  error // why doc must not be written, see managed.Unwritable
 }
@@ -71,6 +72,9 @@ func (m serverMerge) says() string {
 		} else {
 			out += fmt.Sprintf(", keeping your %s in %s", strings.Join(k.fields, " and "), k.name)
 		}
+	}
+	for _, d := range m.dropped {
+		out += fmt.Sprintf(", leaving out your %s in %s, which runs something else now", strings.Join(d.fields, " and "), d.name)
 	}
 	return withoutServers(own) + out
 }
@@ -183,14 +187,18 @@ func (i *Installer) mergeServers(agent domain.AgentID, path, projectDir string, 
 		lost := !recorded && same && namesVersion(have) && namesVersion(want)
 
 		merged := want
-		conflict := false
+		conflict, moved := false, !codexconfig.SameServer(name, have, want, i.offers(name, want))
 		switch {
 		case current[name] == nil:
 			claimed = true
 		case !owned[name] && reflect.DeepEqual(have, want):
 			continue
 		case isMap && (claimed || lost):
-			merged, conflict = cfg.mergeFields(have, want, record, known, override)
+			var dropped []string
+			merged, dropped, conflict = cfg.mergeFields(have, want, record, known, override, moved)
+			if len(dropped) > 0 {
+				m.dropped = append(m.dropped, keptServer{name: name, fields: dropped})
+			}
 			claimed = claimed || !reflect.DeepEqual(merged, have)
 		case claimed || override:
 			claimed = true
@@ -200,7 +208,7 @@ func (i *Installer) mergeServers(agent domain.AgentID, path, projectDir string, 
 			continue
 		}
 		if conflict {
-			incoming, _ := cfg.mergeFields(have, want, record, known, true)
+			incoming, _, _ := cfg.mergeFields(have, want, record, known, true, moved)
 			m.conflicts = append(m.conflicts, fileutil.MergeConflict{Key: serverKey(rootKey, name), UserValue: have, IncomingValue: incoming})
 		}
 		if differs := cfg.differences(merged, want); len(differs) > 0 {
@@ -274,6 +282,16 @@ func (cfg agentMCPConfig) fields(server map[string]any) map[string]any {
 	return out
 }
 
+// harmlessFields hold nothing that another command could use.
+var harmlessFields = []string{"enabled", "disabled", "disabledTools", "timeout"}
+
+// offers reports whether want is the server name just as SquadAI's catalog has it.
+func (i *Installer) offers(name string, want map[string]any) bool {
+	return len(i.servers[name].Environment) == 0 && slices.ContainsFunc(domain.DefaultMCPCatalog(), func(s domain.CuratedMCPServer) bool {
+		return s.Name == name && slices.Equal(codexconfig.StartOf(want), append([]string{s.Command}, s.Args...))
+	})
+}
+
 func (cfg agentMCPConfig) differences(have, want map[string]any) []string {
 	a, b := cfg.fields(have), cfg.fields(want)
 	all := maps.Clone(b)
@@ -284,25 +302,22 @@ func (cfg agentMCPConfig) differences(have, want map[string]any) []string {
 
 // mergeFields returns want with what the user has added or changed in have. A
 // value on record is SquadAI's; without a record every one that want has too is.
-// conflict reports whether a value of the user's is in the way of one in want.
-func (cfg agentMCPConfig) mergeFields(have, want map[string]any, record managed.EntryFields, known, override bool) (merged map[string]any, conflict bool) {
-	kindChanged := (have[cfg.urlKey] == nil) != (want[cfg.urlKey] == nil)
-	fits := func(field string) bool {
-		name, _, _ := strings.Cut(field, ".")
-		if want[cfg.urlKey] == nil {
-			return name != "headers" && name != "type"
-		}
-		return !slices.Contains([]string{cfg.envKey, "envFile", "cwd", "type"}, name)
-	}
+// conflict reports whether a value of the user's is in the way of one in want. When
+// the server moved to another command, dropped names what stays out: the user gave
+// keys and approvals to the earlier one.
+func (cfg agentMCPConfig) mergeFields(have, want map[string]any, record managed.EntryFields, known, override, moved bool) (merged map[string]any, dropped []string, conflict bool) {
 	wanted := cfg.fields(want)
 	values := maps.Clone(wanted)
 	for field, value := range cfg.fields(have) {
 		w, isWanted := wanted[field]
 		switch {
-		case slices.Contains(startFields, field), kindChanged && !fits(field), known && record.Wrote(field, value):
+		case slices.Contains(startFields, field), known && record.Wrote(field, value), isWanted && (!known || reflect.DeepEqual(w, value)):
+		case moved && field == "type":
+		case moved && !slices.Contains(harmlessFields, field):
+			dropped = append(dropped, field)
 		case !isWanted:
 			values[field] = value
-		case known && !override && !reflect.DeepEqual(w, value):
+		case !override:
 			values[field], conflict = value, true
 		}
 	}
@@ -323,7 +338,8 @@ func (cfg agentMCPConfig) mergeFields(have, want map[string]any, record managed.
 		}
 		merged[name] = entries
 	}
-	return merged, conflict
+	slices.Sort(dropped)
+	return merged, dropped, conflict
 }
 
 // planServers plans the merge into one JSON file. prefix goes before each

@@ -254,7 +254,7 @@ func (f *file) merge(name, now, wrote string, old *table, moved bool) (*merged, 
 	}
 
 	m := &merged{server: map[string]any{}, drop: map[string]bool{}}
-	another := moved || !sameServer(name, in, now)
+	another := moved || !SameServer(name, in, serverIn(now), isOffer(name, now, false))
 	changed := !reflect.DeepEqual(settingsOf(wrote), settingsOf(now))
 	for key, value := range in {
 		next := want[key]
@@ -331,16 +331,16 @@ func (f *file) merge(name, now, wrote string, old *table, moved bool) (*merged, 
 	return m, nil
 }
 
-// sameServer reports whether what the user gave the server was may go to the table
-// now. A command that a project wrote has to be the same: what looks like another
-// version can be a file or an address. Only SquadAI's own server can be newer.
-func sameServer(name string, was map[string]any, now string) bool {
-	start := StartOf(was)
-	if slices.Equal(start, StartOf(serverIn(now))) {
+// SameServer reports whether what the user gave the server was may go to now. A
+// command that a project wrote has to be the same: what looks like another version
+// can be a file or an address. Only a server that is offered, which is SquadAI's
+// own, can be newer.
+func SameServer(name string, was, now map[string]any, offered bool) bool {
+	if sameStart(was, now) {
 		return true
 	}
-	from := AnyVersion(start)
-	return isOffer(name, now, false) && (slices.Equal(from, AnyVersion(offer(name))) || name == "github" && slices.Equal(from, oldGitHub))
+	from := AnyVersion(StartOf(was))
+	return offered && (slices.Equal(from, AnyVersion(offer(name))) || name == "github" && slices.Equal(from, oldGitHub))
 }
 
 // withoutTrust returns the part of a setting of the user that may go to a server
