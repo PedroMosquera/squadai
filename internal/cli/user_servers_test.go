@@ -118,13 +118,13 @@ func TestServerFields_ValueTheUserChangedStaysAndIsNamed(t *testing.T) {
 		setServer(t, "local", localServer(map[string]any{"MODE": "a"}, "x"))
 		runApplyOutput(t)
 		editServer(t, file, "local", func(s map[string]any) { s[envKey].(map[string]any)["MODE"] = "mine" })
-		setServer(t, "local", localServer(map[string]any{"MODE": "b"}, "x", "more"))
+		setServer(t, "local", localServer(map[string]any{"MODE": "b", "MORE": "1"}, "x"))
 
 		said := runApplyOutput(t)
 		if got := serverOf(t, file, "local")[envKey].(map[string]any)["MODE"]; got != "mine" {
 			t.Errorf("MODE = %v, want the user's", got)
 		}
-		if !strings.Contains(readFile(t, file), "more") {
+		if serverOf(t, file, "local")[envKey].(map[string]any)["MORE"] != "1" {
 			t.Error("the rest of the server did not follow the setup")
 		}
 		if len(linesWith(said, "Note: ", filepath.FromSlash(file), "local", envKey+".MODE")) != 1 {
@@ -138,6 +138,34 @@ func TestServerFields_ValueTheUserChangedStaysAndIsNamed(t *testing.T) {
 }
 
 // A file with tokens is often not committed, while the record is.
+func TestServerFields_OfTheUserDoNotGoToAnotherCommand(t *testing.T) {
+	inEveryServerFile(t, func(t *testing.T, file, envKey string) {
+		setServer(t, "local", localServer(map[string]any{"MODE": "a"}, "x", "x@1.0.0"))
+		runApplyOutput(t)
+		editServer(t, file, "local", func(s map[string]any) {
+			s[envKey].(map[string]any)["MODE"], s[envKey].(map[string]any)["KEY"], s["disabled"] = "mine", "SECRET", true
+		})
+		setServer(t, "local", localServer(map[string]any{"MODE": "b"}, "x", "x@2.0.0"))
+
+		for _, args := range [][]string{{"--dry-run"}, nil} {
+			said := runApplyOutput(t, args...)
+			if n := len(linesWith(said, "Note: ", filepath.FromSlash(file), "local", envKey+".KEY, "+envKey+".MODE")); n != 1 || strings.Contains(said, "SECRET") {
+				t.Errorf("%v: %d notes name what was left out:\n%s", args, n, said)
+			}
+		}
+		server := serverOf(t, file, "local")
+		if !reflect.DeepEqual(server[envKey], map[string]any{"MODE": "b"}) || server["disabled"] != true {
+			t.Errorf("the server is %v", server)
+		}
+		if report, err := runVerifyOutput("--ci"); err == nil || !strings.Contains(report, "disabled") {
+			t.Errorf("verify --ci: %v\n%s", err, report)
+		}
+		if said := runApplyOutput(t); strings.Contains(said, "left out of") {
+			t.Errorf("a second apply says it again:\n%s", said)
+		}
+	})
+}
+
 func TestServerFields_FileOlderThanTheRecordFollowsTheSetup(t *testing.T) {
 	inEveryServerFile(t, func(t *testing.T, file, envKey string) {
 		setServer(t, "local", localServer(map[string]any{"TOKEN": "t1", "OLD": "1"}, "x"))

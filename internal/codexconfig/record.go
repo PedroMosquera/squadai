@@ -44,6 +44,9 @@ type Plan struct {
 	// Stayed are the keys and approvals of the user that stay although this project
 	// gives its server other values now.
 	Stayed map[string][]string
+	// Unknown are the values that stay in a server although an older version of
+	// SquadAI may have put them there for another project.
+	Unknown map[string][]string
 	// Adopted are the servers that this project changes although it did not set them
 	// up: a project that is gone did, or an older version, which kept no record.
 	Adopted []string
@@ -80,6 +83,7 @@ func (p Plan) fill(projectDir string, servers map[string]string) (Plan, error) {
 		return p, nil
 	}
 	p.was, p.known = p.records[path]
+	p.Unknown = map[string][]string{}
 	wrote := p.wrote(servers)
 	want := p.resolve(servers, wrote)
 
@@ -108,6 +112,12 @@ func (p Plan) fill(projectDir string, servers map[string]string) (Plan, error) {
 		delete(want, name)
 		delete(p.Shared, name)
 		delete(p.Replaced, name)
+	}
+	maps.DeleteFunc(p.Unknown, func(name string, settings []string) bool {
+		return len(settings) == 0 || len(p.Dropped[name]) > 0 || slices.Contains(res.Kept, name)
+	})
+	for _, settings := range p.Unknown {
+		slices.Sort(settings)
 	}
 	p.next.Wrote = want
 	return p, nil
@@ -372,6 +382,12 @@ func (p *Plan) wrote(servers map[string]string) map[string]string {
 		offered := named && (same(offer(name)) || name == "github" && same(oldGitHub))
 		if twice(name) || older && offered || !p.known && same(StartOf(asked)) {
 			out[name] = f.common(t, asked)
+			known := serverIn(out[name])
+			for _, key := range []string{"env", "http_headers"} {
+				if asked != nil {
+					p.Unknown[name] = append(p.Unknown[name], missing(key, in[key], known[key])...)
+				}
+			}
 		}
 	}
 	if !f.hasBlock() {

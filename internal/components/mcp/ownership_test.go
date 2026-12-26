@@ -414,19 +414,15 @@ func TestOwnership_WhatTheUserAddedDoesNotGoToAnotherCommand(t *testing.T) {
 				writeTestJSON(t, path, doc)
 
 				installer := New(map[string]domain.MCPServerDef{c.server: c.now})
-				actions, err := installer.Plan(adapter, t.TempDir(), project)
-				if err != nil {
-					t.Fatal(err)
-				}
-				said := actions[0].Description
 				planAndApply(t, installer, adapter, project)
+				said := strings.Join(installer.Notes(), "\n")
 
 				raw := string(rawServer(t, path, rootKey, c.server))
 				if strings.Contains(raw, "SECRET") != c.kept || !strings.Contains(raw, "disabledTools") || !strings.Contains(raw, "false") {
 					t.Errorf("kept should be %v: %s", c.kept, raw)
 				}
-				if names := strings.Contains(said, "leaving out your approved and "+field+".KEY in "+c.server); names == c.kept || strings.Contains(said, "SECRET") {
-					t.Errorf("kept is %v, and the plan says: %s", c.kept, said)
+				if names := strings.Contains(said, "The "+c.server+" server") && strings.Contains(said, path+": approved, "+field+".KEY."); names == c.kept || c.kept && said != "" || strings.Contains(said, "SECRET") {
+					t.Errorf("kept is %v, and the notes say: %s", c.kept, said)
 				}
 			})
 		}
@@ -441,8 +437,8 @@ func TestOwnership_WithoutARecordOfValuesOnlyTheRestIsTheUsers(t *testing.T) {
 		now  domain.MCPServerDef
 		want string
 	}{
-		"another address": {moved, "leaving out your headers.KEY in db"},
-		"now local":       {local, "leaving out your headers.KEY and headers.X in db"},
+		"another address": {moved, ": headers.KEY."},
+		"now local":       {local, ": headers.KEY, headers.X."},
 	} {
 		for _, adapter := range ownershipAdapters() {
 			t.Run(name+", "+string(adapter.ID()), func(t *testing.T) {
@@ -459,9 +455,10 @@ func TestOwnership_WithoutARecordOfValuesOnlyTheRestIsTheUsers(t *testing.T) {
 				}
 				writeTestJSON(t, record, old)
 
-				actions := planAndApply(t, New(map[string]domain.MCPServerDef{"db": c.now}), adapter, project)
-				if said := actions[0].Description; !strings.Contains(said, c.want+", which") {
-					t.Errorf("the plan does not say %q: %s", c.want, said)
+				installer := New(map[string]domain.MCPServerDef{"db": c.now})
+				planAndApply(t, installer, adapter, project)
+				if said := installer.Notes(); len(said) != 1 || !strings.Contains(said[0], c.want) {
+					t.Errorf("the notes do not say %q: %q", c.want, said)
 				}
 				if raw := string(rawServer(t, path, rootKey, "db")); strings.Contains(raw, "SECRET") || strings.Contains(raw, `"1"`) {
 					t.Errorf("not what the setup asks for: %s", raw)
@@ -489,8 +486,9 @@ func TestOwnership_AFileThatStaysAsItIsLosesNothing(t *testing.T) {
 	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if actions, err := db("2.0.0").Plan(adapter, t.TempDir(), project); err != nil || strings.Contains(actions[0].Description, "leaving out") || read() != text {
-		t.Errorf("%v (%v)\n%s", actions, err, read())
+	installer := db("2.0.0")
+	if planAndApply(t, installer, adapter, project); len(installer.Notes()) != 0 || read() != text {
+		t.Errorf("%q\n%s", installer.Notes(), read())
 	}
 }
 

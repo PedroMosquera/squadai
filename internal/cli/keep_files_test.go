@@ -791,32 +791,25 @@ func TestApply_SaysWhichEarlierSettingItTook(t *testing.T) {
 }
 
 // The setup knows no earlier value for these, so the roles that show one stay.
-func TestApply_NamesTheOrchestratorsOfAnotherTierOrLookup(t *testing.T) {
-	for name, change := range map[string]func(map[string]any){
-		"tier":     func(cfg map[string]any) { cfg["model_tier"] = "performance" },
-		"context7": drop("mcp", "context7"),
-	} {
-		t.Run(name, func(t *testing.T) {
-			project := projectFrom(t, "0.10.0-tdd")
-			newMachineWithEveryTool(t)
-			t.Chdir(project)
-			mine := map[string]string{}
-			for _, tool := range []string{".claude", ".cursor", ".opencode", ".pi"} {
-				file := tool + "/agents/orchestrator.md"
-				if text, ok := projectFiles(t, project)[file]; ok {
-					mine[file] = text
-				}
-			}
-			editProject(t, project, change)
-			out := applyOutput(t)
-			namesOnce(t, project, out, mine, "may hold changes of yours")
-			holds(t, project, mine)
-			if n := strings.Count(out, "\n  keep "); n != len(mine) {
-				t.Errorf("%d files stay, want only the %d orchestrators:\n%s", n, len(mine), out)
-			}
-			onlyCIFails(t, mine)
-		})
+func TestApply_NamesTheOrchestratorsOfAnotherTier(t *testing.T) {
+	project := projectFrom(t, "0.10.0-tdd")
+	newMachineWithEveryTool(t)
+	t.Chdir(project)
+	mine := map[string]string{}
+	for _, tool := range []string{".claude", ".cursor", ".opencode", ".pi"} {
+		file := tool + "/agents/orchestrator.md"
+		if text, ok := projectFiles(t, project)[file]; ok {
+			mine[file] = text
+		}
 	}
+	editProject(t, project, func(cfg map[string]any) { cfg["model_tier"] = "performance" })
+	out := applyOutput(t)
+	namesOnce(t, project, out, mine, "may hold changes of yours")
+	holds(t, project, mine)
+	if n := strings.Count(out, "\n  keep "); n != len(mine) {
+		t.Errorf("%d files stay, want only the %d orchestrators:\n%s", n, len(mine), out)
+	}
+	onlyCIFails(t, mine)
 }
 
 // Files that were right before SquadAI came may be updated, but stay.

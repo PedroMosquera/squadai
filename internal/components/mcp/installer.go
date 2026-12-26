@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -115,13 +116,25 @@ type Installer struct {
 
 	// notes are what the user should know after an apply.
 	notes []string
+	// leftOut has the notes about settings of the user, by file.
+	leftOut map[string][]string
 	// blocked is the file that cannot be changed because it cannot be read.
 	blocked []string
 }
 
 // Notes returns what the user should know about servers that the plan leaves as
 // they are or takes from another project.
-func (i *Installer) Notes() []string { return i.notes }
+func (i *Installer) Notes() []string {
+	notes := slices.Clone(i.notes)
+	for _, path := range slices.Sorted(maps.Keys(i.leftOut)) {
+		notes = append(notes, i.leftOut[path]...)
+	}
+	return notes
+}
+
+func leftOutNote(name, path string, settings []string) string {
+	return fmt.Sprintf("The %s server runs something else now, so your settings for the earlier one were left out of %s: %s. Add them again if the new one needs them.", name, path, strings.Join(settings, ", "))
+}
 
 // Blocked returns the files that the last plan could not change.
 func (i *Installer) Blocked() []string { return i.blocked }

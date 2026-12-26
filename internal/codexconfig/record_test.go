@@ -600,6 +600,45 @@ func TestPlanFor_NamesTheApprovalThatTheUserLeftWithoutAServer(t *testing.T) {
 	}
 }
 
+func TestPlanFor_NamesTheValuesThatNoRecordExplains(t *testing.T) {
+	const api, headers = "[mcp_servers.api]\nurl = \"https://a\"", "\nhttp_headers = { X = \"1\", Y = \"2\" }"
+	const env, approval = "\nenv = { A = \"1\", B = \"2\" }", "\nstartup_timeout_sec = 20\ndefault_tools_approval_mode = \"approve\"\n\n[mcp_servers.context7.tools.q]\napproval_mode = \"approve\""
+	for name, c := range map[string]struct {
+		has, server, asked string
+		want               []string
+	}{
+		"env":                   {context7 + env, "context7", context7, []string{"env.A", "env.B"}},
+		"headers":               {api + headers, "api", api, []string{"http_headers.X", "http_headers.Y"}},
+		"one that is asked for": {context7 + env, "context7", context7 + "\nenv = { A = \"1\" }", []string{"env.B"}},
+		"asked for otherwise":   {context7 + env, "context7", context7 + "\nenv = { A = \"3\", B = \"2\" }", nil},
+		"nothing more":          {context7, "context7", context7, nil},
+		"only approvals":        {context7 + approval, "context7", context7, nil},
+		"left out":              {context7 + env, "context7", ownContext, nil},
+		"no longer asked for":   {context7 + env + "\n\n" + api, "api", api, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := home(t, begin+c.has+"\n"+end)
+			dir := project(t)
+			p := apply(t, path, dir, one(c.server, c.asked))
+			if got := p.Unknown[c.server]; !slices.Equal(got, c.want) || len(p.Unknown) != min(1, len(c.want)) {
+				t.Errorf("unknown = %v, want %v:\n%s", p.Unknown, c.want, p.Next)
+			}
+			for _, setting := range c.want {
+				if _, key, _ := strings.Cut(setting, "."); !strings.Contains(p.Next, key+" = ") {
+					t.Errorf("%s is gone:\n%s", setting, p.Next)
+				}
+			}
+			if p := apply(t, path, dir, one(c.server, c.asked)); len(p.Unknown) != 0 {
+				t.Errorf("a second apply names %v again", p.Unknown)
+			}
+		})
+	}
+	path := home(t, begin+context7+env+"\n"+end+"\n"+strings.Replace(context7, "npx", "mine", 1)+"\n")
+	if p := apply(t, path, project(t), one("context7", context7)); len(p.Unknown) != 0 {
+		t.Errorf("the user's own server is there too, and it names %v", p.Unknown)
+	}
+}
+
 func TestPlanFor_SaysNothingAboutSettingsThatStay(t *testing.T) {
 	const mine = "\n[mcp_servers.github]\ncommand = \"mine\"\n\n[mcp_servers.github.tools.create_issue]\napproval_mode = \"approve\"\n"
 	const github = "[mcp_servers.github]\ncommand = \"g\""

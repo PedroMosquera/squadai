@@ -73,9 +73,6 @@ func (m serverMerge) says() string {
 			out += fmt.Sprintf(", keeping your %s in %s", strings.Join(k.fields, " and "), k.name)
 		}
 	}
-	for _, d := range m.dropped {
-		out += fmt.Sprintf(", leaving out your %s in %s, which runs something else now", strings.Join(d.fields, " and "), d.name)
-	}
 	return withoutServers(own) + out
 }
 
@@ -229,7 +226,7 @@ func (i *Installer) mergeServers(agent domain.AgentID, path, projectDir string, 
 	}
 
 	if unwritable != nil {
-		m.kept = nil
+		m.kept, m.dropped = nil, nil
 		for _, name := range slices.Sorted(maps.Keys(desired)) {
 			if have, isMap := current[name].(map[string]any); !isMap {
 				m.kept = append(m.kept, keptServer{name: name})
@@ -352,6 +349,13 @@ func (i *Installer) planServers(adapter domain.Adapter, targetPath, projectDir, 
 	m, err := i.mergeServers(agent, targetPath, projectDir, i.overrides(agent, targetPath))
 	if err != nil {
 		return nil, err
+	}
+	if i.leftOut == nil {
+		i.leftOut = map[string][]string{}
+	}
+	i.leftOut[targetPath] = nil
+	for _, d := range m.dropped {
+		i.leftOut[targetPath] = append(i.leftOut[targetPath], leftOutNote(d.name, targetPath, d.fields))
 	}
 	if len(i.servers) == 0 && m.before[i.rootKeyForAgent(agent)] == nil {
 		return nil, nil

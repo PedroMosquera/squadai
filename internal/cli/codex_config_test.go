@@ -640,6 +640,18 @@ func TestCodexConfig_NamesTheSettingsThatDoNotGoToAnotherServer(t *testing.T) {
 	}
 }
 
+func TestCodexConfig_NamesTheValuesThatNoRecordExplains(t *testing.T) {
+	path := codexProject(t, "model = \"x\"\n\n# squadai:mcp:start\n[mcp_servers.context7]\ncommand = \"npx\"\nargs = [\"-y\", \"@upstash/context7-mcp@4.3.0\"]\nenv = { TOKEN = \"SECRET\" }\n# squadai:mcp:end\n")
+	for _, args := range [][]string{{"--dry-run"}, nil} {
+		if out := runApplyOutput(t, args...); len(linesWith(out, "Note: ", "context7", path, "env.TOKEN", "so they stay")) != 1 || strings.Contains(out, "SECRET") {
+			t.Errorf("%v: nobody hears about it:\n%s", args, out)
+		}
+	}
+	if out := runApplyOutput(t); strings.Contains(out, "env.TOKEN") || !strings.Contains(readFile(t, path), "SECRET") {
+		t.Errorf("the value is gone or named again:\n%s", out)
+	}
+}
+
 func TestCodexConfig_NamesTheApprovalsThatHaveNoServer(t *testing.T) {
 	path := codexProject(t, "model = \"x\"\n\n# squadai:mcp:start\n# squadai:mcp:end\n\n[mcp_servers.github.tools.create_issue]\napproval_mode = \"approve\"\n")
 	for _, args := range [][]string{{"--dry-run"}, nil} {

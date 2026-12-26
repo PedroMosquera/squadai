@@ -53,13 +53,16 @@ func (i *Installer) tomlPlan(agent domain.AgentID, path string) (codexconfig.Pla
 	for _, name := range slices.Sorted(maps.Keys(p.Stayed)) {
 		notes = append(notes, fmt.Sprintf("This project gives the %s server other values now. Your settings for it stay in %s: %s.", name, path, strings.Join(p.Stayed[name], ", ")))
 	}
+	for _, name := range slices.Sorted(maps.Keys(p.Unknown)) {
+		notes = append(notes, fmt.Sprintf("SquadAI has no record of who set these on the %s server in %s, so they stay: %s. Take out what is not yours, it could be from another project.", name, path, strings.Join(p.Unknown[name], ", ")))
+	}
 	for _, name := range slices.Sorted(maps.Keys(p.Dropped)) {
 		settings := strings.Join(p.Dropped[name], ", ")
 		if tables[name] == "" {
 			notes = append(notes, fmt.Sprintf("Codex does not start with settings for a server that it does not have, and there is no %s server in %s. SquadAI took these out: %s.", name, path, settings))
 			continue
 		}
-		notes = append(notes, fmt.Sprintf("The %s server runs something else now, so your settings for the earlier one were left out of %s: %s. Add them again if the new one needs them.", name, path, settings))
+		notes = append(notes, leftOutNote(name, path, p.Dropped[name]))
 	}
 	return p, notes, err
 }
