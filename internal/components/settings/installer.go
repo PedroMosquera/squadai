@@ -162,6 +162,7 @@ func (i *Installer) RecordSkipped(action domain.PlannedAction) error {
 	if err != nil {
 		return err
 	}
+	m.parts.Gone = nil // nothing left the file
 	return i.recordParts(action.TargetPath, m)
 }
 
@@ -224,6 +225,8 @@ type merge struct {
 	declared      bool
 	conflicts     []fileutil.MergeConflict
 	parts         managed.SettingsMerge
+	// rules is the new order of OpenCode's permission, nil when it does not change.
+	rules *fileutil.KeyOrder
 }
 
 func (m merge) nothingToSay() bool { return !m.declared && len(m.parts.Values) == 0 }
@@ -231,7 +234,7 @@ func (m merge) nothingToSay() bool { return !m.declared && len(m.parts.Values) =
 // current reports whether the file holds what the setup asks for. A conflict is
 // a value that is not what the setup asks for.
 func (m merge) current() bool {
-	return len(m.conflicts) == 0 && len(m.existing) == len(m.doc) && managedKeysMatch(m.existing, m.doc)
+	return m.rules == nil && len(m.conflicts) == 0 && len(m.existing) == len(m.doc) && managedKeysMatch(m.existing, m.doc)
 }
 
 func (m merge) keptNote(path string) string {
@@ -290,9 +293,11 @@ func (i *Installer) merge(agent domain.AgentID, projectDir, path string, policy 
 		if err != nil {
 			return merge{}, err
 		}
-		if m.doc["permission"], err = permissions.GiveWay(m.doc["permission"], want["permission"], order.Child("permission"), parts.Others["permission"]); err != nil {
+		rules, next, gone, err := permissions.GiveWay(m.doc["permission"], want["permission"], order.Child("permission"), parts.Others["permission"])
+		if err != nil {
 			return merge{}, err
 		}
+		m.doc["permission"], m.rules, m.parts.Gone = rules, next, map[string][][]string{"permission": gone}
 	}
 	for _, key := range slices.Sorted(maps.Keys(parts.Conflicts)) {
 		m.conflicts = append(m.conflicts, fileutil.MergeConflict{Key: key, UserValue: existing[key], IncomingValue: parts.Conflicts[key]})
@@ -314,6 +319,9 @@ func (m merge) order(agent domain.AgentID, projectDir, path string, doc map[stri
 	order, err := fileutil.ReadFileKeyOrder(projectDir, path)
 	if err != nil {
 		return nil, err
+	}
+	if m.rules != nil {
+		*order.Child("permission") = *m.rules
 	}
 	if agent == domain.AgentOpenCode {
 		for _, path := range managed.RuleSets(doc) {

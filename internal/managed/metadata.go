@@ -159,6 +159,24 @@ func WriteManagedKeys(projectRoot, configFile string, keys []string) error {
 	return writeDoc(projectRoot, file, doc)
 }
 
+// OlderPaths returns the paths beneath key of configFile, now with the value
+// current, that a version without per-path records has on record as a whole.
+func OlderPaths(projectRoot, configFile, key string, current any) ([][]string, error) {
+	mu.Lock()
+	defer mu.Unlock()
+
+	doc, _, configFile, err := loadFor(projectRoot, configFile)
+	if err != nil {
+		return nil, err
+	}
+	entry := doc.ManagedFiles[configFile]
+	if _, byPath := entry.ManagedPaths[key]; byPath {
+		return nil, nil
+	}
+	paths, _ := entry.recorded(key, current)
+	return paths, nil
+}
+
 // AddManagedPaths records paths as owned under key in configFile, keeping
 // paths recorded before, and adds key to the file's managed keys in the same
 // atomic write. An empty paths list still marks key as path-tracked, so

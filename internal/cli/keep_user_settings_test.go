@@ -1,14 +1,18 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/PedroMosquera/squadai/internal/components/permissions"
 	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 )
 
 func setClaudeAdapter(t *testing.T, project, field string, value any) {
@@ -262,6 +266,152 @@ func TestPermissions_OwnAskGivesWayToADeclaredDenyAndComesBack(t *testing.T) {
 				t.Errorf("the ask of SquadAI must stay: %v", rules())
 			}
 			passesEveryVerify(t)
+		})
+	}
+}
+
+func TestPermissions_ADeclaredDenyCountsTheSameInAnOldAndANewProject(t *testing.T) {
+	for name, declared := range map[string]map[string]any{
+		"part of a command":        {"bash": map[string]any{"*prod*": "deny"}},
+		"middle of a command":      {"bash": map[string]any{"git * origin*": "deny", "git status": "allow"}},
+		"after an allow":           {"bash": map[string]any{"*": "allow", "*prod*": "deny"}},
+		"in every section":         {"*": map[string]any{"*prod*": "deny"}},
+		"under the new name bash":  {"shell": "deny"},
+		"both names, one a word":   {"bash": map[string]any{"git *": "ask", "rm *": "deny", "git push *": "ask"}, "shell": "allow"},
+		"the new name, a section":  {"shell": map[string]any{"git * origin*": "deny"}},
+		"an allow for one command": {"bash": map[string]any{"sudo rm x*": "allow"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rules := func(existing bool) string {
+				newMachineWithEveryTool(t)
+				project := t.TempDir()
+				t.Chdir(project)
+				if err := RunInit([]string{"--methodology=tdd", everyTool, "--json"}, &bytes.Buffer{}); err != nil {
+					t.Fatal(err)
+				}
+				if existing {
+					mustRun(t, runApply, "--no-review")
+				}
+				editProjectConfig(t, project, func(cfg map[string]any) {
+					object(cfg, "components")["settings"] = map[string]any{"enabled": true}
+					object(object(cfg, "adapters"), "opencode")["settings"] = map[string]any{"permission": declared}
+				})
+				mustRun(t, runApply, "--no-review")
+				passesEveryVerify(t)
+				path := filepath.Join(project, "opencode.json")
+				settled := readFile(t, path)
+				if mustRun(t, runApply, "--no-review"); readFile(t, path) != settled {
+					t.Errorf("a second apply changes\n%s\nto\n%s", settled, readFile(t, path))
+				}
+				return openCodeEffects(t, path)
+			}
+			first, later := rules(false), rules(true)
+			if first != later || !strings.Contains(later, "deny") && !strings.Contains(later, "sudo rm x: allow") {
+				t.Errorf("a new project:\n%s\none that SquadAI set up before:\n%s", first, later)
+			}
+		})
+	}
+}
+
+// openCodeEffects lists what the rules at path say to some commands. OpenCode
+// applies the last match, and version 2 reads bash as shell.
+func openCodeEffects(t *testing.T, path string) string {
+	t.Helper()
+	order, rules := fileutil.ReadKeyOrder([]byte(readFile(t, path))).Child("permission"), object(jsonObject(t, path), "permission")
+	var out strings.Builder
+	for _, tool := range []string{"bash", "shell"} {
+		for _, command := range []string{"ls", "ls prod", "sudo rm prod", "sudo rm x", "git push -f origin", "git push --force prod", "dd if=x", "rm x"} {
+			effect := "none"
+			for _, name := range order.Keys() {
+				if name != "*" && name != tool && (tool != "shell" || name != "bash") {
+					continue
+				}
+				if word, isWord := rules[name].(string); isWord {
+					effect = word
+				}
+				for _, glob := range order.Child(name).Keys() {
+					if permissions.Covers(glob, command) {
+						effect = fmt.Sprint(object(rules, name)[glob])
+					}
+				}
+			}
+			fmt.Fprintf(&out, "%s %s: %s\n", tool, command, effect)
+		}
+	}
+	return out.String()
+}
+
+func TestPermissions_AnAskOfTheUserStaysAfterOneOfSquadAIGaveWay(t *testing.T) {
+	project := setUpTDD(t)
+	editProjectConfig(t, project, func(cfg map[string]any) {
+		object(cfg, "components")["settings"] = map[string]any{"enabled": true}
+		object(object(cfg, "adapters"), "opencode")["settings"] = map[string]any{"permission": map[string]any{"bash": map[string]any{"*": "deny"}}}
+	})
+	mustRun(t, runApply, "--no-review")
+	path := filepath.Join(project, "opencode.json")
+	writeUserFile(t, path, strings.Replace(readFile(t, path), `"*": "deny"`, `"*": "deny", "sudo rm*": "ask"`, 1))
+	mustRun(t, runApply, "--no-review")
+	if bash := object(jsonObject(t, path), "permission")["bash"].(map[string]any); bash["sudo rm*"] != "ask" {
+		t.Errorf("the rule of the user is gone: %v", bash)
+	}
+	passesEveryVerify(t)
+}
+
+func declareForOpenCode(t *testing.T, project string, permission map[string]any) {
+	t.Helper()
+	editProjectConfig(t, project, func(cfg map[string]any) {
+		object(cfg, "components")["settings"] = map[string]any{"enabled": true}
+		object(object(cfg, "adapters"), "opencode")["settings"] = map[string]any{"permission": permission}
+	})
+}
+
+func TestPermissions_EveryDeclaredDenyCountsInAProjectOfAnOlderVersion(t *testing.T) {
+	for _, version := range olderProjects {
+		t.Run(version, func(t *testing.T) {
+			newMachineWithEveryTool(t)
+			project := projectFrom(t, version)
+			t.Chdir(project)
+			path := filepath.Join(project, "opencode.json")
+			for _, glob := range []string{"git * origin*", "sudo *", "git * origin*", "sudo *"} {
+				declareForOpenCode(t, project, map[string]any{"bash": map[string]any{glob: "deny"}})
+				mustRun(t, runApply, "--no-review")
+				passesEveryVerify(t)
+				if effects := openCodeEffects(t, path); strings.Contains(effects, "sudo rm x: deny") != (glob == "sudo *") {
+					t.Errorf("with a deny for %q:\n%s", glob, effects)
+				}
+			}
+			mustRun(t, runRemove, "--force")
+			if body, err := os.ReadFile(path); err == nil && strings.Contains(string(body), "permission") {
+				t.Errorf("remove left rules of SquadAI:\n%s", body)
+			}
+		})
+	}
+}
+
+func TestPermissions_SwitchedOff_ADeclaredDenyKeepsTheOtherAsks(t *testing.T) {
+	project := setUpTDD(t)
+	editProjectConfig(t, project, func(cfg map[string]any) {
+		object(cfg, "components")["permissions"] = map[string]any{"enabled": false}
+	})
+	declareForOpenCode(t, project, map[string]any{"bash": map[string]any{"*prod*": "deny"}})
+	mustRun(t, runApply, "--no-review")
+	effects := openCodeEffects(t, filepath.Join(project, "opencode.json"))
+	for _, want := range []string{"bash sudo rm x: ask", "bash sudo rm prod: deny"} {
+		if !strings.Contains(effects, want) {
+			t.Errorf("want %q in\n%s", want, effects)
+		}
+	}
+}
+
+func TestRemove_WithADeclaredDenyThatWasNeverApplied_LeavesNoRule(t *testing.T) {
+	for _, flags := range [][]string{{"--force"}, {"--force", "--agent=opencode"}} {
+		t.Run(strings.Join(flags, " "), func(t *testing.T) {
+			project := setUpTDD(t)
+			declareForOpenCode(t, project, map[string]any{"bash": map[string]any{"*prod*": "deny", "dd *": "deny"}})
+			mustRun(t, runRemove, flags...)
+			if body, err := os.ReadFile(filepath.Join(project, "opencode.json")); err == nil && strings.Contains(string(body), "permission") {
+				t.Errorf("remove left rules of SquadAI:\n%s", body)
+			}
 		})
 	}
 }

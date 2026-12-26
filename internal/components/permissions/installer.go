@@ -265,6 +265,12 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 		if err != nil {
 			return fmt.Errorf("read permissions managed keys sidecar: %w", err)
 		}
+		older := make(map[string][][]string)
+		for k := range overlayForAgent(action.Agent) {
+			if older[k], err = managed.OlderPaths(i.projectDir, relPath, k, before[k]); err != nil {
+				return fmt.Errorf("read what an older version set: %w", err)
+			}
+		}
 		managedKeys := existing
 		for _, k := range managedKeyNames(action.Agent) {
 			_, isMap := merged[k].(map[string]any)
@@ -292,7 +298,7 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 			paths := slices.DeleteFunc(addedPaths(others, merged[k]), func(p []string) bool {
 				return !slices.ContainsFunc(own, func(q []string) bool { return slices.Equal(p, q) })
 			})
-			if err := managed.AddManagedPaths(i.projectDir, relPath, k, paths); err != nil {
+			if err := managed.AddManagedPaths(i.projectDir, relPath, k, append(paths, older[k]...)); err != nil {
 				return fmt.Errorf("write permissions managed paths sidecar: %w", err)
 			}
 		}
@@ -741,61 +747,133 @@ func mergeOpenCodePermission(existing, overlay any, order *fileutil.KeyOrder) (u
 	return before, after
 }
 
-// GiveWay returns rules, which has OpenCode's in order, without the asks of the
-// overlay in recorded that a deny of declared is for. One that Apply would add
-// again stays.
-func GiveWay(rules, declared any, order *fileutil.KeyOrder, recorded [][]string) (any, error) {
+// GiveWay moves the asks of the overlay in recorded to where they do not stand
+// against a rule of declared: OpenCode applies the last match. It takes out those
+// with no such place and returns them as gone. The rules have the order next then,
+// which is nil when rules can stay as they are.
+func GiveWay(rules, declared any, order *fileutil.KeyOrder, recorded [][]string) (moved any, next *fileutil.KeyOrder, gone [][]string, err error) {
 	current, _ := rules.(map[string]any)
-	left := make(map[string]any, len(current))
-	for name, value := range current {
-		if section, isMap := value.(map[string]any); isMap {
-			value = maps.Clone(section)
-		}
-		left[name] = value
+	asks := slices.DeleteFunc(slices.Clone(recorded), func(path []string) bool {
+		return len(path) != 2 || valueIn(current, path) != "ask" || !decides(declared, path[0], path[1])
+	})
+	if len(asks) == 0 {
+		return rules, nil, nil, nil
 	}
-	var taken [][]string
-	for _, path := range recorded {
-		if len(path) != 2 || !denies(declared, path[0], path[1]) {
+	if keys := order.Keys(); slices.Index(keys, "shell") < slices.Index(keys, "bash") {
+		// Behind shell none of them has a place. Without a rule of the user they all go ahead of it.
+		var all [][]string
+		bash, _ := current["bash"].(map[string]any)
+		for glob, effect := range bash {
+			if effect == "ask" && isAmong(recorded, "bash", glob) {
+				all = append(all, []string{"bash", glob})
+			}
+		}
+		if slices.Contains(keys, "shell") && len(all) == len(bash) {
+			asks = append(slices.DeleteFunc(asks, func(path []string) bool { return path[0] == "bash" }), all...)
+		}
+	}
+	left, own := make(map[string]any), make(map[string]any)
+	for name, value := range current {
+		section, isMap := value.(map[string]any)
+		if isMap {
+			section = maps.Clone(section)
+			maps.DeleteFunc(section, func(glob string, _ any) bool { return isAmong(asks, name, glob) })
+			value = section
+		}
+		if !isMap || len(section) > 0 {
+			left[name] = value
+		}
+	}
+	for _, path := range asks {
+		if path[0] == "shell" {
+			path = []string{"bash", path[1]} // which goes under both names, as in the overlay
+		}
+		setRule(own, path, "ask")
+	}
+	if next, err = reordered(order, left); err != nil {
+		return nil, nil, nil, err
+	}
+	_, merged := mergeOpenCodePermission(left, own, next)
+	placed, _ := merged.(map[string]any)
+	for _, path := range asks {
+		if valueIn(placed, path) == "ask" {
+			setRule(left, path, "ask")
+		} else {
+			gone = append(gone, path)
+		}
+	}
+	stays := func(path []string) bool {
+		return slices.Equal(rulesBefore(left, next, path, recorded), rulesBefore(rules, order, path, recorded))
+	}
+	if len(gone) == 0 && !slices.ContainsFunc(asks, func(path []string) bool { return !stays(path) }) {
+		return rules, nil, nil, nil
+	}
+	if next, err = reordered(next, left); err != nil {
+		return nil, nil, nil, err
+	}
+	return left, next, gone, nil
+}
+
+// reordered returns the order in which order writes rules.
+func reordered(order *fileutil.KeyOrder, rules map[string]any) (*fileutil.KeyOrder, error) {
+	text, err := order.Marshal(rules)
+	return fileutil.ReadKeyOrder(text), err
+}
+
+func setRule(rules map[string]any, path []string, effect string) {
+	section, _ := rules[path[0]].(map[string]any)
+	if section == nil {
+		section = make(map[string]any)
+		rules[path[0]] = section
+	}
+	section[path[1]] = effect
+}
+
+func isAmong(paths [][]string, section, pattern string) bool {
+	return slices.ContainsFunc(paths, func(path []string) bool { return slices.Equal(path, []string{section, pattern}) })
+}
+
+func valueIn(rules map[string]any, path []string) any {
+	section, _ := rules[path[0]].(map[string]any)
+	return section[path[1]]
+}
+
+// rulesBefore lists the rules for the tool of path that OpenCode reads ahead of it, but those in skip.
+func rulesBefore(rules any, order *fileutil.KeyOrder, path []string, skip [][]string) []string {
+	sections, _ := rules.(map[string]any)
+	var before []string
+	for _, name := range order.Keys() {
+		if sections[name] == nil || !coversSection(name, path[0]) {
 			continue
 		}
-		if section, _ := left[path[0]].(map[string]any); section[path[1]] == "ask" {
-			taken = append(taken, path)
-			if delete(section, path[1]); len(section) == 0 {
-				delete(left, path[0])
+		section, isMap := sections[name].(map[string]any)
+		if !isMap {
+			before = append(before, name)
+			continue
+		}
+		for _, glob := range order.Child(name).Keys() {
+			if name == path[0] && glob == path[1] {
+				return before
+			}
+			if section[glob] != nil && !isAmong(skip, name, glob) {
+				before = append(before, name+" "+glob)
 			}
 		}
 	}
-	if len(taken) == 0 {
-		return rules, nil
-	}
-	text, err := order.Marshal(left)
-	if err != nil {
-		return nil, err
-	}
-	_, again := mergeOpenCodePermission(left, overlayForAgent(domain.AgentOpenCode)["permission"], fileutil.ReadKeyOrder(text))
-	added, _ := again.(map[string]any)
-	for _, path := range taken {
-		if section, _ := added[path[0]].(map[string]any); section[path[1]] == nil {
-			continue
-		}
-		section, _ := left[path[0]].(map[string]any)
-		if section == nil {
-			section = make(map[string]any)
-			left[path[0]] = section
-		}
-		section[path[1]] = "ask"
-	}
-	return left, nil
+	return before
 }
 
-// denies reports whether rules have a deny for all that pattern matches in section.
-func denies(rules any, section, pattern string) bool {
+// coversSection reports whether the rules under name are for section, in a version of OpenCode.
+func coversSection(name, section string) bool {
+	return slices.ContainsFunc([]openCodeVersion{1, 2}, func(v openCodeVersion) bool { return Covers(v.section(name), v.section(section)) })
+}
+
+// decides reports whether rules allow or deny something that pattern matches in section.
+func decides(rules any, section, pattern string) bool {
 	for name, value := range openCodeSection(rules, &fileutil.KeyOrder{}) {
 		for glob, effect := range openCodeSection(value, &fileutil.KeyOrder{}) {
-			for _, v := range []openCodeVersion{1, 2} {
-				if effect == "deny" && Covers(v.section(name), v.section(section)) && Covers(v.glob(glob), v.glob(pattern)) {
-					return true
-				}
+			if effect != "ask" && coversSection(name, section) && (overlaps(glob, pattern) || overlaps(openCodeVersion(2).glob(glob), openCodeVersion(2).glob(pattern))) {
+				return true
 			}
 		}
 	}

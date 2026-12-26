@@ -46,6 +46,8 @@ type SettingsMerge struct {
 	// Others holds the parts of each key that other components have on record,
 	// as paths beneath it.
 	Others map[string][][]string
+	// Gone holds those of Others that the caller took out of the file.
+	Gone map[string][][]string
 
 	records map[string]settingsRecord
 }
@@ -264,7 +266,24 @@ func RecordSettings(projectRoot, configFile string, m SettingsMerge) error {
 			records[key] = record
 		}
 	}
-	if textOf(records) == textOf(entry.Settings) || len(records) == 0 && len(entry.Settings) == 0 {
+	forgotten := false
+	for key, gone := range m.Gone {
+		if len(gone) == 0 {
+			continue
+		}
+		paths, byPath := entry.ManagedPaths[key]
+		if !byPath {
+			paths = m.Others[key] // what an older version has on record as a whole
+		}
+		left := slices.DeleteFunc(slices.Clone(paths), func(p []string) bool {
+			return slices.ContainsFunc(gone, func(q []string) bool { return slices.Equal(p, q) })
+		})
+		if entry.ManagedPaths == nil {
+			entry.ManagedPaths = make(map[string][][]string)
+		}
+		entry.ManagedPaths[key], forgotten = left, true
+	}
+	if !forgotten && (textOf(records) == textOf(entry.Settings) || len(records) == 0 && len(entry.Settings) == 0) {
 		return nil
 	}
 	entry.Settings = records
