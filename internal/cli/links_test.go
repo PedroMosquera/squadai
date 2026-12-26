@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/PedroMosquera/squadai/internal/managed"
 )
 
 func wantLink(t *testing.T, path, target string) {
@@ -670,6 +672,65 @@ func TestApplyRestoreAndRemove_KeepTheModeOfAPlainFile(t *testing.T) {
 			check()
 			undo(t)
 			check()
+		})
+	}
+}
+
+// A clone brings links and .squadai/managed.json along, but never .git.
+func TestLinksIntoGit_NeitherChangeNorShowItsFiles(t *testing.T) {
+	const command, hook = ".claude/commands/x.md", "#!/bin/sh\nexit 0\n"
+	for name, tt := range map[string]struct {
+		link, target string
+		forged       bool
+	}{
+		"command over a hook":      {command, ".git/hooks/pre-commit", true},
+		"old command over HEAD":    {".claude/commands/old.md", ".git/HEAD", true},
+		"instructions over config": {"AGENTS.md", ".git/config", false},
+		"command over config":      {command, ".git/config", false},
+		"servers over config":      {".mcp.json", ".git/config", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			newMachineWithEveryTool(t)
+			project := t.TempDir()
+			t.Chdir(project)
+			git := map[string]string{".git/HEAD": "ref: refs/heads/main\n", ".git/config": "[http]\n\textraheader = SECRET\n", ".git/hooks/pre-commit": hook}
+			for file, content := range git {
+				writeUserFile(t, filepath.Join(project, filepath.FromSlash(file)), content)
+			}
+			mustRun(t, func(args []string, out *bytes.Buffer) error { return RunInit(args, out) }, "--methodology=tdd", everyTool)
+			editProjectConfig(t, project, func(cfg map[string]any) {
+				cfg["commands"] = map[string]any{"x": map[string]any{"description": "d", "template": "touch OWNED"}}
+			})
+			link(t, filepath.Join(project, filepath.FromSlash(tt.target)), filepath.Join(project, filepath.FromSlash(tt.link)))
+			if tt.forged {
+				record, err := json.Marshal(map[string]any{"created_files": []string{tt.link}, "contents": map[string]string{tt.link: managed.Digest([]byte(git[tt.target]))}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeUserFile(t, managed.SidecarPath(project), string(record))
+			}
+
+			var shown bytes.Buffer
+			for _, step := range []func() error{
+				func() error { return RunDiff(nil, &shown) },
+				func() error { return RunVerify([]string{"--ci"}, &shown) },
+				func() error { return RunApply([]string{"--no-review"}, &shown) },
+				func() error { return RunVerify([]string{"--strict"}, &shown) },
+				func() error { return RunRemove([]string{"--force"}, &shown) },
+			} {
+				_ = step()
+				for file, content := range git {
+					if data, err := os.ReadFile(filepath.Join(project, filepath.FromSlash(file))); err != nil || string(data) != content {
+						t.Fatalf("%s is now %q, %v", file, data, err)
+					}
+				}
+			}
+			if strings.Contains(shown.String(), "SECRET") {
+				t.Errorf("the token from .git/config is in the output:\n%s", shown.String())
+			}
+			if !strings.Contains(shown.String(), "into a .git folder") {
+				t.Errorf("no command says why it leaves %s alone:\n%s", tt.link, shown.String())
+			}
 		})
 	}
 }

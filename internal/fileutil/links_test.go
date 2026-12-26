@@ -296,3 +296,48 @@ func TestReadTarget_CountsAFileOutOfTheProjectAsMissing(t *testing.T) {
 		}
 	}
 }
+
+func TestLinksIntoGit_CountAsOutsideTheProject(t *testing.T) {
+	project := filepath.Join(t.TempDir(), "x.git", "worktree")
+	for _, dir := range []string{".git", "sub/.git"} {
+		mustWrite(t, filepath.Join(project, dir, "hooks", "pre-commit"), "hook\n", 0o755)
+	}
+	mustWrite(t, filepath.Join(project, "real.md"), "mine\n", 0o644)
+	for link, target := range map[string]string{
+		"hook.md":   ".git/hooks/pre-commit",
+		"case.md":   ".GIT/hooks/pre-commit",
+		"nested.md": "sub/.git/hooks/pre-commit",
+		"new.md":    ".git/hooks/post-merge",
+		"folder":    ".git/hooks",
+	} {
+		path := filepath.Join(project, link)
+		mustLink(t, target, path)
+		if link == "folder" {
+			path = filepath.Join(path, "pre-commit")
+		}
+		if !LeadsOutside(project, path) {
+			t.Errorf("%s: LeadsOutside is false", link)
+		}
+		if got, why := LinkProblem(project, path); got != filepath.Join(project, link) || !strings.Contains(why, ".git") {
+			t.Errorf("%s: LinkProblem = %q, %q", link, got, why)
+		}
+		if data, err := ReadTarget(project, path); err != nil || len(data) != 0 {
+			t.Errorf("%s: ReadTarget = %q, %v", link, data, err)
+		}
+		if _, err := WriteAtomic(project, path, []byte("evil"), 0o644); err == nil {
+			t.Errorf("%s: WriteAtomic writes there", link)
+		}
+		if err := Remove(project, path); err == nil && link != "case.md" && link != "new.md" {
+			t.Errorf("%s: Remove deletes there", link)
+		}
+	}
+	for _, dir := range []string{".git", "sub/.git"} {
+		if data, err := os.ReadFile(filepath.Join(project, dir, "hooks", "pre-commit")); err != nil || string(data) != "hook\n" {
+			t.Errorf("%s: the hook is %q, %v", dir, data, err)
+		}
+	}
+	mustLink(t, "real.md", filepath.Join(project, "fine.md"))
+	if link, why := LinkProblem(project, filepath.Join(project, "fine.md")); link != "" {
+		t.Errorf("a link inside the project is refused: %s", why)
+	}
+}

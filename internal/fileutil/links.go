@@ -12,6 +12,7 @@ import (
 
 const (
 	leadsOut    = "it is a link that leads out of the project"
+	leadsToGit  = "it is a link into a .git folder"
 	leadsAround = "it is a link that cannot be followed, or leads in a circle"
 	leadsToNone = "it is a link into a folder that does not exist"
 	leadsToDir  = "it is a link to a folder, and a file belongs there"
@@ -19,7 +20,9 @@ const (
 )
 
 // LeadsOutside reports whether path is in the project by name, but really
-// somewhere else, through a symbolic link. The file need not exist.
+// somewhere else, through a symbolic link. The file need not exist. A .git
+// folder is somewhere else too: a clone brings links along, but never the hooks
+// and credentials in there.
 func LeadsOutside(projectDir, path string) bool {
 	if projectDir == "" || !inside(projectDir, path) {
 		return false
@@ -29,7 +32,22 @@ func LeadsOutside(projectDir, path string) bool {
 		return true
 	}
 	target, err := realPath(path)
-	return err != nil || !reallyInside(root, target)
+	return err != nil || !reallyInside(root, target) || inGit(root, target)
+}
+
+// inGit reports whether target, below root, is in a .git folder, by whatever
+// name the disk accepts for it.
+func inGit(root, target string) bool {
+	own, err := os.Stat(filepath.Join(root, ".git"))
+	for dir := target; !SameFile(dir, root) && filepath.Dir(dir) != dir; dir = filepath.Dir(dir) {
+		if strings.EqualFold(filepath.Base(dir), ".git") {
+			return true
+		}
+		if info, statErr := os.Stat(dir); err == nil && statErr == nil && os.SameFile(info, own) {
+			return true
+		}
+	}
+	return false
 }
 
 // reallyInside is inside for paths without links. It also knows root itself, and
@@ -64,6 +82,9 @@ func LinkProblem(projectDir, path string) (link, why string) {
 		case err != nil:
 			return step, leadsAround
 		case LeadsOutside(projectDir, step):
+			if root, err := realPath(projectDir); err == nil && reallyInside(root, target) {
+				return step, leadsToGit
+			}
 			return step, leadsOut
 		}
 		if step == path {
