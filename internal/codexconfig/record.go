@@ -79,8 +79,10 @@ func (p Plan) fill(servers map[string]string) (Plan, error) {
 	for name := range maps.Keys(servers) {
 		leftovers[name] = ""
 	}
-	for _, s := range domain.DefaultMCPCatalog() {
-		leftovers[s.Name] = ""
+	if !p.known && HasBlock(p.Now) {
+		for _, s := range domain.DefaultMCPCatalog() {
+			leftovers[s.Name] = ""
+		}
 	}
 	maps.Copy(leftovers, wrote)
 

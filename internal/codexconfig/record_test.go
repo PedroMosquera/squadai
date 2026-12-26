@@ -201,6 +201,37 @@ func TestPlanFor_AServerAddedInTheBlockAfterwardsIsTheUsers(t *testing.T) {
 	}
 }
 
+// Approvals without a server are for one in the settings of a trusted project.
+func TestPlanFor_ApprovalsForAServerThatSquadAINeverHadStay(t *testing.T) {
+	const approval = "# ask before the others\n[mcp_servers.github.tools.create_issue]\napproval_mode = \"approve\"\n"
+	for name, before := range map[string]func(t *testing.T, path string){
+		"first apply": func(*testing.T, string) {},
+		"later apply": func(t *testing.T, path string) { apply(t, path, project(t), one("squadai", squadai)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := home(t, "")
+			before(t, path)
+			doc, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, path, string(doc)+"\n"+approval)
+			for _, servers := range []map[string]string{one("context7", context7), nil} {
+				if p := apply(t, path, project(t), servers); !strings.Contains(p.Next, approval) {
+					t.Errorf("got:\n%s", p.Next)
+				}
+			}
+		})
+	}
+}
+
+func TestPlanFor_ApprovalsThatAnOlderVersionLeftBehindGo(t *testing.T) {
+	path := home(t, begin+context7+"\n"+end+"\n[mcp_servers.github.tools.create_issue]\napproval_mode = \"approve\"\n")
+	if p := apply(t, path, project(t), one("context7", context7)); strings.Contains(p.Next, "github") {
+		t.Errorf("Codex does not start with this:\n%s", p.Next)
+	}
+}
+
 func TestPlanFor_AThirdProjectLeavesTheDefinitionThatIsThere(t *testing.T) {
 	path := home(t, "[mcp_servers.memory]\ncommand = \"mine\"\n")
 	a, b := project(t), project(t)
