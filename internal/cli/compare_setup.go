@@ -118,7 +118,7 @@ func (f setupForm) outdatedParts(fit *budget.FitResult, base *domain.MergedConfi
 	}
 	var parts []domain.PlannedAction
 	for _, a := range f.actions {
-		if leftOut[a.Component] && a.Action != domain.ActionSkip && !a.Stays() && !f.onlyAdds(a, homeDir, projectDir) {
+		if leftOut[a.Component] && a.Action != domain.ActionSkip && !a.Stays() {
 			parts = append(parts, a)
 		}
 	}
@@ -138,20 +138,6 @@ func (f setupForm) outdatedParts(fit *budget.FitResult, base *domain.MergedConfi
 			return a.Component == b.Component && (a.TargetPath == b.TargetPath || a.Component == domain.ComponentMCP && a.Agent == b.Agent)
 		})
 	}), nil
-}
-
-func (f setupForm) onlyAdds(a domain.PlannedAction, homeDir, projectDir string) bool {
-	if a.Action == domain.ActionDelete {
-		return false
-	}
-	old, full, err := f.planner.RenderAction(a, homeDir, projectDir)
-	if err != nil || len(old) == 0 {
-		return true
-	}
-	if strings.EqualFold(filepath.Ext(a.TargetPath), ".json") {
-		return lacksOnlyEntries(old, full, false)
-	}
-	return lacksOnlySections(string(old), string(full))
 }
 
 // limitForm plans for every tool of the setup: the more tools, the more a

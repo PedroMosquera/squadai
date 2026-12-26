@@ -544,3 +544,33 @@ func TestDefaultProfile_TextOfTheUserInASharedFile_DoesNotCountTowardsTheCap(t *
 		})
 	}
 }
+
+func TestDefaultProfile_MemorySwitchedOffLater_VerifyPasses(t *testing.T) {
+	for _, changed := range []string{"methodology", "tool"} {
+		t.Run(changed, func(t *testing.T) {
+			newMachineWithEveryTool(t)
+			project := t.TempDir()
+			t.Chdir(project)
+			tools := everyTool
+			if changed == "tool" {
+				tools = "--agents=claude-code,opencode,codex"
+			}
+			initAndApply(t, "--methodology=tdd", tools, "--mcp=context7,github")
+			editProjectConfig(t, project, setDefaultProfileOf("cheap"))
+			editProjectConfig(t, project, func(cfg map[string]any) {
+				if changed == "tool" {
+					object(cfg, "adapters")["cursor"] = map[string]any{"enabled": true}
+				} else {
+					cfg["methodology"] = "sdd"
+				}
+			})
+			mustRun(t, runApply, "--no-review")
+			passesEveryVerify(t)
+			editProjectConfig(t, project, func(cfg map[string]any) {
+				object(object(cfg, "components"), "memory")["enabled"] = false
+			})
+			mustRun(t, runApply, "--no-review")
+			passesEveryVerify(t)
+		})
+	}
+}
