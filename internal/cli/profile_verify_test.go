@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -383,7 +384,7 @@ func TestDiff_AfterAProfileForOneRun_SaysWhyItListsChanges(t *testing.T) {
 
 func TestTokenCap_KeepsWhatThePolicyRequires(t *testing.T) {
 	for _, tc := range []struct{ part, profile string }{
-		{"memory", "cheap"}, {"memory", "debug"}, {"skills", "debug"}, {"rules", "debug"}, {"agents", "cheap"},
+		{"memory", "cheap"}, {"memory", "debug"}, {"skills", "debug"}, {"skills", "cheap"}, {"rules", "debug"}, {"agents", "cheap"}, {"mcp", "cheap"},
 	} {
 		t.Run(tc.part+" with "+tc.profile, func(t *testing.T) {
 			project := setUpTDD(t)
@@ -412,4 +413,58 @@ func TestDefaultProfile_KeepsAServerThatThePolicyRequires(t *testing.T) {
 		t.Errorf("servers = %v, want the required context7 and none that the profile leaves out", servers)
 	}
 	passesEveryVerify(t)
+}
+
+func TestProfile_WithAServerThatThePolicyRequires_VerifyPasses(t *testing.T) {
+	project := setUpTDD(t)
+	requireContext7(t, project)
+	for _, flag := range []string{"--profile=cheap", "--profile=debug", "--max-tokens=1"} {
+		applyOutput(t, flag)
+		servers := object(jsonObject(t, filepath.Join(project, ".mcp.json")), "mcpServers")
+		if servers["context7"] == nil {
+			t.Errorf("%s: servers = %v, want the required context7", flag, servers)
+		}
+		passesEveryVerify(t)
+		applyProject(t)
+	}
+}
+
+// Rules and settings cost the model no tokens.
+func TestTokenCap_NeverLeavesOutProtection(t *testing.T) {
+	const policy = `{"version":1,"mode":"team","required":{"components":{"agents":{"enabled":true}}}}`
+	for name, tc := range map[string]struct{ policy, profile, flag string }{
+		"required part over the cap of the default profile": {policy, "cheap", ""},
+		"required part over the cap of the flag":            {policy, "", "--max-tokens=6000"},
+		"nothing fits":                                      {"", "", "--max-tokens=1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			newMachineWithEveryTool(t)
+			project := t.TempDir()
+			t.Chdir(project)
+			mustRun(t, func(args []string, out *bytes.Buffer) error { return RunInit(args, out) }, "--methodology=tdd", everyTool)
+			editProjectConfig(t, project, func(cfg map[string]any) {
+				cfg["components"].(map[string]any)["settings"] = map[string]any{"enabled": true}
+				cfg["adapters"].(map[string]any)["claude-code"].(map[string]any)["settings"] = map[string]any{"permissions": map[string]any{"deny": []any{"Read(ours)"}}}
+				if tc.profile != "" {
+					setDefaultProfileOf(tc.profile)(cfg)
+				}
+			})
+			if tc.policy != "" {
+				writeUserFile(t, filepath.Join(project, ".squadai", "policy.json"), tc.policy)
+			}
+			args := []string{"--no-review"}
+			if tc.flag != "" {
+				args = append(args, tc.flag)
+			}
+			mustRun(t, runApply, args...)
+			deny, _ := object(jsonObject(t, filepath.Join(project, ".claude", "settings.json")), "permissions")["deny"].([]any)
+			if len(deny) < 5 || !slices.Contains(deny, any("Read(ours)")) {
+				t.Errorf("deny rules = %v, want those of SquadAI and the declared one", deny)
+			}
+			if rules := object(jsonObject(t, filepath.Join(project, "opencode.json")), "permission"); rules["read"] == nil {
+				t.Errorf("opencode.json has the rules %v", rules)
+			}
+			passesEveryVerify(t)
+		})
+	}
 }

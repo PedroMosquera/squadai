@@ -76,12 +76,10 @@ var componentPriority = []domain.ComponentID{
 	domain.ComponentSkills,
 	domain.ComponentMemory,
 	domain.ComponentRules,
-	domain.ComponentSettings,
 	domain.ComponentMCP,
 	domain.ComponentAgents,
 	domain.ComponentEfficiency,
 	domain.ComponentBrand,
-	domain.ComponentPermissions,
 }
 
 // budgetFileName is the persisted budget sidecar under .squadai/.
@@ -94,7 +92,8 @@ func budgetPath(projectDir string) string {
 
 // isContentComponent reports whether c is a content component subject to budget
 // truncation. Components not in the priority list (cleanup, hooks, agent_teams,
-// workflows) are operational and always kept in ModeFull.
+// workflows, settings, permissions) are operational and always kept in ModeFull:
+// the model never reads them, and some of them protect files.
 func isContentComponent(c domain.ComponentID) bool {
 	for _, p := range componentPriority {
 		if p == c {
@@ -176,6 +175,9 @@ func Fit(actions []domain.PlannedAction, opts Options) (*FitResult, error) {
 
 	// effective returns the token contribution of a component under its mode.
 	effective := func(c domain.ComponentID) int {
+		if !isContentComponent(c) {
+			return 0
+		}
 		switch modeByComp[c] {
 		case ModeOmit:
 			return 0

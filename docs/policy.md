@@ -49,7 +49,7 @@ Path: `.squadai/policy.json`
 | `required` | object | Values enforced for locked fields |
 | `allowed` | object | Optional allow-lists for MCP servers, models, hook commands and plugin sources. See [Allow-lists](#allow-lists). |
 
-A context profile or a token cap never shortens or leaves out a part that `required` names. The rest of the setup still follows the profile.
+A context profile or a token cap never shortens or leaves out what `required` names. The rest of the setup still follows the profile. Settings and permission rules stay in full with any profile or cap.
 
 ## Allow-lists
 

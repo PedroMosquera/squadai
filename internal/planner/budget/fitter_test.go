@@ -291,8 +291,22 @@ func TestComponentPriority_EfficiencyDropsNearlyLast(t *testing.T) {
 	if effRank >= priorityRank(domain.ComponentBrand) {
 		t.Error("efficiency must rank below brand (drop before brand)")
 	}
-	if effRank >= priorityRank(domain.ComponentPermissions) {
-		t.Error("efficiency must rank below permissions")
+}
+
+func TestFit_SettingsAndPermissionsStayAndDoNotCount(t *testing.T) {
+	var actions []domain.PlannedAction
+	tokens := map[domain.ComponentID]int{domain.ComponentMCP: 50, domain.ComponentSettings: 400, domain.ComponentPermissions: 400}
+	for _, c := range []domain.ComponentID{domain.ComponentMCP, domain.ComponentSettings, domain.ComponentPermissions} {
+		actions = append(actions, domain.PlannedAction{ID: string(c), Component: c, Action: domain.ActionUpdate})
+	}
+	for _, tt := range []struct{ limit, want int }{{100, 3}, {1, 2}} {
+		res, err := Fit(actions, Options{MaxTokens: tt.limit, ComponentTokens: tokens})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Actions) != tt.want || !res.FitAchieved {
+			t.Errorf("cap %d: actions = %+v, fits = %v, want %d actions that fit", tt.limit, res.Actions, res.FitAchieved, tt.want)
+		}
 	}
 }
 

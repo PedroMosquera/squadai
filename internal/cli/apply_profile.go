@@ -109,6 +109,9 @@ func applyProfileToConfig(merged *domain.MergedConfig, name string, prof *domain
 	if required[domain.ComponentSkills] {
 		limited.SkillScopes = nil
 	}
+	if merged.Required.Components[string(domain.ComponentMCP)].Enabled {
+		limited.MCPServers = nil
+	}
 	prof = &limited
 	merged.ActiveContextProfile = prof
 	merged.ActiveProfileName = name

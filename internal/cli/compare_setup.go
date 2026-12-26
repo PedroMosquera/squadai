@@ -65,9 +65,8 @@ func compareWithSetup(base *domain.MergedConfig, adapters []domain.Adapter, home
 			applied = nil
 		}
 	}
-	required := requiredComponents(base)
 	mayDiffer := func(a domain.PlannedAction) bool {
-		return a.Action != domain.ActionSkip && budget.CanDrop(a.Component) && a.Component != domain.ComponentPermissions
+		return a.Action != domain.ActionSkip && budget.CanDrop(a.Component)
 	}
 	if !slices.ContainsFunc(full.actions, mayDiffer) {
 		return c, nil
@@ -96,11 +95,7 @@ func compareWithSetup(base *domain.MergedConfig, adapters []domain.Adapter, home
 			continue
 		}
 		for _, form := range forms {
-			gives := form.gives
-			if required[a.Component] {
-				gives = form.givesText
-			}
-			if gives(a, full, whole, homeDir, projectDir) {
+			if form.gives(a, full, whole, homeDir, projectDir) {
 				c.actions[i].Action = domain.ActionSkip
 				c.followed[a.Component] = form.name
 				break
@@ -151,13 +146,6 @@ func (f setupForm) sameTarget(a domain.PlannedAction) (actions []domain.PlannedA
 		}
 	}
 	return actions, len(actions) > 0 && !slices.ContainsFunc(actions, func(b domain.PlannedAction) bool { return b.Action != domain.ActionSkip })
-}
-
-// givesText reports whether the target of a is a text exactly as f writes it. A
-// JSON file never is: see gives.
-func (f limitedForm) givesText(a domain.PlannedAction, _, _ setupForm, _, _ string) bool {
-	_, settled := f.sameTarget(a)
-	return settled && !strings.EqualFold(filepath.Ext(a.TargetPath), ".json")
 }
 
 // gives reports whether the target of a, an action of plain, holds exactly
@@ -257,7 +245,7 @@ func lacksOnlyElements(have, want []any, extras bool) bool {
 }
 
 // requiredComponents returns the components of which the team policy requires
-// something. No profile excuses a difference there.
+// something. No profile or token cap shortens them or leaves them out.
 func requiredComponents(merged *domain.MergedConfig) map[domain.ComponentID]bool {
 	required := map[domain.ComponentID]bool{
 		domain.ComponentMCP:     len(merged.Required.MCP) > 0,
