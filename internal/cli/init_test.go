@@ -479,7 +479,7 @@ func TestRunInit_MCPContext7EnabledByDefault(t *testing.T) {
 	}
 }
 
-func TestRunInit_MCPSummaryPrinted(t *testing.T) {
+func TestRunInit_MCPSummaryPrinted_AC_1_C_1(t *testing.T) {
 	const custom = `{"mcp":{"z-custom":{"enabled":true,"url":"private-value"},"a-disabled":{"enabled":false}}}`
 	for _, tc := range []struct {
 		name  string
@@ -491,8 +491,11 @@ func TestRunInit_MCPSummaryPrinted(t *testing.T) {
 		{"default", nil, "", []string{"context7", "github", "memory", "sentry", "sequential-thinking", "squadai"}},
 		{"one", []string{"--mcp=context7"}, "", []string{"context7"}},
 		{"force", []string{"--force", "--mcp=none"}, custom, []string{}},
+		{"force-recover", []string{"--force", "--mcp=context7"}, `{"mcp":`, []string{"context7"}},
 		{"merge", []string{"--merge", "--mcp=context7"}, custom, []string{"a-disabled", "context7", "z-custom"}},
 		{"control", []string{"--merge", "--mcp=none"}, `{"mcp":{"a\u202eb":{}}}`, []string{"a\u202eb"}},
+		{"skip-empty", []string{"--mcp=github"}, `{"mcp":{},"methodology":"sdd"}`, []string{}},
+		{"skip-custom", []string{"--mcp=github"}, custom, []string{"a-disabled", "z-custom"}},
 	} {
 		for _, mode := range []string{"human", "json"} {
 			t.Run(tc.name+"/"+mode, func(t *testing.T) {
@@ -511,6 +514,9 @@ func TestRunInit_MCPSummaryPrinted(t *testing.T) {
 				data, err := os.ReadFile(path)
 				if err != nil {
 					t.Fatal(err)
+				}
+				if strings.HasPrefix(tc.name, "skip-") && string(data) != tc.saved {
+					t.Error("skipped project changed")
 				}
 				var project domain.ProjectConfig
 				if err := json.Unmarshal(data, &project); err != nil {
@@ -547,6 +553,58 @@ func TestRunInit_MCPSummaryPrinted(t *testing.T) {
 				got, _, _ := strings.Cut(after, "\n")
 				if !ok || got != want || strings.Count(buf.String(), "MCP servers:") != 1 {
 					t.Errorf("MCP summary = %q, want %q", got, want)
+				}
+			})
+		}
+	}
+}
+
+func TestRunInit_SkipDanglingProjectLink_AC_2_C_2(t *testing.T) {
+	path := config.ProjectConfigPath(setupInitDir(t))
+	link(t, "missing.json", path)
+	if err := RunInit(nil, io.Discard); err == nil {
+		t.Error("expected a load error for a dangling project link")
+	}
+	if target, err := os.Readlink(path); err != nil || target != "missing.json" {
+		t.Error("init replaced the dangling project link")
+	}
+}
+
+func TestRunInit_SkipInvalidProject_AC_2_C_2(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		saved string
+	}{
+		{"malformed", `{"mcp":{"private-value":`},
+		{"control", `{"mcp":{"private-value\u001b":{}}}`},
+		{"directory", ""},
+	} {
+		for _, mode := range []string{"human", "json"} {
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				project := setupInitDir(t)
+				home := os.Getenv("HOME")
+				path := config.ProjectConfigPath(project)
+				if tc.saved == "" {
+					writeUserFile(t, filepath.Join(path, "sentinel"), "untouched")
+				} else {
+					writeUserFile(t, path, tc.saved)
+				}
+				before := projectSnapshot(t, project)
+				homeBefore := projectSnapshot(t, home)
+				args := []string{"--mcp=github", "--with-policy"}
+				if mode == "json" {
+					args = append(args, "--json")
+				}
+				var buf bytes.Buffer
+				err := RunInit(args, &buf)
+				if err == nil || strings.Contains(err.Error(), "private-value") {
+					t.Errorf("expected a safe load error, got %v", err)
+				}
+				if buf.Len() != 0 {
+					t.Error("unexpected output on failure")
+				}
+				if !maps.Equal(before, projectSnapshot(t, project)) || !maps.Equal(homeBefore, projectSnapshot(t, home)) {
+					t.Error("init changed the project or home on failure")
 				}
 			})
 		}
