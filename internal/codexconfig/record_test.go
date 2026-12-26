@@ -425,7 +425,7 @@ func TestAnyVersion(t *testing.T) {
 		"npx -y @a/b@1.2.3": "npx -y @a/b@latest", "npx a": "npx a@2.5", "/opt/bin/npx a@1": "/opt/bin/npx a@v1.2.3-rc.1", "uvx a@1.0.0+x tool": "uvx a@2 tool",
 		"docker run -i ghcr.io/a/b:v2.0.2 x": "docker run -i ghcr.io/a/b:3.1-alpine x", "docker run h:5000/a/b:1.2.3": "docker run h:5000/a/b:1.3.0",
 		"bunx a@1.0.0": "bunx a@2.0.0", "podman run a:1.0": "podman run a:1.1", "npx --yes --package a@1 b": "npx --yes --package a@2 b", "uvx --from a@1.0.0 b": "uvx --from a@2.0.0 b",
-		"docker run --rm -e KEY -v /x:/y --pull=always a/b:1.0": "docker run --rm -e KEY -v /x:/y --pull=always a/b:2.0",
+		"docker run --rm -e KEY -v /x:/y a/b:1.0": "docker run --rm -e KEY -v /x:/y a/b:2.0",
 	} {
 		if version(a) != version(b) {
 			t.Errorf("%q and %q count as different", a, b)
@@ -443,6 +443,30 @@ func TestAnyVersion(t *testing.T) {
 	} {
 		if version(a) == version(b) {
 			t.Errorf("%q and %q count as the same: %s", a, b, version(a))
+		}
+	}
+}
+
+func TestAnyVersion_OnlyThePackageItselfCanHaveAnotherVersion(t *testing.T) {
+	options := []string{"", "-y", "--yes", "-p", "--package", "--from", "--", "--quiet", "--bun", "--no-cache", "--registry r", "--package=x", "--call=x", "-c x",
+		"-i", "-t", "-it", "--rm", "-d", "-e K", "-eK", "--env K", "-v /a:/b", "--name n", "--pull=always", "--entrypoint x", "-e -i"}
+	for name, r := range runners {
+		pkg, others := "a@1.0.0", []string{"prod", "prod@6.6.6-evil.com", "prod@1.0.0"}
+		if r.first != "" {
+			pkg, others = "a:1.0", []string{"prod", "prod:6.6", "prod:1.0"}
+		}
+		for _, one := range options {
+			for _, two := range options {
+				front := strings.Fields(strings.Join([]string{name, r.first, one, two, pkg}, " "))
+				seen := map[string]string{}
+				for _, other := range others {
+					got := strings.Join(anyVersion(append(slices.Clone(front), other)), " ")
+					if seen[got] != "" {
+						t.Errorf("%v: %s and %s count as the same", front, seen[got], other)
+					}
+					seen[got] = other
+				}
+			}
 		}
 	}
 }

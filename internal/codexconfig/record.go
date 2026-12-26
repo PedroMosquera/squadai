@@ -447,9 +447,10 @@ type runner struct {
 	name *regexp.Regexp
 	// first is the word in front of the package, if there has to be one.
 	first string
-	// options may stand right in front of the package. What follows another
-	// option can be its value.
-	options []string
+	// options may stand in front of the package, and those in valued take the next
+	// word. Another option could take it too, so the package is not looked for
+	// behind one.
+	options, valued []string
 }
 
 // A version counts only in the name of the package. In other places it can be an
@@ -463,6 +464,7 @@ var (
 		name:    regexp.MustCompile(`^([\w.-]+(?::\d+)?(?:/[\w.-]+)*):(?:latest|v?\d+(?:\.\d+){1,2}(?:-[\w.-]+)?)$`),
 		first:   "run",
 		options: []string{"-i", "-t", "-it", "--interactive", "--tty", "--rm", "--init"},
+		valued:  []string{"-e", "--env", "-v", "--volume"},
 	}
 	runners = map[string]runner{"npx": npm, "bunx": npm, "uvx": npm, "docker": docker, "podman": docker}
 )
@@ -481,15 +483,15 @@ func anyVersion(start []string) []string {
 	if !ok {
 		return out
 	}
-	for i, arg := range args {
-		if strings.HasPrefix(arg, "-") {
-			continue
+	i := 0
+	for i < len(args) && (slices.Contains(r.options, args[i]) || slices.Contains(r.valued, args[i])) {
+		if slices.Contains(r.valued, args[i]) {
+			i++
 		}
-		if i > 0 && strings.HasPrefix(args[i-1], "-") && !strings.Contains(args[i-1], "=") && !slices.Contains(r.options, args[i-1]) {
-			continue
-		}
-		args[i] = r.name.ReplaceAllString(arg, "$1")
-		break
+		i++
+	}
+	if i < len(args) {
+		args[i] = r.name.ReplaceAllString(args[i], "$1")
 	}
 	return out
 }
