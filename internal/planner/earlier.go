@@ -1,6 +1,10 @@
 package planner
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/PedroMosquera/squadai/internal/fileutil"
+)
 
 // Versions 0.9.0 and 0.10.0 recorded that they created a file, but not what
 // they wrote. Later versions record it, so nothing has to be added here for them.
@@ -63,7 +67,7 @@ var earlierTexts = map[string]bool{
 // setup that is written as text now: without its name, or with a second header
 // when the content brings its own.
 func earlierSkills(description, text string) [][]byte {
-	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = fileutil.PlainText(text)
 	head := "---\ndescription: " + description + "\n---\n"
 	out := [][]byte{[]byte(head + "\n" + text)}
 	if _, body, ok := strings.Cut(text, "\n---\n"); ok {

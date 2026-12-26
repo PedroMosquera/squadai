@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"text/template"
 
 	"github.com/PedroMosquera/squadai/internal/assets"
@@ -168,6 +169,7 @@ func TemplateContentWithContext(cfg domain.CopilotConfig, projectDir string) str
 		// On resolution error, fall back to standard template.
 		return standardTemplate(cfg.Meta)
 	}
+	resolved = strings.TrimRight(resolved, "\n")
 	if resolved == "" {
 		return standardTemplate(cfg.Meta)
 	}

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 )
 
 // WriteResult reports what happened during a write.
@@ -100,52 +102,88 @@ func replace(path string, content []byte, perm os.FileMode) (WriteResult, error)
 	return WriteResult{Changed: true, Created: created}, nil
 }
 
+var lineEnding = regexp.MustCompile("\r*\n")
+
+// PlainText returns s with plain line endings. It counts every carriage return
+// before a newline as part of the line ending, as git leaves none of them.
+func PlainText(s string) string {
+	if !strings.Contains(s, "\r\n") {
+		return s
+	}
+	return lineEnding.ReplaceAllString(s, "\n")
+}
+
 // ReadText is os.ReadFile for text that is compared or merged with SquadAI's. It
-// returns plain line endings, for which WriteAtomic puts back those of the file.
+// returns PlainText, for which WriteAtomic puts back the line endings of the file.
 // Git checks files out with Windows line endings under core.autocrlf.
 func ReadText(path string) ([]byte, error) {
 	data, err := os.ReadFile(path)
-	return bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n")), err
+	return []byte(PlainText(string(data))), err
 }
 
-// withLineEndings returns content with the line endings of now: a line that now
-// has too keeps its own, and any other gets the one that most lines there have.
+type textLine struct{ text, ending string }
+
+func linesOf(data string) []textLine {
+	var lines []textLine
+	for line := range strings.Lines(data) {
+		text := line
+		if at := lineEnding.FindStringIndex(line); at != nil {
+			text = line[:at[0]]
+		}
+		lines = append(lines, textLine{text, line[len(text):]})
+	}
+	return lines
+}
+
+// withLineEndings returns content with the line endings of now. The lines above
+// and below what changed keep their own, and so does a line that now has too. Any
+// other gets the one that most lines there have.
 func withLineEndings(content, now []byte) []byte {
 	if !bytes.Contains(now, []byte("\r\n")) {
 		return content
 	}
-	windows, total := 0, 0
-	has := make(map[string][]bool)
-	for line := range bytes.Lines(now) {
-		text, ended := bytes.CutSuffix(line, []byte("\n"))
-		if !ended {
-			break
-		}
-		text, isWindows := bytes.CutSuffix(text, []byte("\r"))
-		has[string(text)] = append(has[string(text)], isWindows)
-		total++
-		if isWindows {
+	have, want := linesOf(string(now)), linesOf(string(content))
+	most, windows := "\n", 0
+	for _, line := range have {
+		if len(line.ending) > 1 {
 			windows++
 		}
 	}
+	if 2*windows > len(have) {
+		most = "\r\n"
+	}
+	keep := func(to *textLine, from textLine) {
+		if to.ending != "" && from.ending != "" {
+			to.ending = from.ending
+		} else if to.ending != "" {
+			to.ending = most
+		}
+	}
+	// From the end first: a section of SquadAI ends in a line that no user has.
+	last, end := len(have), len(want)
+	for last > 0 && end > 0 && have[last-1].text == want[end-1].text {
+		last, end = last-1, end-1
+		keep(&want[end], have[last])
+	}
+	first := 0
+	for first < min(last, end) && have[first].text == want[first].text {
+		keep(&want[first], have[first])
+		first++
+	}
+	others := make(map[string][]textLine)
+	for _, line := range have[first:last] {
+		others[line.text] = append(others[line.text], line)
+	}
+	for i := first; i < end; i++ {
+		from := textLine{ending: most}
+		if same := others[want[i].text]; len(same) > 0 {
+			from, others[want[i].text] = same[0], same[1:]
+		}
+		keep(&want[i], from)
+	}
 	var out bytes.Buffer
-	for line := range bytes.Lines(content) {
-		text, ended := bytes.CutSuffix(line, []byte("\n"))
-		if _, known := has[string(text)]; !known && ended {
-			text = bytes.TrimSuffix(text, []byte("\r"))
-		}
-		out.Write(text)
-		if !ended {
-			break
-		}
-		isWindows := 2*windows > total
-		if endings := has[string(text)]; len(endings) > 0 {
-			isWindows, has[string(text)] = endings[0], endings[1:]
-		}
-		if isWindows {
-			out.WriteByte('\r')
-		}
-		out.WriteByte('\n')
+	for _, line := range want {
+		out.WriteString(line.text + line.ending)
 	}
 	return out.Bytes()
 }

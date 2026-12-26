@@ -498,7 +498,7 @@ func keepRefinement(content, existing string) string {
 // wrote nothing yet.
 func ProjectInstructions(text string) string {
 	var written []string
-	for _, s := range marker.ExtractSections(strings.ReplaceAll(text, "\r\n", "\n"), refinementSectionID) {
+	for _, s := range marker.ExtractSections(fileutil.PlainText(text), refinementSectionID) {
 		if strings.TrimSpace(s) != "" && strings.TrimSpace(s) != refinementPlaceholder && !slices.Contains(written, s) {
 			written = append(written, s)
 		}

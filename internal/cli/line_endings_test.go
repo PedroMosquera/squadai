@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -194,4 +195,80 @@ func TestLineEndings_AppendingAPlainLineToAWindowsCheckout(t *testing.T) {
 			t.Errorf("after remove: %q", got)
 		}
 	})
+}
+
+func TestLineEndings_OfTheTextsInTheSetup(t *testing.T) {
+	for name, ending := range map[string]string{"windows": "\r\n", "converted twice": "\r\r\n"} {
+		t.Run(name, func(t *testing.T) {
+			project := setUpTDD(t)
+			text, description := "a rule"+ending+"and another"+ending, "First"+ending+"second"
+			writeUserFile(t, filepath.Join(project, ".squadai", "text.md"), text)
+			editProjectConfig(t, project, func(cfg map[string]any) {
+				cfg["skills"] = map[string]any{
+					"inline": map[string]any{"description": description, "content": text},
+					"file":   map[string]any{"description": description, "content_file": "text.md"},
+				}
+				cfg["agents"] = map[string]any{
+					"inline": map[string]any{"description": description, "mode": "subagent", "prompt": text},
+					"file":   map[string]any{"description": description, "mode": "subagent", "prompt_file": "text.md"},
+				}
+				cfg["commands"] = map[string]any{"mine": map[string]any{"description": description, "template": text}}
+				cfg["rules"] = map[string]any{"team_standards": text}
+				cfg["copilot"] = map[string]any{"instructions_template": "custom", "custom_content": text}
+			})
+			mustRun(t, runApply, "--no-review")
+			written := treeOf(t, project)
+			for path, part := range map[string]string{
+				".claude/skills/inline/SKILL.md": "and another", ".claude/skills/file/SKILL.md": "and another",
+				".claude/agents/inline.md": "and another", ".claude/agents/file.md": "and another",
+				".opencode/commands/mine.md": "and another", "AGENTS.md": "and another",
+				".github/copilot-instructions.md": "and another",
+			} {
+				if !strings.Contains(written[path], part) {
+					t.Errorf("precondition: %s does not have the text", path)
+				}
+			}
+			passesEveryVerify(t)
+			mustRun(t, runApply, "--no-review")
+			if !maps.Equal(treeOf(t, project), written) {
+				t.Error("a second apply changes files")
+			}
+		})
+	}
+}
+
+func TestCopilotInstructions_ThatEndInNewlinesAreUpToDateAfterAnApply(t *testing.T) {
+	project := setUpTDD(t)
+	for name, text := range map[string]string{"file": "Be kind.\n", "custom": "Be brief.\n\n"} {
+		writeUserFile(t, filepath.Join(project, ".squadai", "copilot.md"), text)
+		template := map[string]string{"file": "file:copilot.md", "custom": "custom"}[name]
+		editProjectConfig(t, project, func(cfg map[string]any) {
+			cfg["copilot"] = map[string]any{"instructions_template": template, "custom_content": text}
+		})
+		mustRun(t, runApply, "--no-review")
+		if got := readFile(t, filepath.Join(project, ".github", "copilot-instructions.md")); !strings.Contains(got, strings.TrimSpace(text)) {
+			t.Errorf("%s: %q", name, got)
+		}
+		passesEveryVerify(t)
+	}
+}
+
+func TestLineEndings_ASectionThatGoesKeepsThoseBelowIt(t *testing.T) {
+	const own = "\r\nuser\r\n\nuser2\r\n\r\nuser3\n"
+	project := setupHooksProject(t, map[string]string{"AGENTS.md": "My notes.\n"})
+	mustRun(t, runApply, "--no-review")
+	path := filepath.Join(project, "AGENTS.md")
+	appendTo(t, path, own)
+	before := readFile(t, path)
+	editProjectConfig(t, project, func(cfg map[string]any) {
+		cfg["components"].(map[string]any)["efficiency"] = map[string]any{"enabled": false}
+	})
+	mustRun(t, runApply, "--no-review")
+	if got := readFile(t, path); got == before || !strings.HasSuffix(got, own) {
+		t.Errorf("after the apply:\n%q", got)
+	}
+	mustRun(t, runRemove, "--force")
+	if got := readFile(t, path); !strings.HasSuffix(got, own) {
+		t.Errorf("after remove: %q", got)
+	}
 }

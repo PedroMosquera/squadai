@@ -1,12 +1,13 @@
 package managed
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"maps"
 	"reflect"
 	"slices"
+
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 )
 
 // RecordContents remembers the given contents by path. SquadAI must have
@@ -72,7 +73,7 @@ func CompareContent(projectRoot, path string, content []byte) (ContentRecord, er
 // Digest identifies the content of a file. It ignores line endings, which git
 // may convert on checkout.
 func Digest(data []byte) string {
-	sum := sha256.Sum256(bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n")))
+	sum := sha256.Sum256([]byte(fileutil.PlainText(string(data))))
 	return hex.EncodeToString(sum[:16])
 }
 

@@ -220,7 +220,7 @@ func (w *wholeFiles) digest(path string, data []byte) string {
 // plainText returns data in the words of this version, without what may differ
 // from one checkout or one /squadai-init to the next.
 func (w *wholeFiles) plainText(path string, data []byte) string {
-	text := strings.ReplaceAll(string(data), "\r\n", "\n")
+	text := fileutil.PlainText(string(data))
 	text = string(cleanup.SquadAIText(cleanup.WholeFileComponent(w.projectDir, path), []byte(text)))
 	return strings.TrimRight(earlierPhrases.Replace(text), "\n")
 }
