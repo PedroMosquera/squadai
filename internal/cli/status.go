@@ -15,7 +15,6 @@ import (
 	"github.com/PedroMosquera/squadai/internal/exitcode"
 	"github.com/PedroMosquera/squadai/internal/planner"
 	"github.com/PedroMosquera/squadai/internal/squadrefine"
-	"github.com/PedroMosquera/squadai/internal/verify"
 )
 
 type squadRefinementInfo struct {
@@ -89,8 +88,7 @@ func RunStatus(args []string, stdout io.Writer) error {
 	}
 
 	// Run verify to get health results.
-	v := verify.New()
-	verifyReport, verifyErr := v.Verify(mergedCfg, adapters, homeDir, projectDir)
+	verifyReport, verifyErr := verifyProject(&cfgBeforeProfile, adapters, homeDir, projectDir)
 	if verifyErr != nil {
 		verifyReport = nil
 	}

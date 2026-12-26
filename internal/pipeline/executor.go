@@ -1,7 +1,9 @@
 package pipeline
 
 import (
+	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 
@@ -23,6 +25,7 @@ type Executor struct {
 	backupStore    *backup.Store // nil = no backup/rollback
 	sink           EventSink     // progress event sink; defaults to NopSink
 	policy         domain.ApplyPolicy
+	ctx            context.Context
 }
 
 // New returns an Executor configured with component installers and copilot manager.
@@ -41,6 +44,7 @@ func New(
 		copilotCfg:     copilotCfg,
 		backupStore:    backupStore,
 		sink:           NopSink{},
+		ctx:            context.Background(),
 	}
 }
 
@@ -67,8 +71,8 @@ func (e *Executor) WithPolicy(p domain.ApplyPolicy) *Executor {
 //
 // When a backup store is configured:
 //   - All target files are snapshotted before any mutations.
-//   - On first failure, remaining actions are marked as rolled_back and
-//     all files are restored from the snapshot.
+//   - On first failure, or when the context is canceled, remaining actions
+//     are marked as rolled_back and all files are restored from the snapshot.
 //   - Returns an error only if backup creation or rollback itself fails.
 //
 // When no backup store is configured (legacy behavior):
@@ -94,8 +98,10 @@ func (e *Executor) Execute(plan []domain.PlannedAction) (*domain.ApplyReport, er
 	}
 
 	// Create backup if store is configured.
+	var newDirs []string
 	if e.backupStore != nil {
 		paths := e.collectTargetPaths(plan)
+		newDirs = missingDirs(paths)
 		if len(paths) > 0 {
 			manifest, err := e.backupStore.SnapshotFiles(e.projectDir, paths, "apply")
 			if err != nil {
@@ -120,7 +126,10 @@ loop:
 		ev.Type = EventStepStart
 		e.sink.Send(ev)
 
-		result := e.executeOne(action)
+		result := domain.StepResult{Action: action, Status: domain.StepFailed, Error: "interrupted before this step"}
+		if e.ctx.Err() == nil {
+			result = e.executeOne(action)
+		}
 		report.Steps = append(report.Steps, result)
 
 		switch {
@@ -148,6 +157,10 @@ loop:
 						e.sink.Send(Event{Type: EventPipelineDone, Total: total})
 						return report, fmt.Errorf("%w: %v", domain.ErrRollbackFailed, err)
 					}
+				}
+				for _, dir := range newDirs {
+					// Only an empty folder goes, so what somebody else put there stays.
+					_ = os.Remove(dir)
 				}
 
 				// Clean up managed sidecar entries for files tracked during
@@ -310,6 +323,10 @@ func (e *Executor) collectTargetPaths(plan []domain.PlannedAction) []string {
 		if action.TargetPath != "" && !seen[action.TargetPath] {
 			seen[action.TargetPath] = true
 			paths = append(paths, action.TargetPath)
+			if record, err := managed.RecordPath(e.projectDir, action.TargetPath); err == nil && e.projectDir != "" && !seen[record] {
+				seen[record] = true
+				paths = append(paths, record)
+			}
 		}
 	}
 	if e.projectDir != "" {
@@ -322,4 +339,26 @@ func (e *Executor) collectTargetPaths(plan []domain.PlannedAction) []string {
 		paths = append(paths, record)
 	}
 	return paths
+}
+
+// missingDirs returns the folders above paths that do not exist, deepest first.
+func missingDirs(paths []string) []string {
+	var dirs []string
+	for _, path := range paths {
+		for dir := filepath.Dir(path); !slices.Contains(dirs, dir); dir = filepath.Dir(dir) {
+			if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+				break
+			}
+			dirs = append(dirs, dir)
+		}
+	}
+	slices.SortFunc(dirs, func(a, b string) int { return len(b) - len(a) })
+	return dirs
+}
+
+// WithContext makes a canceled ctx stop Execute before the next step, as if
+// that step had failed. Returns e to allow method chaining.
+func (e *Executor) WithContext(ctx context.Context) *Executor {
+	e.ctx = ctx
+	return e
 }

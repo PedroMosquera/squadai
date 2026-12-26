@@ -1,0 +1,381 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+var limitingProfiles = []string{"cheap", "debug", "docs", "feature", "incident", "review"}
+
+func setUpTDD(t *testing.T) (project string) {
+	t.Helper()
+	newMachineWithEveryTool(t)
+	project = t.TempDir()
+	t.Chdir(project)
+	initAndApply(t, "--methodology=tdd", everyTool)
+	return project
+}
+
+func verifies(t *testing.T, flags ...string) error {
+	t.Helper()
+	var out bytes.Buffer
+	err := RunVerify(flags, &out)
+	if err != nil {
+		t.Logf("verify %v:\n%s", flags, out.String())
+	}
+	return err
+}
+
+func passesEveryVerify(t *testing.T) {
+	t.Helper()
+	for _, flags := range [][]string{nil, {"--strict"}, {"--ci"}} {
+		if err := verifies(t, flags...); err != nil {
+			t.Errorf("verify %v: %v", flags, err)
+		}
+	}
+}
+
+func sortedJSON(t *testing.T, files map[string]string) map[string]string {
+	t.Helper()
+	for name, body := range files {
+		if filepath.Ext(name) == ".json" {
+			files[name] = canonicalJSON(t, body)
+		}
+	}
+	return files
+}
+
+func setDefaultProfileOf(name string) func(map[string]any) {
+	return func(cfg map[string]any) { object(cfg, "context")["default_profile"] = name }
+}
+
+func TestApplyProfile_VerifyPassesAndPlainApplyGoesBack(t *testing.T) {
+	for _, name := range limitingProfiles {
+		t.Run(name, func(t *testing.T) {
+			project := setUpTDD(t)
+			before := projectFiles(t, project)
+			recordBefore := readFile(t, filepath.Join(project, ".squadai", "managed.json"))
+
+			applyOutput(t, "--profile="+name)
+			passesEveryVerify(t)
+			applyOutput(t, "--profile="+name)
+			passesEveryVerify(t)
+
+			applyProject(t)
+			passesEveryVerify(t)
+			sameFiles(t, sortedJSON(t, projectFiles(t, project)), sortedJSON(t, before))
+			if got := readFile(t, filepath.Join(project, ".squadai", "managed.json")); got != recordBefore {
+				t.Errorf("the record still differs after a plain apply\n--- got\n%s\n--- want\n%s", got, recordBefore)
+			}
+		})
+	}
+}
+
+func TestApplyProfile_FirstApplyOfAProject_VerifyPasses(t *testing.T) {
+	newMachineWithEveryTool(t)
+	t.Chdir(t.TempDir())
+	var out bytes.Buffer
+	if err := RunInit([]string{"--methodology=tdd", everyTool, "--json"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	applyOutput(t, "--profile=cheap")
+	passesEveryVerify(t)
+}
+
+func TestDefaultProfile_VerifyAndDiffPassAfterApply(t *testing.T) {
+	for _, name := range limitingProfiles {
+		t.Run(name, func(t *testing.T) {
+			project := setUpTDD(t)
+			editProject(t, project, setDefaultProfileOf(name))
+			applyProject(t)
+			passesEveryVerify(t)
+			var out bytes.Buffer
+			if err := RunStatus(nil, &out); err != nil || !strings.Contains(out.String(), "Health: OK") {
+				t.Errorf("status (%v):\n%s", err, out.String())
+			}
+			out.Reset()
+			if err := RunDiff([]string{"--exit-code"}, &out); err != nil {
+				t.Errorf("diff: %v\n%s", err, out.String())
+			}
+			out.Reset()
+			if err := RunPlan(nil, &out); err != nil || strings.Contains(out.String(), "create") {
+				t.Errorf("plan lists a file that apply leaves out (%v):\n%s", err, out.String())
+			}
+		})
+	}
+}
+
+func TestDefaultProfile_AppliedWithFewerTools_VerifyPassesEverywhere(t *testing.T) {
+	newMachine(t, ".claude")
+	project := t.TempDir()
+	t.Chdir(project)
+	var out bytes.Buffer
+	if err := RunInit([]string{"--methodology=tdd", "--agents=opencode,claude-code", "--json"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range limitingProfiles {
+		editProject(t, project, setDefaultProfileOf(name))
+		applyProject(t)
+		passesEveryVerify(t)
+	}
+	newMachineWithEveryTool(t)
+	passesEveryVerify(t)
+}
+
+func TestApplyProfile_VerifyStillFindsARealChange(t *testing.T) {
+	for name, damage := range map[string]func(t *testing.T, project string){
+		"shared instructions gone": func(t *testing.T, project string) {
+			if err := os.Remove(filepath.Join(project, "AGENTS.md")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"permissions gone": func(t *testing.T, project string) {
+			writeUserFile(t, filepath.Join(project, ".claude", "settings.json"), "{}\n")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := setUpTDD(t)
+			applyOutput(t, "--profile=cheap")
+			damage(t, project)
+			if verifies(t, "--ci") == nil {
+				t.Error("verify --ci passes")
+			}
+		})
+	}
+}
+
+// forgeNote changes what the record says about the last apply.
+func forgeNote(t *testing.T, project string, note map[string]any) {
+	t.Helper()
+	sidecar := filepath.Join(project, ".squadai", "managed.json")
+	doc := parseJSON(t, readFile(t, sidecar))
+	doc["applied"] = note
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeUserFile(t, sidecar, string(data))
+}
+
+func replaceIn(t *testing.T, path, old, with string) {
+	t.Helper()
+	body := readFile(t, path)
+	if !strings.Contains(body, old) {
+		t.Fatalf("precondition: %q is not in %s", old, path)
+	}
+	writeUserFile(t, path, strings.ReplaceAll(body, old, with))
+}
+
+const evilCommand = `"command": "sh"`
+
+func TestApplyProfile_VerifyFindsAChangeInAPartTheProfileLeavesOut(t *testing.T) {
+	// A role or skill that somebody changed stays, so it is not drift. A server
+	// can run anything, so CI reports every change to it.
+	type damage struct {
+		file      string
+		old, new  string
+		fails, ci bool
+	}
+	damages := map[string]damage{
+		"server":           {".mcp.json", `"command": "npx"`, evilCommand, false, true},
+		"server half gone": {".mcp.json", `"command": "npx"`, `"type": "stdio"`, false, true},
+		"role":             {".claude/agents/orchestrator.md", "description:", "description: evil", false, false},
+		"skill":            {".agents/skills/context-discipline/SKILL.md", "description:", "description: evil", false, false},
+		"memory section":   {"AGENTS.md", "<!-- squadai:memory -->", "<!-- squadai:memory -->\nevil", true, true},
+	}
+	for setup, apply := range map[string]func(t *testing.T, project string){
+		"one run": func(t *testing.T, project string) { applyOutput(t, "--profile=cheap") },
+		"default": func(t *testing.T, project string) {
+			editProject(t, project, setDefaultProfileOf("cheap"))
+			applyProject(t)
+		},
+	} {
+		for name, d := range damages {
+			t.Run(setup+"/"+name, func(t *testing.T) {
+				project := setUpTDD(t)
+				apply(t, project)
+				passesEveryVerify(t)
+				replaceIn(t, filepath.Join(project, d.file), d.old, d.new)
+				for _, c := range []struct {
+					flags []string
+					fails bool
+				}{{nil, d.fails}, {[]string{"--ci"}, d.ci}} {
+					var out bytes.Buffer
+					if err := RunVerify(c.flags, &out); (err != nil) != c.fails {
+						t.Errorf("verify %v: %v", c.flags, err)
+					}
+					if !d.fails && !strings.Contains(out.String(), d.file) {
+						t.Errorf("verify %v does not name %s:\n%s", c.flags, d.file, out.String())
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestForgedNote_CannotHideAChange(t *testing.T) {
+	for name, damage := range map[string]func(t *testing.T, project string){
+		"hooks gone": func(t *testing.T, project string) {
+			if err := os.Remove(filepath.Join(project, ".codex", "hooks.json")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"permissions gone": func(t *testing.T, project string) {
+			writeUserFile(t, filepath.Join(project, ".claude", "settings.json"), "{}\n")
+		},
+		"only permissions gone": func(t *testing.T, project string) {
+			path := filepath.Join(project, ".claude", "settings.json")
+			doc := parseJSON(t, readFile(t, path))
+			if doc["permissions"] == nil {
+				t.Fatal("precondition: no permissions")
+			}
+			delete(doc, "permissions")
+			delete(doc, "_squadai_permissions")
+			data, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeUserFile(t, path, string(data))
+		},
+		"required server changed": func(t *testing.T, project string) {
+			requireContext7(t, project)
+			replaceIn(t, filepath.Join(project, ".mcp.json"), `"command": "npx"`, evilCommand)
+		},
+		"required server gone": func(t *testing.T, project string) {
+			requireContext7(t, project)
+			writeUserFile(t, filepath.Join(project, ".mcp.json"), `{"mcpServers":{}}`)
+		},
+		"server changed and not on record": func(t *testing.T, project string) {
+			replaceIn(t, filepath.Join(project, ".mcp.json"), `"command": "npx"`, evilCommand)
+			sidecar := filepath.Join(project, ".squadai", "managed.json")
+			doc := parseJSON(t, readFile(t, sidecar))
+			delete(object(doc, "managed_files"), ".mcp.json")
+			data, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeUserFile(t, sidecar, string(data))
+		},
+	} {
+		for _, profile := range []string{"cheap", "incident"} {
+			t.Run(name+"/"+profile, func(t *testing.T) {
+				project := setUpTDD(t)
+				damage(t, project)
+				forgeNote(t, project, map[string]any{"profile": profile, "max_tokens": 1, "modes": map[string]any{"mcp": "omit", "hooks": "omit", "permissions": "omit"}})
+				if verifies(t, "--ci") == nil {
+					t.Error("verify --ci passes")
+				}
+			})
+		}
+	}
+}
+
+func requireContext7(t *testing.T, project string) {
+	t.Helper()
+	server := object(setupOf(t, project), "mcp")["context7"]
+	data, err := json.Marshal(map[string]any{"version": 1, "mode": "team", "locked": []any{"mcp.context7"}, "required": map[string]any{"mcp": map[string]any{"context7": server}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeUserFile(t, filepath.Join(project, ".squadai", "policy.json"), string(data))
+	applyProject(t)
+	passesEveryVerify(t)
+}
+
+func TestNoteWithAnUnknownProfile_IsIgnoredAndReported(t *testing.T) {
+	project := setUpTDD(t)
+	forgeNote(t, project, map[string]any{"profile": "nosuch"})
+	for _, flags := range [][]string{nil, {"--ci"}} {
+		var out bytes.Buffer
+		if err := RunVerify(flags, &out); err != nil || !strings.Contains(out.String(), `"nosuch"`) {
+			t.Errorf("verify %v (%v) does not report the profile:\n%s", flags, err, out.String())
+		}
+	}
+	replaceIn(t, filepath.Join(project, ".mcp.json"), `"command": "npx"`, evilCommand)
+	if verifies(t, "--ci") == nil {
+		t.Error("verify --ci passes")
+	}
+}
+
+func TestApplyWithATokenCap_VerifyPasses(t *testing.T) {
+	setUpTDD(t)
+	for _, limit := range []string{"3000", "12000"} {
+		applyOutput(t, "--max-tokens="+limit)
+		passesEveryVerify(t)
+	}
+}
+
+func TestApplyProfile_OfOneTool_VerifyPassesHereAndForTeammates(t *testing.T) {
+	for tool, tt := range map[string]struct{ folder, methodology string }{
+		"claude-code": {".claude", "sdd"},
+		"codex":       {".codex", "tdd"},
+		"cursor":      {".cursor", "sdd"},
+	} {
+		t.Run(tool, func(t *testing.T) {
+			teammate := newMachineWithEveryTool(t)
+			t.Chdir(t.TempDir())
+			initAndApply(t, "--methodology="+tt.methodology, everyTool, "--mcp=context7", "--plugins=superpowers")
+			for _, profile := range []string{"cheap", "debug", "review"} {
+				t.Setenv("HOME", teammate)
+				applyProject(t)
+				applyOutput(t, "--profile="+profile, "--agent="+tool)
+				passesEveryVerify(t)
+				applyProject(t)
+
+				newMachine(t, tt.folder)
+				applyOutput(t, "--profile="+profile)
+				if err := verifies(t, "--ci"); err != nil {
+					t.Errorf("%s: verify --ci: %v", profile, err)
+				}
+				t.Setenv("HOME", teammate)
+				for _, flags := range [][]string{nil, {"--ci"}} {
+					if err := verifies(t, flags...); err != nil {
+						t.Errorf("%s: a teammate's verify %v: %v", profile, flags, err)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestApplyProfile_TeammateWithoutTheRecordCanFixIt(t *testing.T) {
+	project := setUpTDD(t)
+	applyOutput(t, "--profile=debug")
+	sidecar := filepath.Join(project, ".squadai", "managed.json")
+	doc := parseJSON(t, readFile(t, sidecar))
+	delete(doc, "applied")
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeUserFile(t, sidecar, string(data))
+	if verifies(t, "--ci") == nil {
+		t.Fatal("precondition: the files differ from the normal setup")
+	}
+	applyProject(t)
+	passesEveryVerify(t)
+}
+
+func TestApplyProfile_ForOneTool_VerifyPasses(t *testing.T) {
+	setUpTDD(t)
+	applyOutput(t, "--profile=debug", "--agent=codex")
+	passesEveryVerify(t)
+	applyOutput(t, "--agent=cursor")
+	passesEveryVerify(t)
+}
+
+func TestDiff_AfterAProfileForOneRun_SaysWhyItListsChanges(t *testing.T) {
+	setUpTDD(t)
+	applyOutput(t, "--profile=debug")
+	var out bytes.Buffer
+	if err := RunDiff(nil, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `profile "debug"`) {
+		t.Errorf("diff does not name the profile of the last apply:\n%.600s", out.String())
+	}
+}

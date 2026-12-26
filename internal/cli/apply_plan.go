@@ -130,30 +130,44 @@ func planApply(homeDir, projectDir string, opts applyOptions) (applyPlan, error)
 	if plan.tokenCap = effectiveTokenCap(opts.maxTokens, profile); plan.tokenCap <= 0 {
 		return plan, nil
 	}
-	fitModel := resolveFitModel(merged, profileName, opts.fitModel)
-	componentTokens, nativeAgentsTokens, err := desiredComponentTokens(plan.planner, plan.actions, homeDir, projectDir, fitModel)
+	plan.fit, err = fitActions(plan.planner, merged, plan.actions, plan.tokenCap, opts.fitModel, homeDir, projectDir)
 	if err != nil {
-		return applyPlan{}, fmt.Errorf("budget token estimate: %w", err)
+		return applyPlan{}, err
 	}
-	fit, err := budget.Fit(plan.actions, budget.Options{
-		MaxTokens:       plan.tokenCap,
+	plan.actions = plan.fit.Actions
+	return plan, nil
+}
+
+// fitActions leaves out or shortens the parts of a plan that do not fit in
+// tokenCap. merged must have its profile applied.
+func fitActions(p *planner.Planner, merged *domain.MergedConfig, actions []domain.PlannedAction, tokenCap int, fitModel, homeDir, projectDir string) (*budget.FitResult, error) {
+	fitModel = resolveFitModel(merged, merged.ActiveProfileName, fitModel)
+	componentTokens, nativeAgentsTokens, err := desiredComponentTokens(p, actions, homeDir, projectDir, fitModel)
+	if err != nil {
+		return nil, fmt.Errorf("budget token estimate: %w", err)
+	}
+	fit, err := budget.Fit(actions, budget.Options{
+		MaxTokens:       tokenCap,
 		Model:           fitModel,
-		Profile:         profileName,
+		Profile:         merged.ActiveProfileName,
 		ComponentTokens: componentTokens,
-		SummaryTokens:   summaryComponentTokens(plan.actions, fitModel, nativeAgentsTokens),
+		SummaryTokens:   summaryComponentTokens(actions, fitModel, nativeAgentsTokens),
 	})
 	if err != nil {
-		return applyPlan{}, fmt.Errorf("budget fit: %w", err)
+		return nil, fmt.Errorf("budget fit: %w", err)
 	}
-	plan.fit, plan.actions = fit, fit.Actions
-	for i, a := range plan.actions {
+	skipCurrentSummaries(p, fit.Actions, homeDir, projectDir)
+	return fit, nil
+}
+
+func skipCurrentSummaries(p *planner.Planner, actions []domain.PlannedAction, homeDir, projectDir string) {
+	for i, a := range actions {
 		if a.Mode != string(budget.ModeSummary) || a.Action != domain.ActionUpdate {
 			continue
 		}
 		// The planner compared the file with the full text, not with the summary.
-		if old, proposed, err := plan.planner.RenderAction(a, homeDir, projectDir); err == nil && bytes.Equal(old, proposed) {
-			plan.actions[i].Action = domain.ActionSkip
+		if old, proposed, err := p.RenderAction(a, homeDir, projectDir); err == nil && bytes.Equal(old, proposed) {
+			actions[i].Action = domain.ActionSkip
 		}
 	}
-	return plan, nil
 }

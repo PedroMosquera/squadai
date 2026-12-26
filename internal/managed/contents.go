@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"maps"
+	"reflect"
 	"slices"
 )
 
@@ -108,6 +109,40 @@ func RememberPersonalTools(projectRoot string, tools []string) error {
 	}
 	doc.PersonalTools = all
 	return writeDoc(projectRoot, SidecarPath(projectRoot), doc)
+}
+
+// AppliedSetup names the profile and token cap of an apply that differ from
+// what the setup asks for. It comes with a cloned repository, so it must never
+// say that a file needs no check.
+type AppliedSetup struct {
+	Profile   string `json:"profile,omitempty"`
+	MaxTokens int    `json:"max_tokens,omitempty"`
+}
+
+// RecordApplied remembers how the last apply departed from the plain setup, or
+// forgets it when applied is nil.
+func RecordApplied(projectRoot string, applied *AppliedSetup) error {
+	mu.Lock()
+	defer mu.Unlock()
+
+	doc, err := readSidecar(projectRoot)
+	if err != nil {
+		return err
+	}
+	if reflect.DeepEqual(doc.Applied, applied) {
+		return nil
+	}
+	doc.Applied = applied
+	return writeSidecar(projectRoot, doc)
+}
+
+// ReadApplied returns what RecordApplied remembered, or nil.
+func ReadApplied(projectRoot string) (*AppliedSetup, error) {
+	mu.Lock()
+	defer mu.Unlock()
+
+	doc, err := readSidecar(projectRoot)
+	return doc.Applied, err
 }
 
 // ListPersonalTools returns what RememberPersonalTools collected.

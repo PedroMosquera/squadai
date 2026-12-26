@@ -219,6 +219,8 @@ Dry run: 2 action(s) would be executed.
 
 On failure, the output includes the backup ID and instructions for manual restore.
 
+Ctrl-C (or `SIGTERM`) stops `apply` after the step it is in and puts every file back, as after a failed step, and removes the folders it made. It then exits 2 (`E-304`). A second Ctrl-C ends the program at once and can leave files half updated.
+
 > **`apply` is idempotent** — re-running it is safe and skips up-to-date files automatically.
 
 **Your own roles, skills, commands and workflows.** `apply` never replaces one of these files when it holds something SquadAI did not write: a `.claude/agents/verifier.md` that was there first, or a role of SquadAI's that you changed. It says so in one line per file and goes on with the rest.
@@ -240,7 +242,7 @@ On failure, the output includes the backup ID and instructions for manual restor
 - A file you changed after SquadAI wrote it stays, and the output names it. So do project instructions from `/squadai-init` in `AGENTS.md`, a role that holds them, and a JSON file with comments, which SquadAI cannot take its entries out of
 - Releases up to v0.10.0 did not record what they wrote. A file from them goes only when it is exactly what that release or this one writes, otherwise it stays and is named
 - A file that was there before SquadAI stays for good, even when it is exactly what SquadAI writes. `apply` may update it later, but neither `apply` nor `remove` deletes it
-- Files that SquadAI has no record of stay. The record is `.squadai/managed.json`, so commit it with the project. After a merge conflict in it, keep the entries of both sides
+- Files that SquadAI has no record of stay. The record is `.squadai/managed.json`, so commit it with the project and do not delete it. After a merge conflict in it, run `apply`: it keeps what both sides have on record. Do not take one side alone, or SquadAI loses track of what the other one added. `verify` and `remove` name each server that is as the setup wants it but not on record. They leave it, because it may be yours. If it is not, take it out of the file and run `apply`, which writes it again and records it
 - Only `project.json` and `policy.json` decide. A tool or part they do not mention stays, even when your personal settings switch it off, because a teammate may use it. To clear the files of a tool nobody uses, set it to `"enabled": false` in `project.json`. SquadAI knows about a teammate's own tool from the first `apply` they run with this version
 - Nothing outside the project goes because of a symbolic link in it
 - Permission rules stay when you switch the `permissions` part off
@@ -302,6 +304,7 @@ Checks that the committed project files match what `apply` would write for every
 - Files the project gitignores are skipped and named in a `project-content-gitignored` line, separate from the checked files, since a checkout can never contain them. Outside a git work tree, or without `git` on PATH, nothing is skipped.
 - MCP servers you added yourself to `.mcp.json` and the other MCP files are not drift, as long as `project.json` has no server of that name. Every server that it does have must be as the setup says (`mcp-server-differs`): put your change into `project.json`, or switch the server off there and keep your own.
 - A role, skill, command or workflow that you wrote or changed is not drift, because `apply` leaves it as it is. A `project-content-kept` line names these files.
+- After `apply --profile=<name>` or `--max-tokens=N`, files count as right when they match exactly what that profile gives or the plain setup. `apply` notes the name of the profile and the token cap in `.squadai/managed.json`, so commit it with the files. Hooks, permissions and every part of which `policy.json` requires something are always compared with the plain setup. The next plain `apply` goes back to the normal setup, and until then `diff` lists what it would change.
 
 Each drifted file is one failed result with a `path`: `project-file-missing` (apply would create it), `project-file-drift` (content differs, the diff is printed after the summary) or `project-file-stale` (apply would remove it). Policy overrides are reported as warnings. With `GITHUB_ACTIONS=true` each failure is also printed as a `::error file=<path>::` annotation, with paths relative to `GITHUB_WORKSPACE`; annotations are not printed with `--json`.
 
@@ -568,7 +571,7 @@ Dry run: would restore 2 file(s) from backup a1b2c3d4
 Take out everything SquadAI wrote to the project, also for tools and parts that are switched off.
 
 ```sh
-squadai remove --force [--dry-run] [--json]
+squadai remove --force [--dry-run] [--json] [--agent=<csv>]
 ```
 
 The `--force` flag is required to prevent accidental removal. Without it, the command exits with an error.
@@ -583,7 +586,9 @@ Behavior:
 - Of `env`, `permissions` and `hooks` in `.claude/settings.json`, only the variables, rules and hooks that `adapters.claude-code.settings` wrote go, and only while they are as SquadAI wrote them. v0.11.0 and older recorded these keys as a whole. What such a version may have written and the setup no longer asks for stays, and the next `apply` names it once
 - Hooks that `project.json` declares stay in `.claude/settings.json`. Take them out by hand
 - `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`, the switch for Claude Code agent teams in `.claude/settings.json`, goes only when `.squadai/managed.json` has on record that SquadAI set it and it still is `1`. v0.11.0 and older kept no such record, so take out their value by hand. The same holds when you switch agent teams off in the setup
-- The `.squadai/` folder is deleted too, after a backup
+- The `.squadai/` folder is deleted too, after a backup. In your home folder only the files of the project go, because `~/.squadai` also holds your settings and backups. A backup folder inside `.squadai/` stays
+
+**One tool (`--agent=<csv>`):** takes out only the files, sections and entries of the named tools that no other enabled tool needs, and sets them to `"enabled": false` in `.squadai/project.json`. Everything else in that file and in `.squadai/` stays, also when the last tool goes. The output and `--json` (`switched_off`) name the tools. `updated` lists `AGENTS.md` when its text depends on the tools that are left. A tool that `policy.json` requires, an unknown name or an empty `--agent=` is an error and changes nothing. A `remove` without `--agent` still cleans up everything later.
 
 **Example:**
 

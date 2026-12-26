@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 
+	"github.com/PedroMosquera/squadai/internal/components/mcp"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
 	"github.com/PedroMosquera/squadai/internal/governance"
@@ -74,13 +76,10 @@ func RunVerify(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	applyDefaultProfile(merged)
 
-	adapters := DetectAdapters(homeDir)
-	v := verify.New()
-	report, err := v.Verify(merged, adapters, homeDir, projectDir)
+	report, err := verifyProject(merged, DetectAdapters(homeDir), homeDir, projectDir)
 	if err != nil {
-		return fmt.Errorf("verify: %w", err)
+		return err
 	}
 
 	if jsonOut {
@@ -127,6 +126,41 @@ func RunVerify(args []string, stdout io.Writer) error {
 	}
 
 	return nil
+}
+
+// verifyProject checks the files against the setup. A part that is as the
+// default profile, or the one of the last apply, gives it passes too.
+func verifyProject(base *domain.MergedConfig, adapters []domain.Adapter, homeDir, projectDir string) (*domain.VerifyReport, error) {
+	merged := *base
+	applyDefaultProfile(&merged)
+	report, err := verify.New().Verify(&merged, adapters, homeDir, projectDir)
+	if err != nil {
+		return nil, fmt.Errorf("verify: %w", err)
+	}
+	files, err := compareWithSetup(base, adapters, homeDir, projectDir)
+	if err != nil {
+		return nil, err
+	}
+	report.Results = slices.DeleteFunc(report.Results, func(r domain.VerifyResult) bool {
+		return !r.Passed && files.follows(domain.ComponentID(r.Component))
+	})
+	for _, a := range files.differ {
+		for _, server := range a.Unmet {
+			r := mcp.Differs(a.TargetPath, server)
+			if !slices.ContainsFunc(report.Results, func(other domain.VerifyResult) bool { return other.Message == r.Message }) {
+				report.Results = append(report.Results, r)
+			}
+		}
+	}
+	if len(report.Results) > 0 {
+		record, err := files.recordResults(projectDir)
+		if err != nil {
+			return nil, err
+		}
+		report.Results = slices.Concat(report.Results, files.results(), record)
+	}
+	report.AllPass = !slices.ContainsFunc(report.Results, func(r domain.VerifyResult) bool { return !r.Passed })
+	return report, nil
 }
 
 // runStrictDriftCheck runs governance.CheckDrift and fails if any files have drifted.

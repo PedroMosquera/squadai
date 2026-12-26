@@ -106,7 +106,7 @@ func (m Model) removePage() page {
 		p.add(wrap(count(len(cleaned), "file stays, without its marked SquadAI section.", "files stay, without their marked SquadAI sections."), width)...)
 	}
 	if n := len(m.removePlan.Kept); n > 0 {
-		p.add(wrap(count(n, "file stays as it is: you changed it, SquadAI cannot read it, or a link leads out of the project to it.", "files stay as they are: you changed them, SquadAI cannot read them, or a link leads out of the project to them."), width)...)
+		p.add(wrap(count(n, "file stays as it is: you changed it, SquadAI cannot tell its part from yours, or a link leads out of the project to it.", "files stay as they are: you changed them, SquadAI cannot tell its part from yours, or a link leads out of the project to them."), width)...)
 	}
 	if n := len(m.removePlan.Instructions); n > 0 {
 		p.add(wrap(count(n, "file holds", "files hold")+" project instructions from /squadai-init. They go too.", width)...)

@@ -2,14 +2,17 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/PedroMosquera/squadai/internal/backup"
 	"github.com/PedroMosquera/squadai/internal/cleanup"
@@ -79,14 +82,12 @@ func RunPlan(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	applyDefaultProfile(merged)
 
-	adapters := DetectAdapters(homeDir)
-	p := planner.New()
-	actions, err := p.Plan(merged, adapters, homeDir, projectDir)
+	form, err := plainForm(merged, DetectAdapters(homeDir), homeDir, projectDir)
 	if err != nil {
-		return fmt.Errorf("plan: %w", err)
+		return err
 	}
+	actions := form.actions
 
 	if jsonOut {
 		data, err := json.MarshalIndent(actions, "", "  ")
@@ -213,7 +214,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			fmt.Fprintln(stdout, "Devin Desktop (Windsurf), OpenCode).")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "All managed files are backed up automatically before any changes are written.")
-			fmt.Fprintln(stdout, "If any step fails, all completed changes are rolled back using the backup.")
+			fmt.Fprintln(stdout, "If any step fails or you press Ctrl-C, all completed changes are rolled back using the backup.")
 			fmt.Fprintln(stdout, "The backup ID is printed so you can restore manually if needed.")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "Flags:")
@@ -363,11 +364,6 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	if applyPolicy.OverwriteAll {
 		actions = settings.WithConsent(actions)
 	}
-	if plan.fit != nil {
-		if err := budget.Persist(projectDir, plan.fit); err != nil {
-			fmt.Fprintf(warnings, "warning: could not persist budget: %v\n", err)
-		}
-	}
 
 	// Create backup store for apply safety.
 	backupDir := backup.ResolveBackupDir(merged.Paths.BackupDir, homeDir)
@@ -405,7 +401,16 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	}
 
 	exec.WithSink(effectiveSink)
-	report, execErr := exec.Execute(actions)
+	ctx := context.Background()
+	if externalSink == nil { // the terminal UI handles signals itself
+		var stop context.CancelFunc
+		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		// The first signal is taken, the next one ends the program at once.
+		context.AfterFunc(ctx, stop)
+	}
+	report, execErr := exec.WithContext(ctx).Execute(actions)
+	interrupted := ctx.Err() != nil
 
 	if verbose {
 		// Close the channel so the drainer goroutine exits, then wait for it.
@@ -437,6 +442,20 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 
 	// Persist installed agent IDs to state (warning-only on failure).
 	if report.Success {
+		if plan.fit != nil {
+			if err := budget.Persist(projectDir, plan.fit); err != nil {
+				fmt.Fprintf(warnings, "warning: could not persist budget: %v\n", err)
+			}
+		}
+		if err := managed.SettleConflict(projectDir); err != nil {
+			fmt.Fprintf(warnings, "warning: could not settle the merge conflict in .squadai/managed.json: %v\n", err)
+		}
+		// Applied to some tools only, the others keep what the last apply left.
+		if applied := departure(plan); applied != nil || len(explicitAgents) == 0 {
+			if err := managed.RecordApplied(projectDir, applied); err != nil {
+				fmt.Fprintf(warnings, "warning: could not record the profile of this run: %v\n", err)
+			}
+		}
 		agentIDs := make([]string, 0, len(adapters))
 		var personal []string
 		for _, a := range adapters {
@@ -478,6 +497,9 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 				fmt.Fprintln(warnings, note)
 			}
 		}
+		if !report.Success && interrupted {
+			return exitcode.ErrApplyInterrupted("Run 'squadai apply' again when you are ready.")
+		}
 		if !report.Success {
 			return exitcode.ErrApplyFailed(fmt.Sprintf("rolled back, backup: %s — run 'squadai restore %s' if needed", report.BackupID, report.BackupID))
 		}
@@ -508,6 +530,10 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	// Print summary line.
 	printApplySummary(stdout, report.Steps)
 
+	if !report.Success && interrupted {
+		fmt.Fprintf(stdout, "\nApply interrupted. All changes rolled back (backup: %s).\n", report.BackupID)
+		return exitcode.ErrApplyInterrupted("Run 'squadai apply' again when you are ready.")
+	}
 	if !report.Success {
 		fmt.Fprintf(stdout, "\nApply failed. All changes rolled back (backup: %s).\n", report.BackupID)
 		fmt.Fprintf(stdout, "Use 'squadai restore %s' to manually restore if needed.\n", report.BackupID)

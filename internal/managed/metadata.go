@@ -1,6 +1,7 @@
 package managed
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -10,6 +11,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/PedroMosquera/squadai/internal/exitcode"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
 )
 
@@ -39,6 +41,9 @@ type sidecarDoc struct {
 	// PersonalTools are the tools that someone applied with although the
 	// project does not mention them.
 	PersonalTools []string `json:"personal_tools,omitempty"`
+	// Applied is how the last apply departed from the plain setup, nil when it
+	// did not.
+	Applied *AppliedSetup `json:"applied,omitempty"`
 }
 
 // managedFileEntry tracks which keys are managed for a single config file.
@@ -279,6 +284,12 @@ func locate(projectRoot, path string) (file, key string, err error) {
 	return filepath.Join(home, sidecarDir, userSidecarFile), filepath.Clean(abs), nil
 }
 
+// RecordPath returns the file that records what SquadAI wrote to path.
+func RecordPath(projectRoot, path string) (string, error) {
+	file, _, err := locate(projectRoot, path)
+	return file, err
+}
+
 func insideProject(rel string) bool {
 	return filepath.IsLocal(filepath.FromSlash(rel))
 }
@@ -340,11 +351,37 @@ func readDoc(path string) (sidecarDoc, error) {
 
 	var doc sidecarDoc
 	if err := json.Unmarshal(data, &doc); err != nil {
-		return sidecarDoc{}, fmt.Errorf("parse sidecar: %w", err)
+		if merged, ok := bothSides(data); ok {
+			return merged, nil
+		}
+		return sidecarDoc{}, unreadable(path, data, err)
 	}
 	doc.complete()
 
 	return doc, nil
+}
+
+func unreadable(path string, data []byte, cause error) error {
+	what := fmt.Sprintf("is not valid JSON (%v)", cause)
+	if bytes.HasPrefix(data, []byte("<<<<<<< ")) || bytes.Contains(data, []byte("\n<<<<<<< ")) {
+		what = "has a merge conflict"
+	}
+	name, fix := path, "Repair it, or put back an older copy of it,"
+	if filepath.Base(path) == sidecarFile {
+		name, fix = sidecarDir+"/"+sidecarFile, "Put back a version that is right, for example with 'git checkout HEAD -- "+sidecarDir+"/"+sidecarFile+"',"
+		if what == "has a merge conflict" {
+			fix = "Keep the entries of both sides, or bring the conflict back as git wrote it with 'git checkout --merge " + sidecarDir + "/" + sidecarFile + "',"
+		}
+	}
+	return exitcode.Wrap(exitcode.Config, "E-104",
+		fmt.Sprintf("%s, the record of what SquadAI wrote, %s", name, what),
+		fix+" then run 'squadai apply'. Do not delete it: without the record, SquadAI cannot tell its entries in your settings from yours.", cause)
+}
+
+// HasRecord reports whether the project has a record of what SquadAI wrote.
+func HasRecord(projectRoot string) bool {
+	_, err := os.Stat(SidecarPath(projectRoot))
+	return !os.IsNotExist(err)
 }
 
 // TrackCreatedFile records that SquadAI created the file at relPath.

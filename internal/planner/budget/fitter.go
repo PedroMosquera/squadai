@@ -102,6 +102,9 @@ func isContentComponent(c domain.ComponentID) bool {
 	return false
 }
 
+// CanDrop reports whether a token cap may shorten or leave out c.
+func CanDrop(c domain.ComponentID) bool { return isContentComponent(c) }
+
 // priorityRank returns the drop-order rank of a content component (lower drops
 // first). Operational components sort after all content components.
 func priorityRank(c domain.ComponentID) int {
@@ -241,7 +244,7 @@ func Fit(actions []domain.PlannedAction, opts Options) (*FitResult, error) {
 	// Build the filtered action list. Omitted components are dropped; summary
 	// components keep their actions tagged Mode="summary" so installers render
 	// the condensed variant. A summary action planned as Skip is upgraded to
-	// Update — the on-disk content is the full render, not the summary.
+	// Update: the on-disk content is the full render, not the summary.
 	finalActions := make([]domain.PlannedAction, 0, len(actions))
 	for _, a := range actions {
 		if a.Mode == domain.ModeLeftAlone || a.Mode == domain.ModeLeftAsIs {

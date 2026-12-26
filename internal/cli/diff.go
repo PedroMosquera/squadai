@@ -205,14 +205,13 @@ func runDiff(args []string, stdout io.Writer, homeDir, projectDir string) error 
 	if err != nil {
 		return err
 	}
-	applyDefaultProfile(merged)
 
 	adapters := DetectAdapters(homeDir)
-	p := planner.New()
-	actions, err := p.Plan(merged, adapters, homeDir, projectDir)
+	form, err := plainForm(merged, adapters, homeDir, projectDir)
 	if err != nil {
-		return fmt.Errorf("plan: %w", err)
+		return err
 	}
+	p, actions := form.planner, form.actions
 
 	// Filter to only non-skip actions.
 	var nonSkip []domain.PlannedAction
@@ -280,6 +279,14 @@ func runDiff(args []string, stdout io.Writer, homeDir, projectDir string) error 
 		}
 		fmt.Fprintln(stdout, string(data))
 		return diffExitErr(exitCode, len(nonSkip))
+	}
+
+	applied, err := managed.ReadApplied(projectDir)
+	if err != nil {
+		return err
+	}
+	if applied != nil {
+		fmt.Fprintf(stdout, "The last apply used %s. A plain apply goes back to the normal setup:\n\n", describeLimits(applied.Profile, applied.MaxTokens))
 	}
 
 	// Human-readable output.

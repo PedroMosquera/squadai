@@ -39,7 +39,7 @@ func TestKeyOrder_AC_1_MarshalKeepsOrderAtEveryLevel(t *testing.T) {
     }
   ],
   "new1": {},
-  "new2": "\u003cb\u003e\u0026"
+  "new2": "<b>&"
 }
 `
 	if string(got) != want {

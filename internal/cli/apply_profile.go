@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -10,6 +11,8 @@ import (
 	"github.com/PedroMosquera/squadai/internal/components/memory"
 	"github.com/PedroMosquera/squadai/internal/components/rules"
 	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/exitcode"
+	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/model"
 	"github.com/PedroMosquera/squadai/internal/modelcatalog"
 	"github.com/PedroMosquera/squadai/internal/planner"
@@ -50,8 +53,7 @@ func resolveActiveProfile(merged *domain.MergedConfig, flagProfile string) (stri
 // project.json as scaffolding. Context profiles were inert in those
 // releases, so users never opted into that profile's restrictions (12k
 // token cap, context7-only MCP, shared-only skills); enforcing them on
-// upgrade would silently cap and degrade existing installs, and diff/verify
-// (which do not run the budget fitter) would never converge with apply.
+// upgrade would silently cap and degrade existing installs.
 // A default profile the user has modified in any way does not match and is
 // enforced normally.
 func isLegacyInertDefaultProfile(name string, prof domain.ContextProfile) bool {
@@ -139,6 +141,65 @@ func applyDefaultProfile(merged *domain.MergedConfig) {
 		return
 	}
 	applyProfileToConfig(merged, name, prof)
+}
+
+// setupForm is the setup as one profile and token cap give it.
+type setupForm struct {
+	merged  *domain.MergedConfig
+	planner *planner.Planner
+	actions []domain.PlannedAction
+}
+
+// plainForm is what an apply without flags leaves. base stays as it is.
+func plainForm(base *domain.MergedConfig, adapters []domain.Adapter, homeDir, projectDir string) (setupForm, error) {
+	form, err := planForm(base, "", adapters, homeDir, projectDir)
+	if err != nil {
+		return form, err
+	}
+	tokenCap := effectiveTokenCap(0, form.merged.ActiveContextProfile)
+	if tokenCap <= 0 {
+		return form, nil
+	}
+	fit, err := fitActions(form.planner, form.merged, form.actions, tokenCap, "", homeDir, projectDir)
+	if err != nil {
+		return form, err
+	}
+	form.actions = fit.Actions
+	return form, nil
+}
+
+func (f setupForm) pending(match func(domain.PlannedAction) bool) bool {
+	return slices.ContainsFunc(f.actions, func(a domain.PlannedAction) bool { return a.Action != domain.ActionSkip && match(a) })
+}
+
+func planForm(base *domain.MergedConfig, profile string, adapters []domain.Adapter, homeDir, projectDir string) (setupForm, error) {
+	merged := *base
+	name, prof, err := resolveActiveProfile(&merged, profile)
+	if err != nil {
+		return setupForm{}, err
+	}
+	applyProfileToConfig(&merged, name, prof)
+	form := setupForm{merged: &merged, planner: planner.New()}
+	if form.actions, err = form.planner.Plan(&merged, adapters, homeDir, projectDir); err != nil {
+		return form, exitcode.ErrPlanFailed(err)
+	}
+	return form, nil
+}
+
+// departure returns what to put on record about an apply, nil when it ran with
+// the profile and token cap of the setup.
+func departure(plan applyPlan) *managed.AppliedSetup {
+	var applied managed.AppliedSetup
+	if name := plan.merged.ActiveProfileName; name != plan.merged.Context.DefaultProfile {
+		applied.Profile = name
+	}
+	if plan.tokenCap != effectiveTokenCap(0, plan.merged.ActiveContextProfile) {
+		applied.MaxTokens = plan.tokenCap
+	}
+	if applied == (managed.AppliedSetup{}) {
+		return nil
+	}
+	return &applied
 }
 
 // effectiveTokenCap returns the budget cap for this run:
@@ -236,6 +297,7 @@ func frontmatterOnly(content []byte) []byte {
 //     only their own section content instead of the whole shared document, so
 //     three components sharing AGENTS.md don't each get billed for the full
 //     file.
+//
 // The second return value is the subtotal for agents-component actions that
 // are NOT prompt/solo rules-file injections (native agent files, settings):
 // these are unchanged in the fitter's summary mode, so the summary estimate

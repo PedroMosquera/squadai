@@ -117,9 +117,7 @@ func (o *KeyOrder) Marshal(doc map[string]any) ([]byte, error) {
 func (o *KeyOrder) write(buf *bytes.Buffer, value any) error {
 	obj, ok := value.(map[string]any)
 	if !ok || obj == nil {
-		data, err := json.Marshal(value)
-		buf.Write(data)
-		return err
+		return writeCompact(buf, value)
 	}
 	keys := make([]string, 0, len(obj))
 	listed := make(map[string]bool, len(o.keys))
@@ -139,11 +137,9 @@ func (o *KeyOrder) write(buf *bytes.Buffer, value any) error {
 		if i > 0 {
 			buf.WriteByte(',')
 		}
-		name, err := json.Marshal(k)
-		if err != nil {
+		if err := writeCompact(buf, k); err != nil {
 			return err
 		}
-		buf.Write(name)
 		buf.WriteByte(':')
 		if err := o.Child(k).write(buf, obj[k]); err != nil {
 			return err
@@ -151,6 +147,14 @@ func (o *KeyOrder) write(buf *bytes.Buffer, value any) error {
 	}
 	buf.WriteByte('}')
 	return nil
+}
+
+// writeCompact leaves <, > and & as they are: json.Marshal would escape them
+// in text that the user typed.
+func writeCompact(buf *bytes.Buffer, value any) error {
+	enc := json.NewEncoder(buf)
+	enc.SetEscapeHTML(false)
+	return enc.Encode(value)
 }
 
 // MarshalForFile renders doc for the JSON file at path, keeping the key order

@@ -238,15 +238,19 @@ func KeepsYours(path, unmet string) string {
 	return fmt.Sprintf("%s keeps yours, so this is not as in the setup: %s", path, unmet)
 }
 
-// differenceResults tells the user about servers in the file at path that are
-// not what the setup asks for, which only verify --ci fails on.
+// Differs tells the user about a server in the file at path that is not what the
+// setup asks for, which only verify --ci fails on.
+func Differs(path, unmet string) domain.VerifyResult {
+	return domain.VerifyResult{
+		Check: CheckDiffers, Passed: true, Severity: domain.SeverityWarning, Component: "mcp",
+		Message: KeepsYours(path, unmet),
+	}
+}
+
 func differenceResults(path string, m serverMerge) []domain.VerifyResult {
 	var out []domain.VerifyResult
 	for _, server := range m.unmet() {
-		out = append(out, domain.VerifyResult{
-			Check: CheckDiffers, Passed: true, Severity: domain.SeverityWarning, Component: "mcp",
-			Message: KeepsYours(path, server),
-		})
+		out = append(out, Differs(path, server))
 	}
 	return out
 }

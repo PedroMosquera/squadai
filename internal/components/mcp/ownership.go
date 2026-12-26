@@ -410,6 +410,33 @@ func (i *Installer) leavesServers(a domain.PlannedAction) bool {
 		!strings.HasPrefix(a.Description, tomlPrefix) && !strings.HasPrefix(a.Description, legacyPrefix)
 }
 
+// Unrecorded returns the servers in the project file of action that are as
+// configured but not on record as SquadAI's. They can be the user's own.
+func (i *Installer) Unrecorded(action domain.PlannedAction, projectDir string) ([]string, error) {
+	desired, err := i.desiredServers(action.Agent)
+	if err != nil {
+		return nil, err
+	}
+	rootKey := i.rootKeyForAgent(action.Agent)
+	existing, err := fileutil.ReadJSONTarget(projectDir, action.TargetPath)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", action.TargetPath, err)
+	}
+	owned, _, err := ownedServers(projectDir, action.TargetPath, rootKey, desired)
+	if err != nil {
+		return nil, err
+	}
+	current, _ := existing[rootKey].(map[string]any)
+	var names []string
+	for name, server := range desired {
+		if value, there := current[name]; there && !owned[name] && reflect.DeepEqual(value, server) {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
 // serversCurrent reports whether applying would leave the file unchanged. A
 // server of the user's never makes this false.
 func (i *Installer) serversCurrent(agent domain.AgentID, path, projectDir string) (bool, error) {

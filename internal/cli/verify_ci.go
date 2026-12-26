@@ -36,21 +36,20 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 	}
 	defer os.RemoveAll(bareHome)
 
-	merged, err := loadAndMerge(bareHome, projectDir)
+	base, err := loadAndMerge(bareHome, projectDir)
 	if err != nil {
 		return err
 	}
-	applyDefaultProfile(merged)
 
 	// Every adapter goes to the planner: enabled ones are planned, and disabled
 	// ones still get their stale squadai content flagged for cleanup.
-	p := planner.New()
-	actions, err := p.Plan(merged, allAdapters(), bareHome, projectDir)
+	files, err := compareWithSetup(base, allAdapters(), bareHome, projectDir)
 	if err != nil {
-		return exitcode.ErrPlanFailed(err)
+		return err
 	}
+	merged, p := files.merged, files.planner
 
-	pending, inSync := projectPending(actions, projectDir)
+	pending, inSync := projectPending(files.actions, projectDir)
 	ignored := gitIgnored(projectDir, pending)
 
 	report := &domain.VerifyReport{AllPass: true}
@@ -74,14 +73,14 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 		})
 	}
 	var left []domain.PlannedAction
-	for _, a := range actions {
+	for _, a := range files.actions {
 		if insideDir(projectDir, a.TargetPath) {
 			left = append(left, a)
 		}
 	}
-	ignored = gitIgnored(projectDir, left)
+	ignored = gitIgnored(projectDir, slices.Concat(left, files.differ))
 	userParts := managed.LeftAsIsResults(projectDir, left, true)
-	for _, a := range serversNotAsSetUp(left) {
+	for _, a := range files.differ {
 		path := filepath.ToSlash(relPath(projectDir, a.TargetPath))
 		for _, server := range a.Unmet {
 			r := domain.VerifyResult{
@@ -120,7 +119,7 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 			report.AllPass = false
 		}
 	}
-	links := verify.LinkResults(actions)
+	links := verify.LinkResults(files.actions)
 	if len(links) > 0 {
 		report.AllPass = false
 		report.Results = append(report.Results, links...)
@@ -134,7 +133,7 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 			Message:   fmt.Sprintf("%d managed project file(s) match what apply would write", inSync),
 		})
 	}
-	if kept := userFiles(actions, projectDir); len(kept) > 0 {
+	if kept := userFiles(files.actions, projectDir); len(kept) > 0 {
 		report.Results = append(report.Results, domain.VerifyResult{
 			Check:     "project-content-kept",
 			Passed:    true,
@@ -142,6 +141,16 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 			Component: "ci",
 			Message:   fmt.Sprintf("%d file(s) hold something SquadAI did not write, so apply leaves them as they are: %s", len(kept), strings.Join(kept, ", ")),
 		})
+	}
+	recordConflict := false
+	if inSync > 0 {
+		record, err := files.recordResults(projectDir)
+		if err != nil {
+			return err
+		}
+		report.Results = append(report.Results, record...)
+		recordConflict = slices.ContainsFunc(record, func(r domain.VerifyResult) bool { return !r.Passed })
+		report.AllPass = report.AllPass && !recordConflict
 	}
 	if len(skipped) > 0 {
 		report.Results = append(report.Results, domain.VerifyResult{
@@ -152,6 +161,7 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 			Message:   fmt.Sprintf("%d file(s) apply would write are gitignored and were not checked: %s", len(skipped), strings.Join(skipped, ", ")),
 		})
 	}
+	report.Results = append(report.Results, files.results()...)
 	report.Results = append(report.Results, verify.PolicyResults(merged)...)
 	if len(merged.LeftOut) > 0 {
 		report.AllPass = false
@@ -194,6 +204,10 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 		return exitcode.New(exitcode.Config, "E-301",
 			fmt.Sprintf("%d item(s) of the setup cannot be used", n),
 			"Fix them in .squadai/project.json or .squadai/policy.json.")
+	}
+	if recordConflict && len(failing)+len(links) == 0 {
+		return exitcode.New(exitcode.Drift, "E-401", "the record of what SquadAI wrote has a merge conflict",
+			"Run 'squadai apply' and commit the result.")
 	}
 	if !report.AllPass {
 		if len(drifted) == 0 {
