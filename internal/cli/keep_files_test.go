@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -185,6 +186,11 @@ func TestApply_KeepsAChangeThatLooksLikeAnotherVersionOrTier(t *testing.T) {
 		namesOnce(t, project, applyOutput(t), mine, "you changed it", "delete the file and apply again")
 		holds(t, project, mine)
 	}
+	newMachine(t)
+	applyOutput(t)
+	newMachineWithEveryTool(t)
+	applyOutput(t)
+	holds(t, project, mine)
 	passesVerify(t)
 	removeOutput(t, "--force")
 	sameFiles(t, projectFiles(t, project), mine)
@@ -211,6 +217,46 @@ func TestApply_RecordsFilesThatAreRightAlready(t *testing.T) {
 	}
 	if got := readFile(t, filepath.Join(project, ".cursor", "agents", "implementer.md")); !strings.Contains(got, "make check") {
 		t.Errorf("the role was not updated:\n%s", got)
+	}
+}
+
+// A teammate without Claude Code applies first after an upgrade.
+func TestApply_RecordsRolesOfAToolThatIsNotOnThisMachine(t *testing.T) {
+	makeCheck := func(cfg map[string]any) { object(cfg, "meta")["test_command"] = "make check" }
+	for _, editedFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("setup edited before the first apply: %v", editedFirst), func(t *testing.T) {
+			project := projectFrom(t, "0.10.0-claude")
+			t.Chdir(project)
+			changed := filepath.Join(project, ".claude", "agents", "reviewer.md")
+			own := map[string]string{".claude/agents/reviewer.md": readFile(t, changed) + "\nMy own line.\n"}
+			writeUserFile(t, changed, own[".claude/agents/reviewer.md"])
+
+			newMachine(t, ".config/opencode")
+			if editedFirst {
+				editProject(t, project, makeCheck)
+			}
+			first := applyOutput(t)
+			if said := strings.Contains(first, `every role shows test command "go test ./..."`); said != editedFirst {
+				t.Errorf("apply says which earlier setting it took: %v, want %v\n%s", said, editedFirst, first)
+			}
+
+			newMachine(t, ".config/opencode", ".claude")
+			if !editedFirst {
+				editProject(t, project, makeCheck)
+			}
+			namesOnce(t, project, applyOutput(t), own)
+			holds(t, project, own)
+			roles, err := filepath.Glob(filepath.Join(project, ".claude", "agents", "*.md"))
+			if err != nil || len(roles) < 2 {
+				t.Fatalf("precondition: Claude Code has roles, got %v, %v", roles, err)
+			}
+			for _, role := range roles {
+				if role != changed && strings.Contains(readFile(t, role), "go test") {
+					t.Errorf("%s still has the old test command", role)
+				}
+			}
+			passesVerify(t)
+		})
 	}
 }
 

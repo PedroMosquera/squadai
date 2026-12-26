@@ -383,6 +383,11 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		return err
 	}
 
+	before, err := p.WrittenBefore(actions)
+	if err != nil {
+		return err
+	}
+
 	// Create backup store for apply safety.
 	backupDir := backup.ResolveBackupDir(merged.Paths.BackupDir, homeDir)
 	store := backup.NewStore(backupDir)
@@ -458,6 +463,9 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			if err := budget.Persist(projectDir, plan.fit); err != nil {
 				fmt.Fprintf(warnings, "warning: could not persist budget: %v\n", err)
 			}
+		}
+		if err := managed.RecordContents(projectDir, before); err != nil {
+			fmt.Fprintf(warnings, "warning: could not record what an older version wrote: %v\n", err)
 		}
 		if err := managed.SettleConflict(projectDir); err != nil {
 			fmt.Fprintf(warnings, "warning: could not settle the merge conflict in .squadai/managed.json: %v\n", err)
@@ -644,7 +652,7 @@ func earlierValuesNote(p *planner.Planner) string {
 		return ""
 	}
 	return fmt.Sprintf("Note: every role shows %s, so SquadAI takes it for an earlier setting and updates the roles. "+
-		"If you changed it yourself, the backup of this apply has your files.", strings.Join(values, ", "))
+		"If you changed it yourself, your roles are in the backup that apply makes before it updates them.", strings.Join(values, ", "))
 }
 
 // leftOutNote names the items of the setup that are not used and why, or

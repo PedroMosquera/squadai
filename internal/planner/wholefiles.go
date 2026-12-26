@@ -3,6 +3,7 @@ package planner
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/cleanup"
@@ -42,6 +43,41 @@ func (p *Planner) EarlierValues() []string {
 // not be deleted, or "". Call it after Plan.
 func (p *Planner) WhyKeep(path string) (string, error) {
 	return p.whole.whyKeep(path, true, false)
+}
+
+// WrittenBefore returns SquadAI's text in each file that an older version wrote
+// as a whole and left without a record, and that actions do not mention, such as
+// a role for a tool that this machine does not have. Call it after Plan.
+func (p *Planner) WrittenBefore(actions []domain.PlannedAction) (map[string][]byte, error) {
+	w := p.whole
+	recorded, err := managed.ListRecordedFiles(w.projectDir)
+	if err != nil {
+		return nil, fmt.Errorf("read what earlier runs wrote: %w", err)
+	}
+	mentioned := map[string]bool{}
+	for _, a := range actions {
+		mentioned[a.TargetPath] = true
+	}
+	texts := map[string][]byte{}
+	for _, rel := range recorded {
+		path := filepath.Join(w.projectDir, filepath.FromSlash(rel))
+		component := cleanup.WholeFileComponent(w.projectDir, path)
+		if component == "" || mentioned[path] || fileutil.LeadsOutside(w.projectDir, path) {
+			continue
+		}
+		data, err := fileutil.ReadText(path)
+		if err != nil {
+			continue
+		}
+		record, err := cleanup.Lookup(w.projectDir, path, data)
+		if err != nil {
+			return nil, fmt.Errorf("read what earlier runs wrote: %w", err)
+		}
+		if !record.Known && w.recognizes(path, data) {
+			texts[path] = cleanup.SquadAIText(component, data)
+		}
+	}
+	return texts, nil
 }
 
 // keepUserFiles returns actions without changes to a whole file that holds
