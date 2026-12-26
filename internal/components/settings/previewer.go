@@ -44,12 +44,12 @@ func (i *Installer) Preview(adapter domain.Adapter, homeDir, projectDir string) 
 		entry.Diff = fileutil.UnifiedDiff(action.TargetPath, string(existingBytes), string(proposedBytes))
 
 		if action.Action == domain.ActionUpdate {
-			conflicts, kept, err := i.detectConflicts(action, projectDir)
+			m, err := i.merge(action.Agent, projectDir, action.TargetPath, domain.ApplyPolicy{})
 			if err != nil {
 				return nil, err
 			}
-			if entry.Conflicts = conflicts; len(conflicts) > 0 {
-				if proposedBytes, err = fileutil.MarshalForFile(action.ProjectDir, action.TargetPath, kept); err != nil {
+			if entry.Conflicts = conflictsToDomain(m.conflicts); len(m.conflicts) > 0 {
+				if proposedBytes, err = m.render(action.Agent, action.ProjectDir, action.TargetPath, m.doc); err != nil {
 					return nil, err
 				}
 				entry.Diff = fileutil.UnifiedDiff(action.TargetPath, string(existingBytes), string(proposedBytes))
@@ -64,24 +64,11 @@ func (i *Installer) Preview(adapter domain.Adapter, homeDir, projectDir string) 
 
 // OnlyUserValuesDiffer implements domain.UserValueAware.
 func (i *Installer) OnlyUserValuesDiffer(action domain.PlannedAction, projectDir string) (bool, error) {
-	conflicts, kept, err := i.detectConflicts(action, projectDir)
-	if err != nil || len(conflicts) == 0 {
-		return false, err
-	}
-	existing, err := fileutil.ReadJSONFile(action.TargetPath)
-	return reflect.DeepEqual(existing, kept), err
-}
-
-// detectConflicts returns the set of top-level key conflicts between the
-// existing on-disk file and what Apply would write — i.e. keys SquadAI
-// manages, present on disk, with a value the user has hand-edited. kept is the
-// document with those values left as they are, nil without a conflict.
-func (i *Installer) detectConflicts(action domain.PlannedAction, projectDir string) (conflicts []domain.Conflict, kept map[string]any, err error) {
 	m, err := i.merge(action.Agent, projectDir, action.TargetPath, domain.ApplyPolicy{})
 	if err != nil || len(m.conflicts) == 0 {
-		return nil, nil, err
+		return false, err
 	}
-	return conflictsToDomain(m.conflicts), m.doc, nil
+	return reflect.DeepEqual(m.existing, m.doc), nil
 }
 
 // readFileOrEmpty reads a file, returning nil if it does not exist.

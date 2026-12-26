@@ -248,6 +248,11 @@ func RunRemove(args []string, stdout io.Writer) error {
 		return err
 	}
 
+	if !dryRun {
+		if err := settleSettings(mergedCfg, projectDir, allAdapters()); err != nil {
+			return err
+		}
+	}
 	adapters := DetectAdapters(homeDir)
 
 	if respectState {

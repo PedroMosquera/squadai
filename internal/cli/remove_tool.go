@@ -14,6 +14,7 @@ import (
 
 	"github.com/PedroMosquera/squadai/internal/backup"
 	"github.com/PedroMosquera/squadai/internal/cleanup"
+	"github.com/PedroMosquera/squadai/internal/components/settings"
 	"github.com/PedroMosquera/squadai/internal/config"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
@@ -53,6 +54,12 @@ func removeTools(tools []string, homeDir, projectDir string, dryRun, jsonOut boo
 	var comesBack []string
 	if setup == nil {
 		on, comesBack = nil, on
+	}
+
+	if !dryRun {
+		if err := settleSettings(merged, projectDir, slices.DeleteFunc(allAdapters(), func(a domain.Adapter) bool { return !slices.Contains(tools, string(a.ID())) })); err != nil {
+			return err
+		}
 	}
 
 	without := *merged
@@ -132,6 +139,17 @@ func removeTools(tools []string, homeDir, projectDir string, dryRun, jsonOut boo
 	}
 	if !dryRun {
 		forgetInstalled(tools, notes)
+	}
+	return nil
+}
+
+// settleSettings prepares the records of older versions for a removal of what the
+// settings of tools wrote.
+func settleSettings(cfg *domain.MergedConfig, projectDir string, tools []domain.Adapter) error {
+	for _, tool := range tools {
+		if err := settings.SettleRecord(cfg.Adapters, tool, projectDir); err != nil {
+			return fmt.Errorf("read the settings of %s: %w", tool.ID(), err)
+		}
 	}
 	return nil
 }

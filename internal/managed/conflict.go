@@ -95,7 +95,6 @@ func mergeDocs(a, b sidecarDoc) sidecarDoc {
 			continue
 		}
 		ours.ManagedKeys = union(ours.ManagedKeys, theirs.ManagedKeys)
-		ours.WholeKeys = union(ours.WholeKeys, theirs.WholeKeys)
 		if ours.ManagedEntries == nil {
 			ours.ManagedEntries = theirs.ManagedEntries
 		}

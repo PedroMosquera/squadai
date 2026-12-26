@@ -89,7 +89,7 @@ func inspectStale(projectRoot, path string, only, keep []string) (stale StaleCon
 		entry := doc.ManagedFiles[rel]
 		if len(only) > 0 {
 			entry.ManagedKeys = slices.DeleteFunc(slices.Clone(entry.ManagedKeys), func(k string) bool { return !slices.Contains(only, k) })
-			entry.WholeKeys, entry.Settings = nil, nil // the settings component still uses those
+			entry.Settings = nil // the settings component still uses those
 		}
 		stale.Stripped, stale.Found, stale.OnlySquadAI = stripOwnedJSON(data, entry)
 		obj, err := fileutil.DecodeJSONObject(data)
@@ -170,8 +170,7 @@ func RegisterLegacyOwnership(key, marker string, owned func(current any) [][]str
 }
 
 // stripOwnedJSON removes SquadAI's content from a JSON object: what recorded
-// returns for a key, or the whole key when it is on record alone or in
-// WholeKeys. This is the single place that interprets the sidecar for removal.
+// returns for a key, or the whole key when it is on record alone. This is the single place that interprets the sidecar for removal.
 // Output matches MergeAndWriteJSON's format and keeps the key order of data.
 func stripOwnedJSON(data []byte, entry managedFileEntry) (out []byte, found, empty bool) {
 	obj, err := fileutil.DecodeJSONObject(data)
@@ -191,9 +190,9 @@ func stripOwnedJSON(data []byte, entry managedFileEntry) (out []byte, found, emp
 		}
 		paths, narrowed := entry.recorded(key, val)
 		record, byPart := entry.Settings[key]
-		if !narrowed && !byPart || slices.Contains(entry.WholeKeys, key) {
+		if !narrowed && !byPart {
 			delete(obj, key)
-			if left := notCertain(key, val, paths); len(left) > 0 {
+			if left := notCertain(key, val); len(left) > 0 {
 				obj[key] = left
 			}
 			found = true
@@ -289,7 +288,7 @@ func ForgetKeys(projectRoot, path string, keys ...string) error {
 		return nil
 	}
 	entry.ManagedKeys = slices.DeleteFunc(entry.ManagedKeys, func(k string) bool {
-		return slices.Contains(keys, k) && !slices.Contains(entry.WholeKeys, k) && !entry.Settings[k].ours()
+		return slices.Contains(keys, k) && !entry.Settings[k].ours()
 	})
 	for _, k := range keys {
 		delete(entry.ManagedEntries, k)

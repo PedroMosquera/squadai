@@ -3,6 +3,7 @@ package managed
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -58,6 +59,79 @@ func randomSettings(r *rand.Rand) map[string]any {
 		}
 	}
 	return doc
+}
+
+// randomFirm draws values for keys in which the setup has the last word.
+// Those of kind differ in shape between two setups.
+func randomFirm(r *rand.Rand, prefix string) map[string]any {
+	doc := make(map[string]any)
+	if r.Intn(2) == 0 {
+		doc["sandbox"] = map[string]any{prefix + "on": r.Intn(2) == 0, "net": map[string]any{prefix + "hosts": []any{fmt.Sprint(r.Intn(3)), "x"}}}
+	}
+	if r.Intn(2) == 0 {
+		doc["list"] = []any{prefix + fmt.Sprint(r.Intn(3)), prefix + "x"}
+	}
+	if r.Intn(2) == 0 {
+		doc[prefix+"kind"] = []any{"text", 1.0, map[string]any{"a": 1.0}, map[string]any{"a": map[string]any{"b": 1.0}}, []any{"a"}}[r.Intn(5)]
+	}
+	return doc
+}
+
+func TestMergeSettings_RandomAdditionsToDeclaredKeys(t *testing.T) {
+	r := rand.New(rand.NewSource(2))
+	parts := func(doc map[string]any) map[string]string {
+		out := make(map[string]string)
+		for key, value := range doc {
+			for _, p := range partsOf(key, value) {
+				out[p.id] = textOf(p.value)
+			}
+		}
+		return out
+	}
+	for i := range 500 {
+		project := t.TempDir()
+		have, users := make(map[string]any), make(map[string]string)
+		for round := range 5 {
+			want := randomFirm(r, "setup")
+			for again := range 3 {
+				if sandbox, _ := have["sandbox"].(map[string]any); again == 2 && sandbox["setupon"] != nil {
+					sandbox["setupon"] = "changed"
+				}
+				m, err := MergeSettings(project, "s.json", nil, want, have, SettingsOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(m.Conflicts)+len(m.Kept)+len(m.Unsure) > 0 || again == 1 && m.Changed {
+					t.Fatalf("%d: %s into %s: changed %v, conflicts %v, kept %v, unsure %v", i, textOf(want), textOf(have), m.Changed, m.Conflicts, m.Kept, m.Unsure)
+				}
+				next := maps.Clone(have)
+				maps.Copy(next, m.Values)
+				maps.DeleteFunc(next, func(_ string, value any) bool { return value == nil })
+				have = object(t, textOf(next))
+				if err := RecordSettings(project, "s.json", m); err != nil {
+					t.Fatal(err)
+				}
+			}
+			expected := parts(want)
+			maps.Copy(expected, users)
+			if got := parts(have); textOf(got) != textOf(expected) {
+				t.Fatalf("%d: %s, want %s", i, textOf(got), textOf(expected))
+			}
+			if round < 4 { // the user adds something beside it
+				for key, value := range randomFirm(r, "user") {
+					if key == "userkind" && have[key] != nil {
+						continue
+					}
+					for _, p := range partsOf(key, value) {
+						if _, state := p.find(have); state != blocked && users[p.id] == "" {
+							p.set(have, nil)
+							users[p.id] = textOf(p.value)
+						}
+					}
+				}
+			}
+		}
+	}
 }
 
 func partSet(doc map[string]any) map[string]string {
@@ -208,6 +282,14 @@ func TestInspectStale_OlderRecords(t *testing.T) {
 		"deny and ask of a whole key": {
 			`{"managed_keys":["permissions"]}`,
 			`{"permissions":{"allow":["a"],"deny":["d"],"ask":["q"]}}`, `{"permissions":{"ask":["q"],"deny":["d"]}}`,
+		},
+		"rule that the user made stricter": {
+			`{"managed_keys":["permission"],"managed_paths":{"permission":[["bash","a*"],["bash","b*"],["read","c"]]}}`,
+			`{"permission":{"bash":{"a*":"deny","b*":"ask"},"read":{"c":"deny"}}}`, `{"permission":{"bash":{"a*":"deny"}}}`,
+		},
+		"OpenCode's rules of a whole key": {
+			`{"managed_keys":["permission"]}`,
+			`{"permission":{"edit":"deny","webfetch":"allow","bash":{"x*":"ask","y*":"allow"}}}`, `{"permission":{"bash":{"x*":"ask"},"edit":"deny"}}`,
 		},
 		"key that a version took off its list": {
 			`{"managed_keys":["test-marker"]}`,

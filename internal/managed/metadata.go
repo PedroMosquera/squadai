@@ -62,11 +62,7 @@ type managedFileEntry struct {
 	// beneath it. Each path walks object keys from that key's value; its last
 	// segment names an object child or a string element of an array.
 	ManagedPaths map[string][][]string `json:"managed_paths,omitempty"`
-	// WholeKeys are the top-level keys that the settings component wrote as a
-	// whole. The two records above do not narrow those: they say which part of
-	// the value another component keeps up to date.
-	WholeKeys []string `json:"whole_keys,omitempty"`
-	// Settings has the keys that the settings component writes part by part.
+	// Settings has what the settings component wrote, by top-level key.
 	Settings map[string]settingsRecord `json:"settings,omitempty"`
 }
 
@@ -117,7 +113,7 @@ func ReadKeysInUse(projectRoot, configFile string) ([]string, error) {
 	entry := doc.ManagedFiles[key]
 	return slices.DeleteFunc(slices.Clone(entry.ManagedKeys), func(k string) bool {
 		names, tracked := entry.ManagedEntries[k]
-		return tracked && len(names) == 0 && len(entry.ManagedPaths[k]) == 0 && !slices.Contains(entry.WholeKeys, k)
+		return tracked && len(names) == 0 && len(entry.ManagedPaths[k]) == 0 && !entry.Settings[k].ours()
 	}), nil
 }
 
@@ -158,7 +154,6 @@ func WriteManagedKeys(projectRoot, configFile string, keys []string) error {
 	if len(entry.ManagedPaths) == 0 {
 		entry.ManagedPaths = nil
 	}
-	entry.WholeKeys = slices.DeleteFunc(entry.WholeKeys, func(key string) bool { return !containsString(sorted, key) })
 	doc.ManagedFiles[configFile] = entry
 
 	return writeDoc(projectRoot, file, doc)

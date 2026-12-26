@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"fmt"
+	"slices"
 
 	"github.com/PedroMosquera/squadai/internal/components/mcp"
 	"github.com/PedroMosquera/squadai/internal/domain"
@@ -23,6 +24,7 @@ type applyOptions struct {
 	noBrand            bool
 	claudeStartAgent   bool
 	overwriteUserFiles bool
+	settle             bool // bring the records of tools that are off up to date first
 }
 
 type applyPlan struct {
@@ -149,6 +151,13 @@ func planApply(homeDir, projectDir string, opts applyOptions) (applyPlan, error)
 		return applyPlan{}, err
 	}
 	applyProfileToConfig(merged, profileName, profile)
+
+	if opts.settle {
+		off := slices.DeleteFunc(allAdapters(), func(a domain.Adapter) bool { return merged.Adapters[string(a.ID())].Enabled })
+		if err := settleSettings(merged, projectDir, off); err != nil {
+			return applyPlan{}, err
+		}
+	}
 
 	plan := applyPlan{merged: merged, adapters: DetectAdapters(homeDir), selection: ComputeSelection(homeDir, merged, opts.agents)}
 	switch {

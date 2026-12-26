@@ -1,6 +1,7 @@
 package managed
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 )
@@ -37,6 +38,9 @@ type SettingsMerge struct {
 	Values map[string]any
 	// Changed says whether Values differs from the file.
 	Changed bool
+	// Conflicts holds the keys with a value of the user's that was there first
+	// and has to give way, as they are when the user agrees. Values keeps it.
+	Conflicts map[string]any
 	// Kept names the user's values that stand where the setup wants another,
 	// Unsure those the setup dropped and SquadAI may not have written.
 	Kept, Unsure []string
@@ -44,10 +48,14 @@ type SettingsMerge struct {
 	records map[string]settingsRecord
 }
 
-// MergeSettings merges the values that the setup declares for keys into have,
-// part by part. A part that is as SquadAI wrote it follows the setup, any other
-// one is the user's and stays. The record does not change: see RecordSettings.
-func MergeSettings(projectRoot, configFile string, keys []string, want, have map[string]any, opts SettingsOptions) (SettingsMerge, error) {
+// Wrote returns the parts of key that are the settings component's own.
+func (m SettingsMerge) Wrote(key string) any { return m.records[key].Wrote }
+
+// MergeSettings merges the values that the setup declares into have, part by
+// part, and takes out those it no longer declares. What the user added stays.
+// So does a part that the user changed when its key is one of yielding, or when
+// it is a stricter rule. The record does not change: see RecordSettings.
+func MergeSettings(projectRoot, configFile string, yielding []string, want, have map[string]any, opts SettingsOptions) (SettingsMerge, error) {
 	mu.Lock()
 	doc, _, rel, err := loadFor(projectRoot, configFile)
 	mu.Unlock()
@@ -55,18 +63,19 @@ func MergeSettings(projectRoot, configFile string, keys []string, want, have map
 		return SettingsMerge{}, err
 	}
 	entry := doc.ManagedFiles[rel]
-	m := SettingsMerge{Values: make(map[string]any), records: make(map[string]settingsRecord)}
-	for _, key := range keys {
+	m := SettingsMerge{Values: make(map[string]any), Conflicts: make(map[string]any), records: make(map[string]settingsRecord)}
+	keys := slices.Concat(yielding, slices.Collect(maps.Keys(want)), slices.Collect(maps.Keys(entry.Settings)))
+	for _, key := range union(keys, nil) {
 		_, declared := want[key]
 		record, onRecord := entry.Settings[key]
 		if declared || onRecord || entry.whole(key) && have[key] != nil {
-			m.merge(key, want[key], have[key], entry, record, onRecord, opts)
+			m.merge(key, want[key], have[key], entry, record, onRecord, !slices.Contains(yielding, key), opts)
 		}
 	}
 	return m, nil
 }
 
-func (m *SettingsMerge) merge(key string, want, have any, entry managedFileEntry, record settingsRecord, onRecord bool, opts SettingsOptions) {
+func (m *SettingsMerge) merge(key string, want, have any, entry managedFileEntry, record settingsRecord, onRecord, firm bool, opts SettingsOptions) {
 	doc := map[string]any{key: clone(have)}
 	if have == nil {
 		delete(doc, key)
@@ -87,26 +96,40 @@ func (m *SettingsMerge) merge(key string, want, have any, entry managedFileEntry
 	for _, p := range wroteParts {
 		recorded[p.id] = p.value
 	}
-	var wrote, found []part
-	mine, asked := make(map[string]bool), make(map[string]bool)
-	for _, p := range partsOf(key, want) {
-		if asked[p.id] {
-			continue
-		}
+	asked := make(map[string]bool)
+	wanted := slices.DeleteFunc(partsOf(key, want), func(p part) bool {
+		before := asked[p.id]
 		asked[p.id] = true
+		return before
+	})
+	for _, p := range wroteParts {
+		if current, state := p.find(doc); !asked[p.id] && state == present && same(current, p.value) && !p.among(paths) {
+			p.drop(doc)
+		}
+	}
+
+	// A new rule can weaken those that the user had first, wherever it goes.
+	rulesFirst := key == rulesKey && record.Wrote == nil && !entry.whole(key) &&
+		slices.ContainsFunc(partsOf(key, have), func(p part) bool { return !p.among(paths) })
+	agreed := slices.Contains(opts.Overwrite, key)
+	var wrote, found, clashes []part
+	mine := make(map[string]bool)
+	for _, p := range wanted {
 		current, state := p.find(doc)
 		before, wasMine := recorded[p.id]
-		wasMine = wasMine && same(before, current)
+		claimed := wasMine || !onRecord && entry.whole(key)
 		switch {
-		case state == absent,
-			state == present && wasMine,
-			state == present && !same(current, p.value) && slices.Contains(opts.Overwrite, key):
-			mine[p.id] = true
-			if state == absent || !same(current, p.value) {
-				p.set(doc, func(id string) bool { return mine[id] })
-			}
 		case state == present && same(current, p.value):
-			mine[p.id] = !onRecord && entry.whole(key) && !p.protects()
+			mine[p.id] = wasMine && same(before, current) || !onRecord && entry.whole(key) && !p.protects()
+		case agreed && (firm || state != blocked),
+			state == absent && !rulesFirst,
+			state == present && wasMine && same(before, current),
+			firm && claimed && !p.weakens(current):
+			mine[p.id] = true
+			p.set(doc, func(id string) bool { return mine[id] })
+		case firm && !p.weakens(current):
+			clashes = append(clashes, p)
+			continue
 		default:
 			m.Kept = append(m.Kept, p.label())
 			continue
@@ -117,15 +140,17 @@ func (m *SettingsMerge) merge(key string, want, have any, entry managedFileEntry
 			found = append(found, p)
 		}
 	}
-	for _, p := range wroteParts {
-		if current, state := p.find(doc); !asked[p.id] && state == present && same(current, p.value) && !p.among(paths) {
-			p.drop(doc)
-		}
-	}
 	for _, p := range foundParts {
 		if current, state := p.find(doc); !asked[p.id] && state == present && same(current, p.value) {
 			m.Unsure = append(m.Unsure, p.label())
 		}
+	}
+	if len(clashes) > 0 {
+		agreedTo := map[string]any{key: clone(doc[key])}
+		for _, p := range clashes {
+			p.set(agreedTo, func(string) bool { return false })
+		}
+		m.Conflicts[key] = agreedTo[key]
 	}
 
 	// Of a part that an older version may have written, nothing is lost when one
@@ -152,10 +177,23 @@ func (m *SettingsMerge) merge(key string, want, have any, entry managedFileEntry
 
 // protects reports whether p is a rule whose loss would let something through.
 func (p part) protects() bool {
+	if p.path[0] == rulesKey {
+		return p.kind == child && ruleStrength(p.value) > 0
+	}
 	return p.kind == element && len(p.path) == 2 && (p.path[1] == "deny" || p.path[1] == "ask")
 }
 
-// among reports whether one of paths, as in ManagedPaths, names p.
+// weakens reports whether p would replace current by a rule that lets more through.
+func (p part) weakens(current any) bool {
+	return p.path[0] == rulesKey && ruleStrength(p.value) < ruleStrength(current)
+}
+
+func ruleStrength(rule any) int {
+	return slices.Index([]string{"allow", "ask", "deny"}, fmt.Sprint(rule))
+}
+
+// among reports whether one of paths, as in ManagedPaths, names p or an object
+// or list that p is in.
 func (p part) among(paths [][]string) bool {
 	path := p.path[1:]
 	if p.kind == hook {
@@ -163,7 +201,7 @@ func (p part) among(paths [][]string) bool {
 	}
 	text, isText := p.value.(string)
 	return slices.ContainsFunc(paths, func(q []string) bool {
-		return p.kind == child && slices.Equal(q, path) || isText && slices.Equal(q, append(slices.Clone(path), text))
+		return len(q) <= len(path) && slices.Equal(q, path[:len(q)]) || isText && slices.Equal(q, append(slices.Clone(path), text))
 	})
 }
 
@@ -184,6 +222,17 @@ func (entry managedFileEntry) incomplete() bool {
 		}
 	}
 	return false
+}
+
+// WithoutSettingsRecord reports whether configFile is on record without a word
+// about settings, as versions up to 0.11.0 leave it.
+func WithoutSettingsRecord(projectRoot, configFile string) (bool, error) {
+	mu.Lock()
+	defer mu.Unlock()
+
+	doc, _, configFile, err := loadFor(projectRoot, configFile)
+	entry, known := doc.ManagedFiles[configFile]
+	return known && len(entry.Settings) == 0, err
 }
 
 // RecordSettings stores what m says about the parts of each key, and writes

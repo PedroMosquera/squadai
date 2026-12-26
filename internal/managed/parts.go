@@ -25,7 +25,14 @@ const (
 	hook
 )
 
-const hooksKey = "hooks"
+const (
+	hooksKey = "hooks"
+	rulesKey = "permission" // OpenCode's: the last rule that matches applies
+)
+
+// onlyListed are lists that rule out what is not in them. An addition of the
+// user would undo them, so they have one owner.
+var onlyListed = []string{"availableModels", "enabled_providers"}
 
 type partState int
 
@@ -55,6 +62,9 @@ func partsOf(key string, value any) []part {
 			out = append(out, hooksOf(event, events[event])...)
 		}
 		return out
+	}
+	if slices.Contains(onlyListed, key) {
+		return []part{{kind: child, path: []string{key}, id: idOf([]string{key}), value: value}}
 	}
 	return walk(value, []string{key})
 }
