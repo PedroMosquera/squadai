@@ -627,6 +627,29 @@ func TestCodexConfig_NamesTheSettingsThatDoNotGoToAnotherServer(t *testing.T) {
 	if api := codexServers(t, path)["api"]; api["url"] != "https://two" || api["bearer_token"] != nil {
 		t.Errorf("api = %v", api)
 	}
+
+	writeUserFile(t, path, strings.Replace(readFile(t, path), "url = \"https://two\"", "url = \"https://two\"\nbearer_token = \"SECRET\"", 1))
+	changeServers(t, map[string]any{"api": map[string]any{"enabled": true, "type": "remote", "url": "https://two", "headers": map[string]string{"X": "1"}}})
+	for _, args := range [][]string{{"--dry-run"}, nil} {
+		if out := runApplyOutput(t, args...); !strings.Contains(out, "settings for it stay") || !strings.Contains(out, "bearer_token") || strings.Contains(out, "SECRET") {
+			t.Errorf("%v: nobody hears that the key stays:\n%s", args, out)
+		}
+	}
+	if api := codexServers(t, path)["api"]; api["bearer_token"] != "SECRET" {
+		t.Errorf("api = %v", api)
+	}
+}
+
+func TestCodexConfig_NamesTheApprovalsThatHaveNoServer(t *testing.T) {
+	path := codexProject(t, "model = \"x\"\n\n# squadai:mcp:start\n# squadai:mcp:end\n\n[mcp_servers.github.tools.create_issue]\napproval_mode = \"approve\"\n")
+	for _, args := range [][]string{{"--dry-run"}, nil} {
+		if out := runApplyOutput(t, args...); !strings.Contains(out, "no github server") || !strings.Contains(out, "tools.create_issue") {
+			t.Errorf("%v: nobody hears about it:\n%s", args, out)
+		}
+	}
+	if strings.Contains(readFile(t, path), "create_issue") {
+		t.Error("Codex does not start with this")
+	}
 }
 
 func TestCodexConfig_SaysWhenItChangesAServerOfAnOlderVersion(t *testing.T) {
@@ -638,7 +661,7 @@ func TestCodexConfig_SaysWhenItChangesAServerOfAnOlderVersion(t *testing.T) {
 	}
 	changeServers(t, map[string]any{"context7": map[string]any{"enabled": true, "command": []string{"my-context"}}})
 	for _, args := range [][]string{{"--dry-run"}, nil} {
-		if out := runApplyOutput(t, args...); !strings.Contains(out, "older version of SquadAI set up the context7 server") {
+		if out := runApplyOutput(t, args...); !strings.Contains(out, "context7 server in ") {
 			t.Errorf("%v: nobody hears about it:\n%s", args, out)
 		}
 	}

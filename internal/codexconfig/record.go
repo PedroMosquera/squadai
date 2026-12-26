@@ -39,11 +39,13 @@ type Plan struct {
 	Shared map[string]string
 	// Replaced says the same for a server that SquadAI's own one now replaces.
 	Replaced map[string]string
-	// Dropped are the settings that the user added to a server and that do not go
-	// to the one that takes its place.
+	// Dropped are the settings of the user that Next leaves out, by server.
 	Dropped map[string][]string
-	// Adopted are the servers of an older version, which did not note for which
-	// project, that this project changes.
+	// Stayed are the keys and approvals of the user that stay although this project
+	// gives its server other values now.
+	Stayed map[string][]string
+	// Adopted are the servers that this project changes although it did not set them
+	// up: a project that is gone did, or an older version, which kept no record.
 	Adopted []string
 	// Problem says why the file has to stay as it is.
 	Problem error
@@ -92,12 +94,12 @@ func (p Plan) fill(projectDir string, servers map[string]string) (Plan, error) {
 	}
 	maps.Copy(leftovers, wrote)
 
-	res, err := Set(p.Now, want, leftovers)
+	res, err := Set(p.Now, want, leftovers, p.Adopted)
 	if err != nil {
 		p.Problem = err
 		return p, nil
 	}
-	p.Next, p.Dropped = res.Content, res.Dropped
+	p.Next, p.Dropped, p.Stayed = res.Content, res.Dropped, res.Stayed
 	p.Adopted = slices.DeleteFunc(p.Adopted, func(name string) bool { return slices.Contains(res.Kept, name) })
 	for _, name := range res.Kept {
 		if _, mine := servers[name]; mine {
@@ -142,7 +144,11 @@ func (p *Plan) resolve(servers, wrote map[string]string) map[string]string {
 		now := wrote[name]
 		dir := holder(name, now)
 		switch {
-		case now == table || dir == "":
+		case now == table:
+		case dir == "":
+			if now != "" && p.mine[name] != now && !isOffer(name, table, false) && differs(now, table) {
+				p.Adopted = append(p.Adopted, name)
+			}
 		case isOffer(name, table, false):
 			p.Replaced[name] = dir
 		default:
@@ -366,9 +372,6 @@ func (p *Plan) wrote(servers map[string]string) map[string]string {
 		offered := named && (same(offer(name)) || name == "github" && same(oldGitHub))
 		if twice(name) || older && offered || !p.known && same(StartOf(asked)) {
 			out[name] = f.common(t, asked)
-			if asked != nil && (!same(StartOf(asked)) || changes(serverIn(f.serverText(name, &t)), asked)) {
-				p.Adopted = append(p.Adopted, name)
-			}
 		}
 	}
 	if !f.hasBlock() {
@@ -392,15 +395,18 @@ func (p *Plan) asked(name string) bool {
 	return false
 }
 
-// changes reports whether asked sets a value that server has not. Older versions did
-// not forward variables, so new names of those do not count.
-func changes(server, asked map[string]any) bool {
-	for key, value := range asked {
-		if key != "env_vars" && !slices.Contains(startKeys, key) && !reflect.DeepEqual(server[key], value) {
-			return true
-		}
+// differs reports whether two definitions of a server differ in more than the version
+// of the package. The names of forwarded variables do not count: older versions did
+// not write them, and their values are the user's.
+func differs(a, b string) bool {
+	was, is := serverIn(a), serverIn(b)
+	if !slices.Equal(AnyVersion(StartOf(was)), AnyVersion(StartOf(is))) {
+		return true
 	}
-	return false
+	for _, server := range []map[string]any{was, is} {
+		maps.DeleteFunc(server, func(key string, _ any) bool { return key == "env_vars" || slices.Contains(startKeys, key) })
+	}
+	return !reflect.DeepEqual(was, is)
 }
 
 // common returns t with what starts the server, and of its other values the parts
@@ -484,17 +490,55 @@ func StartOf(server map[string]any) []string {
 	return out
 }
 
-// packageVersion must not match a part of an address, such as me@10.0.0.1 or h:8001:
-// a server on another machine is another server.
-var packageVersion = regexp.MustCompile(`(.)(@latest|@v?\d+(\.\d+)?|@v?\d+\.\d+\.\d+([-+][\w.+-]*)?|:v\d[\w.+-]*|:\d+\.\d+(\.\d+)?([-+][\w.+-]*)?)$`)
+// runner is a program that downloads the package or image that it runs.
+type runner struct {
+	// name is what the package looks like, with its version at the end.
+	name *regexp.Regexp
+	// first is the word in front of the package, if there has to be one.
+	first string
+	// options may stand right in front of the package. What follows another
+	// option can be its value.
+	options []string
+}
 
-// AnyVersion returns start without the versions of the packages in it.
+// A version counts only in the name of the package. In other places it can be an
+// address: https://h@1.2.3-x.org is the host 1.2.3-x.org.
+var (
+	npm = runner{
+		name:    regexp.MustCompile(`^((?:@[\w.-]+/)?[\w.-]+)@(?:latest|v?\d+(?:\.\d+){0,2}(?:[-+][\w.+-]+)?)$`),
+		options: []string{"-y", "--yes", "-p", "--package", "--from"},
+	}
+	docker = runner{
+		name:    regexp.MustCompile(`^([\w.-]+(?::\d+)?(?:/[\w.-]+)*):(?:latest|v?\d+(?:\.\d+){1,2}(?:-[\w.-]+)?)$`),
+		first:   "run",
+		options: []string{"-i", "-t", "-it", "--interactive", "--tty", "--rm", "--init"},
+	}
+	runners = map[string]runner{"npx": npm, "bunx": npm, "uvx": npm, "docker": docker, "podman": docker}
+)
+
+// AnyVersion returns start without the version of the package that it runs.
 func AnyVersion(start []string) []string {
 	out := slices.Clone(start)
-	for i, s := range out {
-		if i > 0 {
-			out[i] = packageVersion.ReplaceAllString(s, "$1")
+	if len(out) < 2 {
+		return out
+	}
+	r, ok := runners[filepath.Base(out[0])]
+	args := out[1:]
+	if r.first != "" {
+		ok, args = ok && args[0] == r.first, args[1:]
+	}
+	if !ok {
+		return out
+	}
+	for i, arg := range args {
+		if strings.HasPrefix(arg, "-") {
+			continue
 		}
+		if i > 0 && strings.HasPrefix(args[i-1], "-") && !strings.Contains(args[i-1], "=") && !slices.Contains(r.options, args[i-1]) {
+			continue
+		}
+		args[i] = r.name.ReplaceAllString(arg, "$1")
+		break
 	}
 	return out
 }
