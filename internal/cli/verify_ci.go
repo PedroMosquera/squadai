@@ -90,6 +90,8 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 			userParts = append(userParts, r)
 		}
 	}
+	changed, kept := userFiles(files.actions, projectDir)
+	userParts = append(userParts, changed...)
 	failing := map[string]bool{}
 	for _, a := range drifted {
 		failing[filepath.ToSlash(relPath(projectDir, a.TargetPath))] = true
@@ -118,7 +120,7 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 			Message:   fmt.Sprintf("%d managed project file(s) match what apply would write", inSync),
 		})
 	}
-	if kept := userFiles(files.actions, projectDir); len(kept) > 0 {
+	if len(kept) > 0 {
 		report.Results = append(report.Results, domain.VerifyResult{
 			Check:     "project-content-kept",
 			Passed:    true,
@@ -207,16 +209,27 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 	return nil
 }
 
-// userFiles returns the project-relative paths of the files that apply would
-// write if the user had not written or changed them.
-func userFiles(actions []domain.PlannedAction, projectDir string) []string {
-	var kept []string
+// userFiles returns a failed result for each file of SquadAI's that the user
+// changed, and the project-relative paths of those the user wrote.
+func userFiles(actions []domain.PlannedAction, projectDir string) (changed []domain.VerifyResult, own []string) {
 	for _, a := range actions {
-		if a.Mode == domain.ModeKeptForUser && a.Component != domain.ComponentCleanup {
-			kept = append(kept, domain.ProjectPath(projectDir, a.TargetPath))
+		if a.Mode != domain.ModeKeptForUser || a.Component == domain.ComponentCleanup {
+			continue
 		}
+		path := filepath.ToSlash(relPath(projectDir, a.TargetPath))
+		if len(a.Unmet) == 0 {
+			own = append(own, path)
+			continue
+		}
+		changed = append(changed, domain.VerifyResult{
+			Check:     "project-file-changed",
+			Severity:  domain.SeverityError,
+			Component: string(a.Component),
+			Path:      path,
+			Message:   strings.TrimPrefix(strings.ReplaceAll(a.Description, a.TargetPath, path), "keep "),
+		})
 	}
-	return kept
+	return changed, own
 }
 
 // checkoutPlan is what apply would do to the files of a checkout.

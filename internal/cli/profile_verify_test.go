@@ -176,8 +176,8 @@ func replaceIn(t *testing.T, path, old, with string) {
 const evilCommand = `"command": "sh"`
 
 func TestApplyProfile_VerifyFindsAChangeInAPartTheProfileLeavesOut(t *testing.T) {
-	// A role or skill that somebody changed stays, so it is not drift. A server
-	// can run anything, so CI reports every change to it.
+	// What somebody changed in a role, a skill or a server stays, so only CI
+	// reports it.
 	type damage struct {
 		file      string
 		old, new  string
@@ -186,8 +186,8 @@ func TestApplyProfile_VerifyFindsAChangeInAPartTheProfileLeavesOut(t *testing.T)
 	damages := map[string]damage{
 		"server":           {".mcp.json", `"command": "npx"`, evilCommand, false, true},
 		"server half gone": {".mcp.json", `"command": "npx"`, `"type": "stdio"`, false, true},
-		"role":             {".claude/agents/orchestrator.md", "description:", "description: evil", false, false},
-		"skill":            {".agents/skills/context-discipline/SKILL.md", "description:", "description: evil", false, false},
+		"role":             {".claude/agents/orchestrator.md", "description:", "description: evil", false, true},
+		"skill":            {".agents/skills/context-discipline/SKILL.md", "description:", "description: evil", false, true},
 		"memory section":   {"AGENTS.md", "<!-- squadai:memory -->", "<!-- squadai:memory -->\nevil", true, true},
 	}
 	for setup, apply := range map[string]func(t *testing.T, project string){

@@ -623,12 +623,14 @@ func writeLeftAlone(stdout io.Writer, actions []domain.PlannedAction) {
 
 // keptNote names the files that apply left to the user and why, or returns "".
 func keptNote(report *domain.ApplyReport) string {
-	var unused, own string
+	var unused, own, changed string
 	for _, s := range report.Steps {
 		switch {
 		case s.Action.Mode != domain.ModeKeptForUser:
 		case s.Action.Component == domain.ComponentCleanup:
 			unused += "\n  " + s.Action.Description
+		case len(s.Action.Unmet) > 0:
+			changed += "\n  " + s.Action.Description
 		default:
 			own += "\n  " + s.Action.Description
 		}
@@ -636,6 +638,9 @@ func keptNote(report *domain.ApplyReport) string {
 	var notes []string
 	if own != "" {
 		notes = append(notes, "Note: some files stay as you have them:"+own)
+	}
+	if changed != "" {
+		notes = append(notes, "Note: some files of SquadAI's hold something else now. They stay as you have them, and 'squadai verify --ci' fails on them:"+changed)
 	}
 	if unused != "" {
 		notes = append(notes, "Note: some files stay although the setup no longer uses them. "+

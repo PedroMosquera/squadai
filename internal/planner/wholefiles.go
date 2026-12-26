@@ -126,6 +126,9 @@ func (w *wholeFiles) keepUserFiles(actions []domain.PlannedAction, overwrite boo
 			a.Description = fmt.Sprintf("keep %s: the setup no longer uses it, but %s", a.TargetPath, why)
 		default:
 			a.Description = fmt.Sprintf("keep %s: %s. SquadAI's version was not written; to get it, delete the file and apply again", a.TargetPath, why)
+			if why != cleanup.NotWritten {
+				a.Unmet = []string{"SquadAI's version"}
+			}
 		}
 		a.Action, a.Mode = domain.ActionSkip, domain.ModeKeptForUser
 		out = append(out, a)

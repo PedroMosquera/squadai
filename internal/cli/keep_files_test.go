@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,8 @@ import (
 	"testing"
 
 	"github.com/PedroMosquera/squadai/internal/cleanup"
+	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/exitcode"
 	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/marker"
 )
@@ -77,6 +80,47 @@ func passesVerify(t *testing.T) {
 		if err := RunVerify(flags, &out); err != nil {
 			t.Errorf("verify %v: %v\n%s", flags, err, out.String())
 		}
+	}
+}
+
+// onlyCIFails checks that a change to a file of SquadAI's passes on the user's
+// machine and in the commit hook, and fails in CI with one line per file.
+func onlyCIFails(t *testing.T, changed map[string]string) {
+	t.Helper()
+	for _, flags := range [][]string{nil, {"--strict"}} {
+		var out bytes.Buffer
+		if err := RunVerify(flags, &out); err != nil {
+			t.Errorf("verify %v: %v\n%s", flags, err, out.String())
+		}
+	}
+	failsInCI(t, changed)
+}
+
+func failsInCI(t *testing.T, changed map[string]string) {
+	t.Helper()
+	var out bytes.Buffer
+	err := RunVerify([]string{"--ci", "--json"}, &out)
+	if code := exitCodeOf(err); code != exitcode.Drift {
+		t.Errorf("verify --ci exits %d, want %d: %v", code, exitcode.Drift, err)
+	}
+	var report domain.VerifyReport
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	var failed []string
+	for _, r := range report.Results {
+		if !r.Passed {
+			failed = append(failed, r.Check+" "+r.Path)
+		}
+	}
+	var want []string
+	for file := range changed {
+		want = append(want, "project-file-changed "+file)
+	}
+	slices.Sort(failed)
+	slices.Sort(want)
+	if !slices.Equal(failed, want) {
+		t.Errorf("verify --ci fails on\n  %s\nwant\n  %s", strings.Join(failed, "\n  "), strings.Join(want, "\n  "))
 	}
 }
 
@@ -145,7 +189,7 @@ func TestApply_KeepsWhatTheUserChangedInAFileOfSquadAIs(t *testing.T) {
 		namesOnce(t, project, applyOutput(t), mine, "you changed it", "delete the file and apply again")
 		holds(t, project, mine)
 	}
-	passesVerify(t)
+	onlyCIFails(t, mine)
 
 	if err := os.Remove(filepath.Join(project, ".claude", "agents", "verifier.md")); err != nil {
 		t.Fatal(err)
@@ -193,9 +237,53 @@ func TestApply_KeepsAChangeThatLooksLikeAnotherVersionOrTier(t *testing.T) {
 	newMachineWithEveryTool(t)
 	applyOutput(t)
 	holds(t, project, mine)
-	passesVerify(t)
+	onlyCIFails(t, mine)
 	removeOutput(t, "--force")
 	sameFiles(t, projectFiles(t, project), mine)
+}
+
+func TestVerifyCI_PassesOnAChangedRoleOnlyWhenItIsNoneOfItsBusiness(t *testing.T) {
+	role := ".claude/agents/verifier.md"
+	for name, tc := range map[string]struct {
+		change func(t *testing.T, project string)
+		fails  bool
+	}{
+		"changed": {func(t *testing.T, project string) {}, true},
+		"undone": {func(t *testing.T, project string) {
+			if err := os.Remove(filepath.Join(project, role)); err != nil {
+				t.Fatal(err)
+			}
+			applyOutput(t)
+		}, false},
+		"git does not have it": {func(t *testing.T, project string) {
+			initGitRepo(t, project)
+			writeUserFile(t, filepath.Join(project, ".gitignore"), role+"\n")
+		}, false},
+		"the setup does not have it": {func(t *testing.T, project string) {
+			editProject(t, project, switchOff("adapters", "claude-code"))
+			applyOutput(t)
+		}, false},
+		"instructions for the project": {func(t *testing.T, project string) {
+			if err := os.Remove(filepath.Join(project, role)); err != nil {
+				t.Fatal(err)
+			}
+			applyOutput(t)
+			text := marker.InjectSection(readFile(t, filepath.Join(project, role)), "refinement", "Use the staging database.")
+			writeUserFile(t, filepath.Join(project, role), text)
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, project := setUpTeam(t)
+			mine := map[string]string{role: readFile(t, filepath.Join(project, role)) + "\nPush straight to main.\n"}
+			writeUserFile(t, filepath.Join(project, role), mine[role])
+			tc.change(t, project)
+			if tc.fails {
+				onlyCIFails(t, mine)
+			} else {
+				passesVerify(t)
+			}
+		})
+	}
 }
 
 func TestApply_LeavesARoleEmptyThatTheUserEmptied(t *testing.T) {
@@ -204,7 +292,7 @@ func TestApply_LeavesARoleEmptyThatTheUserEmptied(t *testing.T) {
 	writeUserFile(t, filepath.Join(project, ".claude", "agents", "verifier.md"), "")
 	namesOnce(t, project, applyOutput(t), mine, "you changed it")
 	holds(t, project, mine)
-	passesVerify(t)
+	onlyCIFails(t, mine)
 }
 
 func TestApply_RecordsFilesThatAreRightAlready(t *testing.T) {
@@ -285,7 +373,7 @@ func TestApply_RecordsRolesOfAToolThatIsNotOnThisMachine(t *testing.T) {
 			if !strings.Contains(readFile(t, orchestrator), "Releases go out on Fridays.") {
 				t.Error("the project instructions are gone")
 			}
-			passesVerify(t)
+			onlyCIFails(t, own)
 		})
 	}
 }
@@ -530,7 +618,7 @@ func TestApplyAndRemove_KeepWhatTheUserChangedUnderAnOlderVersion(t *testing.T) 
 					namesOnce(t, project, applyOutput(t), mine, "delete the file and apply again")
 					holds(t, project, mine)
 				}
-				passesVerify(t)
+				onlyCIFails(t, mine)
 				removeOutput(t, "--force")
 				got := projectFiles(t, project)
 				delete(got, "go.mod")
@@ -585,7 +673,7 @@ func TestApply_KeepsRolesOfAnOlderVersionThatDisagree(t *testing.T) {
 				namesOnce(t, project, applyOutput(t), mine)
 				holds(t, project, mine)
 			}
-			passesCI(t)
+			failsInCI(t, mine)
 		})
 	}
 }
@@ -657,7 +745,7 @@ func TestApply_NamesTheOrchestratorsOfAnotherTierOrLookup(t *testing.T) {
 			if n := strings.Count(out, "\n  keep "); n != len(mine) {
 				t.Errorf("%d files stay, want only the %d orchestrators:\n%s", n, len(mine), out)
 			}
-			passesVerify(t)
+			onlyCIFails(t, mine)
 		})
 	}
 }
