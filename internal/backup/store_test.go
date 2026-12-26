@@ -756,3 +756,50 @@ func TestRestore_OfABackupThatNamesNoProjectFollowsNoLink(t *testing.T) {
 		})
 	}
 }
+
+func TestRestore_LeavesTheFileBehindALinkThatIsNewer(t *testing.T) {
+	for name, existed := range map[string]bool{"file that was there": true, "file that was not there": false} {
+		for _, before := range []string{"", "other"} {
+			t.Run(name+" "+before, func(t *testing.T) {
+				dir := t.TempDir()
+				path, mine := filepath.Join(dir, "CLAUDE.md"), filepath.Join(dir, "AGENTS.md")
+				write := func(path, body string) {
+					t.Helper()
+					if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if before != "" {
+					if err := os.Symlink(before, path); err != nil {
+						t.Skipf("no symbolic links here: %v", err)
+					}
+				}
+				if existed {
+					write(path, "old")
+				}
+				store := NewStore(t.TempDir())
+				m, err := store.SnapshotFiles(dir, []string{path}, "apply")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.RemoveAll(path); err != nil {
+					t.Fatal(err)
+				}
+				write(mine, "mine")
+				if err := os.Symlink("AGENTS.md", path); err != nil {
+					t.Skipf("no symbolic links here: %v", err)
+				}
+				if err := store.Restore(m.ID); err != nil {
+					t.Fatal(err)
+				}
+				if body, err := os.ReadFile(mine); err != nil || string(body) != "mine" {
+					t.Errorf("the file behind the link holds %q, %v", body, err)
+				}
+				body, err := os.ReadFile(path)
+				if existed && (err != nil || string(body) != "old") || !existed && !os.IsNotExist(err) {
+					t.Errorf("the restored file holds %q, %v", body, err)
+				}
+			})
+		}
+	}
+}

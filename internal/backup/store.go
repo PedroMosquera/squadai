@@ -72,6 +72,7 @@ func (s *Store) SnapshotFiles(projectDir string, paths []string, command string)
 			Path:       path,
 			BackupFile: fmt.Sprintf("files/%d", i),
 		}
+		snap.Link, _ = os.Readlink(path)
 
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -233,6 +234,15 @@ func restoreFile(backupDir, project string, snap FileSnapshot) error {
 	if project == "" {
 		if link := fileutil.AnyLink(snap.Path); link != "" {
 			return fmt.Errorf("%s stays as it is: it is a link, and this backup does not say which project it is from", link)
+		}
+	}
+	if link, err := os.Readlink(snap.Path); err == nil && link != snap.Link {
+		// The file behind a newer link is not the one in the backup.
+		if _, err := fileutil.Target(project, snap.Path); err != nil {
+			return err
+		}
+		if err := os.Remove(snap.Path); err != nil {
+			return err
 		}
 	}
 	if !snap.ExistedBefore {
