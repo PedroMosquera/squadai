@@ -73,3 +73,39 @@ func TestSettleConflict_KeepsWhatBothSidesKnowOfSettingsAndServers(t *testing.T)
 		}
 	}
 }
+
+func TestSettleConflict_KeepsTheFilesThatOnlyOneSideWrote(t *testing.T) {
+	side := func(own string) string {
+		project := t.TempDir()
+		for name, content := range map[string]string{"both.md": "both", own: own} {
+			if err := TrackCreatedFile(project, name); err != nil {
+				t.Fatal(err)
+			}
+			if err := RecordContents(project, map[string][]byte{filepath.Join(project, name): []byte(content)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		data, err := os.ReadFile(SidecarPath(project))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	project := t.TempDir()
+	path := SidecarPath(project)
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("<<<<<<< HEAD\n"+side("ours.md")+"=======\n"+side("theirs.md")+">>>>>>> theirs\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := SettleConflict(project); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{"both.md": "both", "ours.md": "ours.md", "theirs.md": "theirs.md"} {
+		record, err := CompareContent(project, filepath.Join(project, name), []byte(content))
+		if err != nil || !record.Created || !record.Same {
+			t.Errorf("%s: record = %+v, %v; want it created with the same content", name, record, err)
+		}
+	}
+}
