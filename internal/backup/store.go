@@ -53,6 +53,8 @@ func (s *Store) SnapshotFiles(paths []string, command string) (*Manifest, error)
 		return nil, fmt.Errorf("create backup dir: %w", err)
 	}
 
+	s.closeOldBackups()
+
 	manifest := &Manifest{
 		ID:            id,
 		Timestamp:     time.Now().UTC(),
@@ -103,6 +105,21 @@ func (s *Store) SnapshotFiles(paths []string, command string) (*Manifest, error)
 	}
 
 	return manifest, nil
+}
+
+// closeOldBackups keeps other users of the machine out of the backups of versions up
+// to 0.11, which let everybody read them.
+func (s *Store) closeOldBackups() {
+	entries, _ := os.ReadDir(s.baseDir)
+	for _, entry := range entries {
+		dir := filepath.Join(s.baseDir, entry.Name())
+		if info, err := entry.Info(); err != nil || !info.IsDir() || info.Mode().Perm()&0o077 == 0 {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, "manifest.json")); err == nil {
+			_ = os.Chmod(dir, 0o700)
+		}
+	}
 }
 
 // Rollback restores all files from a backup and marks the manifest as "rolled_back".
