@@ -352,7 +352,7 @@ func (p *Plan) asked(name string) bool {
 // differs reports whether two definitions of a server start something else or have
 // other settings.
 func differs(a, b string) bool {
-	return !slices.Equal(startOf(serverIn(a)), startOf(serverIn(b))) || !reflect.DeepEqual(settingsOf(a), settingsOf(b))
+	return !sameStart(serverIn(a), serverIn(b)) || !reflect.DeepEqual(settingsOf(a), settingsOf(b))
 }
 
 // settingsOf returns what table has next to the command. The names of forwarded

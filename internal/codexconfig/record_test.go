@@ -285,21 +285,23 @@ func TestPlanFor_WhatTheUserAddedToAServerDoesNotGoToAnother(t *testing.T) {
 		was, added, now string
 		dropped         []string
 	}{
-		"address like a version": {web, webKey, strings.Replace(web, "https://h", "https://h@6.6.6-evil.com", 1), []string{"env.TOKEN"}},
-		"address as a number":    {web, webKey, strings.Replace(web, "https://h", "https://h@167772161", 1), []string{"env.TOKEN"}},
-		"env of the setup":       {local + "\nenv = { A = \"1\" }", "\ndefault_tools_approval_mode = \"approve\"", otherLocal + "\nenv = { A = \"2\" }", []string{"default_tools_approval_mode"}},
-		"two settings":           {remote, "\nbearer_token = \"SECRET\"\nhttp_headers = { B = \"SECRET\", A = \"SECRET\" }", otherRemote, []string{"bearer_token", "http_headers.A", "http_headers.B"}},
-		"token":                  {remote, "\nbearer_token = \"SECRET\"", otherRemote, []string{"bearer_token"}},
-		"header":                 {remote, "\nhttp_headers = { Authorization = \"SECRET\" }", otherRemote, []string{"http_headers.Authorization"}},
-		"env":                    {local, "\nenv = { TOKEN = \"SECRET\" }", otherLocal, []string{"env.TOKEN"}},
-		"env, now remote":        {local, "\nenv = { TOKEN = \"SECRET\" }", otherRemote, []string{"env.TOKEN"}},
-		"every tool":             {local, "\ndefault_tools_approval_mode = \"approve\"", otherLocal, []string{"default_tools_approval_mode"}},
-		"one tool":               {local, tools, otherLocal, []string{"tools.drop"}},
-		"nothing":                {local, "\nenv = { TOKEN = \"SECRET\" }" + tools, local, nil},
-		"another version":        {local, "\nenv = { TOKEN = \"SECRET\" }" + tools, strings.Replace(local, "1.0.0", "1.1.0", 1), []string{"env.TOKEN", "tools.drop"}},
-		"a file like a version":  {local, "\nenv = { TOKEN = \"SECRET\" }", strings.Replace(local, "1.0.0", "1.0.0-x.tgz", 1), []string{"env.TOKEN"}},
-		"another machine":        {ssh, "\nenv = { TOKEN = \"SECRET\" }", strings.Replace(ssh, "10.0.0.1", "99.1.1.1", 1), []string{"env.TOKEN"}},
-		"another port":           {proxy, "\nenv = { TOKEN = \"SECRET\" }", strings.Replace(proxy, "8001", "9001", 1), []string{"env.TOKEN"}},
+		"address like a version":  {web, webKey, strings.Replace(web, "https://h", "https://h@6.6.6-evil.com", 1), []string{"env.TOKEN"}},
+		"address as a number":     {web, webKey, strings.Replace(web, "https://h", "https://h@167772161", 1), []string{"env.TOKEN"}},
+		"env of the setup":        {local + "\nenv = { A = \"1\" }", "\ndefault_tools_approval_mode = \"approve\"", otherLocal + "\nenv = { A = \"2\" }", []string{"default_tools_approval_mode"}},
+		"two settings":            {remote, "\nbearer_token = \"SECRET\"\nhttp_headers = { B = \"SECRET\", A = \"SECRET\" }", otherRemote, []string{"bearer_token", "http_headers.A", "http_headers.B"}},
+		"token":                   {remote, "\nbearer_token = \"SECRET\"", otherRemote, []string{"bearer_token"}},
+		"header":                  {remote, "\nhttp_headers = { Authorization = \"SECRET\" }", otherRemote, []string{"http_headers.Authorization"}},
+		"env":                     {local, "\nenv = { TOKEN = \"SECRET\" }", otherLocal, []string{"env.TOKEN"}},
+		"env, now remote":         {local, "\nenv = { TOKEN = \"SECRET\" }", otherRemote, []string{"env.TOKEN"}},
+		"every tool":              {local, "\ndefault_tools_approval_mode = \"approve\"", otherLocal, []string{"default_tools_approval_mode"}},
+		"one tool":                {local, tools, otherLocal, []string{"tools.drop"}},
+		"nothing":                 {local, "\nenv = { TOKEN = \"SECRET\" }" + tools, local, nil},
+		"the address as command":  {remote, "\ndefault_tools_approval_mode = \"approve\"", "[mcp_servers.db]\ncommand = \"https://db\"", []string{"default_tools_approval_mode"}},
+		"key, address as command": {remote, "\nbearer_token = \"SECRET\"", "[mcp_servers.db]\ncommand = \"https://db\"", []string{"bearer_token"}},
+		"another version":         {local, "\nenv = { TOKEN = \"SECRET\" }" + tools, strings.Replace(local, "1.0.0", "1.1.0", 1), []string{"env.TOKEN", "tools.drop"}},
+		"a file like a version":   {local, "\nenv = { TOKEN = \"SECRET\" }", strings.Replace(local, "1.0.0", "1.0.0-x.tgz", 1), []string{"env.TOKEN"}},
+		"another machine":         {ssh, "\nenv = { TOKEN = \"SECRET\" }", strings.Replace(ssh, "10.0.0.1", "99.1.1.1", 1), []string{"env.TOKEN"}},
+		"another port":            {proxy, "\nenv = { TOKEN = \"SECRET\" }", strings.Replace(proxy, "8001", "9001", 1), []string{"env.TOKEN"}},
 	} {
 		for owner, applies := range owners {
 			t.Run(name+", "+owner, func(t *testing.T) {
@@ -447,6 +449,13 @@ func TestAnyVersion(t *testing.T) {
 		if version(a) == version(b) {
 			t.Errorf("%q and %q count as the same: %s", a, b, version(a))
 		}
+	}
+}
+
+func TestDiffers_KnowsACommandFromAnAddress(t *testing.T) {
+	const remote, local = "[mcp_servers.db]\nurl = \"https://db\"", "[mcp_servers.db]\ncommand = \"https://db\""
+	if !differs(remote, local) || differs(remote, remote+"\nenv_vars = [\"A\"]") {
+		t.Error("only the address and the command are different servers")
 	}
 }
 

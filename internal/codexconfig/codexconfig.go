@@ -335,11 +335,10 @@ func (f *file) merge(name, now, wrote string, old *table, moved bool) (*merged, 
 // now. A command that a project wrote has to be the same: what looks like another
 // version can be a file or an address. Only SquadAI's own server can be newer.
 func sameServer(name string, was map[string]any, now string) bool {
-	start := startOf(was)
-	if slices.Equal(start, startOf(serverIn(now))) {
+	if sameStart(was, serverIn(now)) {
 		return true
 	}
-	from := anyVersion(start)
+	from := anyVersion(startOf(was))
 	return isOffer(name, now, false) && (slices.Equal(from, anyVersion(offer(name))) || name == "github" && slices.Equal(from, oldGitHub))
 }
 
