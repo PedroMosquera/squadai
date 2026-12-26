@@ -205,6 +205,9 @@ func flattenArgs(m map[string]json.RawMessage) []string {
 	}
 	args := make([]string, 0, len(m))
 	for k, v := range m {
+		if string(v) == "null" {
+			continue // some clients send every argument they do not set that way
+		}
 		var s string
 		if err := json.Unmarshal(v, &s); err == nil {
 			args = append(args, fmt.Sprintf("--%s=%s", k, s))

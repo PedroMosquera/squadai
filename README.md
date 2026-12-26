@@ -99,7 +99,7 @@ The [terminal UI guide](docs/commands.md#terminal-ui) describes every screen.
 To script it:
 
 ```sh
-squadai init --methodology tdd   # writes .squadai/project.json
+squadai init --methodology=tdd   # writes .squadai/project.json
 squadai apply                    # writes agent files for every enabled agent
 squadai verify                   # check the result
 ```

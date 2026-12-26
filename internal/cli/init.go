@@ -48,7 +48,7 @@ func RunInit(args []string, stdout io.Writer) error {
 	modelTierExplicit := false
 	var agentSelections []string
 	var presetValue string
-	for _, arg := range args {
+	for _, arg := range joinFlagValues(args, "--methodology", "--mcp", "--plugins", "--model-tier", "--agents", "--preset") {
 		if strings.HasPrefix(arg, "--methodology=") {
 			methodology = strings.TrimPrefix(arg, "--methodology=")
 			methodologyExplicit = true

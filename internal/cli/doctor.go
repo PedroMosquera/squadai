@@ -32,7 +32,7 @@ func RunDoctor(args []string, stdout io.Writer) error {
 func RunDoctorWithReader(args []string, stdout io.Writer, stdin io.Reader) error {
 	var opts doctor.Options
 	fixMode := false
-	for _, arg := range args {
+	for _, arg := range joinFlagValues(args, "--category", "--check") {
 		switch {
 		case arg == "--json":
 			opts.JSON = true

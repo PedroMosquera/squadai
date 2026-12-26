@@ -161,7 +161,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	flagProfile := ""
 	var explicitAgents []string
 	var modelOverrides []string // raw "role=tier" pairs from --model flag
-	for _, arg := range args {
+	for _, arg := range joinFlagValues(args, "--max-tokens", "--fit-model", "--profile", "--agent", "-a", "--model") {
 		switch {
 		case arg == "--dry-run":
 			dryRun = true
@@ -209,7 +209,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 				}
 			}
 		case arg == "-h" || arg == "--help":
-			fmt.Fprintln(stdout, "Usage: squadai apply [--dry-run] [--json] [--force] [--respect-state] [--verbose] [--model role=tier,...] [--no-brand] [--profile=<name>] [--max-tokens=N] [--fit-model=<name>]")
+			fmt.Fprintln(stdout, "Usage: squadai apply [--dry-run] [--json] [--force] [--respect-state] [--verbose] [--model=role=tier,...] [--no-brand] [--profile=<name>] [--max-tokens=N] [--fit-model=<name>]")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "Apply the planned configuration changes to your project. Creates or updates agent")
 			fmt.Fprintln(stdout, "config files, MCP server settings, skill files, and team definitions for all")
@@ -298,7 +298,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 
 	plan, err := planApply(homeDir, projectDir, applyOptions{
 		agents: explicitAgents, models: modelOverrides, profile: flagProfile, fitModel: fitModel, maxTokens: maxTokens,
-		allDetected: !respectState, noBrand: noBrand, claudeStartAgent: setClaudeDefaultAgent, overwriteUserFiles: overwriteUnmanaged,
+		allDetected: !respectState, noBrand: noBrand, claudeStartAgent: setClaudeDefaultAgent, overwriteUserFiles: overwriteUnmanaged, settle: !dryRun,
 	})
 	if err != nil {
 		return err

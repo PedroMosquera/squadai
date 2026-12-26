@@ -170,7 +170,7 @@ func RunRemove(args []string, stdout io.Writer) error {
 	oneTool := false
 	var explicitAgents []string
 
-	for _, arg := range args {
+	for _, arg := range joinFlagValues(args, "--agent", "-a") {
 		switch {
 		case arg == "--dry-run":
 			dryRun = true

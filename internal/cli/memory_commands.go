@@ -212,7 +212,7 @@ func RunMemoryGC(args []string) error {
 	dryRun := false
 	olderThanStr := "180d"
 
-	for _, arg := range args {
+	for _, arg := range joinFlagValues(args, "--older-than") {
 		switch {
 		case arg == "--dry-run":
 			dryRun = true
@@ -228,6 +228,8 @@ func RunMemoryGC(args []string) error {
 			fmt.Fprintln(os.Stdout, "  --older-than=<dur>  Age threshold (e.g. 180d, 90d). Default: 180d")
 			fmt.Fprintln(os.Stdout, "  --dry-run           Show what would be archived without moving files")
 			return nil
+		default:
+			return fmt.Errorf("unknown flag %q for memory gc", arg)
 		}
 	}
 

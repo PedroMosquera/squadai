@@ -273,9 +273,16 @@ func TestFlattenArgs(t *testing.T) {
 			input:    map[string]json.RawMessage{"json": json.RawMessage(`false`)},
 			contains: []string{},
 		},
+		{
+			input:    map[string]json.RawMessage{"json": json.RawMessage(`null`)},
+			contains: []string{},
+		},
 	}
 	for _, tc := range tests {
 		got := flattenArgs(tc.input)
+		if len(got) != len(tc.contains) {
+			t.Errorf("flattenArgs(%s) = %q, want %d flags", tc.input, got, len(tc.contains))
+		}
 		for _, want := range tc.contains {
 			found := false
 			for _, g := range got {
