@@ -35,6 +35,13 @@ func Promote(projectDir, inboxPath, category string) (string, error) {
 
 	destPath := filepath.Join(projectDir, "docs", "memory", category, filepath.Base(srcPath))
 
+	if _, err := fileutil.Target(projectDir, destPath); err != nil {
+		return "", err
+	}
+	if _, err := os.Lstat(destPath); err == nil {
+		return "", fmt.Errorf("docs/memory/%s/%s is there already: rename the note first", category, filepath.Base(srcPath))
+	}
+
 	// Prepend YAML frontmatter.
 	date := time.Now().UTC().Format("2006-01-02")
 	frontmatter := fmt.Sprintf("---\ndate: %s\ncategory: %s\n---\n\n", date, category)
