@@ -468,6 +468,28 @@ func TestApply_UpdatesFilesOfAnOlderVersion(t *testing.T) {
 	}
 }
 
+// The older version wrote the roles for all servers, the profile has none.
+func TestApply_UpdatesRolesOfAnOlderVersionUnderANarrowerProfile(t *testing.T) {
+	for _, profile := range []string{"cheap", "review"} {
+		t.Run(profile, func(t *testing.T) {
+			project := projectFrom(t, "0.10.0-tdd")
+			newMachine(t, ".config/opencode")
+			t.Chdir(project)
+			editProject(t, project, func(cfg map[string]any) { object(cfg, "context")["default_profile"] = profile })
+			if out := applyOutput(t); strings.Contains(out, "keep ") {
+				t.Errorf("apply kept files that hold nothing of the user's:\n%s", out[strings.Index(out, "Apply complete"):])
+			}
+			if strings.Contains(readFile(t, filepath.Join(project, ".opencode", "agents", "orchestrator.md")), "Use Context7 to look up") {
+				t.Error("the orchestrator still names a server that the profile leaves out")
+			}
+			if again := applyOutput(t); !strings.Contains(again, " 0 written") {
+				t.Errorf("a second apply writes again:\n%s", again)
+			}
+			recordFits(t, project)
+		})
+	}
+}
+
 func TestApplyAndRemove_KeepWhatTheUserChangedUnderAnOlderVersion(t *testing.T) {
 	edits := map[string]func(string) string{
 		"line added":      func(s string) string { return s + "\nMy own addition.\n" },

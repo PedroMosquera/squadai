@@ -208,15 +208,24 @@ func (w *wholeFiles) texts(setup *domain.MergedConfig) map[string]bool {
 		text := hooks.PiBudgetExtension(domain.UsageConfig{DailyTokenBudget: 1, Enforcement: mode})
 		own[w.digest(hooks.PiBudgetExtensionPath(w.projectDir), []byte(text))] = true
 	}
-	for _, method := range methods {
-		w.render(setup, method, func(a domain.PlannedAction, text []byte) {
-			own[w.digest(a.TargetPath, text)] = true
-			if def, custom := setup.Skills[skills.CustomName(a)]; custom && a.Component == domain.ComponentSkills {
-				for _, earlier := range earlierSkills(def.Description, string(text)) {
-					own[w.digest(a.TargetPath, earlier)] = true
+	setups := []*domain.MergedConfig{setup}
+	if setup.EveryServer != nil {
+		// Fewer servers than now is what a user may have made of a role.
+		more := *setup
+		more.MCP = setup.EveryServer
+		setups = append(setups, &more)
+	}
+	for _, setup := range setups {
+		for _, method := range methods {
+			w.render(setup, method, func(a domain.PlannedAction, text []byte) {
+				own[w.digest(a.TargetPath, text)] = true
+				if def, custom := setup.Skills[skills.CustomName(a)]; custom && a.Component == domain.ComponentSkills {
+					for _, earlier := range earlierSkills(def.Description, string(text)) {
+						own[w.digest(a.TargetPath, earlier)] = true
+					}
 				}
-			}
-		})
+			})
+		}
 	}
 	return own
 }

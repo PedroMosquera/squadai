@@ -381,6 +381,8 @@ type MergedConfig struct {
 	Required RequiredBlock `json:"-"`
 	// ActiveProfileName is the name of ActiveContextProfile. Runtime-only.
 	ActiveProfileName string `json:"-"`
+	// EveryServer is MCP before ActiveContextProfile took servers out, or nil.
+	EveryServer map[string]MCPServerDef `json:"-"`
 
 	// PersonalAdapters and PersonalComponents name the entries of Adapters and
 	// Components that only this user's settings or a flag decide. Project files
