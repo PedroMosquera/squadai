@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/PedroMosquera/squadai/internal/adapters/codex"
@@ -13,6 +14,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/modelcatalog"
+	"github.com/PedroMosquera/squadai/internal/planner"
 )
 
 // Verifier runs post-apply compliance checks across all components and adapters.
@@ -186,6 +188,9 @@ func (v *Verifier) VerifyWithSet(set *bundle.Set, cfg *domain.MergedConfig, adap
 		}
 	}
 
+	if err := passUserFiles(report, cfg, adapters, homeDir, projectDir); err != nil {
+		return nil, err
+	}
 	collectResults(report, managed.LeftAsIsResults(projectDir, planned, false))
 
 	// Verify copilot instructions.
@@ -200,10 +205,30 @@ func (v *Verifier) VerifyWithSet(set *bundle.Set, cfg *domain.MergedConfig, adap
 	collectResults(report, healthResults)
 
 	report.Results = append(report.Results, PolicyResults(cfg)...)
+	collectResults(report, LeftOutResults(cfg))
 	cat, _ := modelcatalog.Load(homeDir, projectDir)
 	collectResults(report, AllowListResults(cfg, adapters, cat))
 
 	return report, nil
+}
+
+// passUserFiles makes the checks pass on files that apply leaves to the user.
+func passUserFiles(report *domain.VerifyReport, cfg *domain.MergedConfig, adapters []domain.Adapter, homeDir, projectDir string) error {
+	failed := func(r domain.VerifyResult) bool { return !r.Passed }
+	if !slices.ContainsFunc(report.Results, func(r domain.VerifyResult) bool { return failed(r) && r.Path != "" }) {
+		return nil
+	}
+	kept, err := planner.New().KeptFiles(cfg, adapters, homeDir, projectDir)
+	if err != nil {
+		return err
+	}
+	for i, r := range report.Results {
+		if why, ok := kept[filepath.Join(projectDir, filepath.FromSlash(r.Path))]; ok && failed(r) && r.Path != "" {
+			report.Results[i].Passed, report.Results[i].Severity, report.Results[i].Message = true, domain.SeverityInfo, why
+		}
+	}
+	report.AllPass = !slices.ContainsFunc(report.Results, failed)
+	return nil
 }
 
 // PolicyResults reports each policy override as a passing warning: the policy
@@ -217,6 +242,22 @@ func PolicyResults(cfg *domain.MergedConfig) []domain.VerifyResult {
 			Severity:  domain.SeverityWarning,
 			Component: "policy",
 			Message:   violation,
+		})
+	}
+	return results
+}
+
+// LeftOutResults reports each item of the setup that SquadAI cannot use as it
+// is. Applying again does not help, the config itself has to change.
+func LeftOutResults(cfg *domain.MergedConfig) []domain.VerifyResult {
+	var results []domain.VerifyResult
+	for _, item := range cfg.LeftOut {
+		results = append(results, domain.VerifyResult{
+			Check:     "setup-item-left-out",
+			Passed:    false,
+			Severity:  domain.SeverityError,
+			Component: string(item.Component),
+			Message:   item.Why,
 		})
 	}
 	return results

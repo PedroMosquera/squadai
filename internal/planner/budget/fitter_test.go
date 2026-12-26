@@ -210,6 +210,18 @@ func TestFit_SummarySkipActionUpgradedToUpdate(t *testing.T) {
 	}
 }
 
+func TestFit_SummaryLeavesAFileKeptForTheUser(t *testing.T) {
+	action := contentAction(domain.ComponentMemory, writeFile(t, t.TempDir(), "memory.md", 800))
+	action.Action, action.Mode = domain.ActionSkip, domain.ModeKeptForUser
+	res, err := Fit([]domain.PlannedAction{action}, Options{MaxTokens: 100})
+	if err != nil {
+		t.Fatalf("Fit: %v", err)
+	}
+	if len(res.Actions) != 1 || res.Actions[0].Action != domain.ActionSkip || res.Actions[0].Mode != domain.ModeKeptForUser {
+		t.Errorf("actions = %+v, want the skipped one as it was", res.Actions)
+	}
+}
+
 func TestFit_NonSummarizableGoesStraightToOmit(t *testing.T) {
 	dir := t.TempDir()
 	a1 := writeFile(t, dir, "cmds.md", 800) // 200

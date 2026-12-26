@@ -507,9 +507,9 @@ Every supported agent except Claude Code reads that directory natively, per its 
 
 When Claude Code is enabled, apply also writes a copy of each skill to `.claude/skills/`. It is a plain copy, not a symlink, so it behaves the same on every OS and in every git checkout. The orchestrator each agent receives points at the directory that agent reads (`{{.SkillsDir}}`).
 
-Projects applied with an earlier release have per-agent copies in `.opencode/skills/`, `.pi/skills/`, `.cursor/skills/`, `.copilot/skills/` or `.windsurf/skills/`. The next apply deletes each copy that is still byte-identical to what SquadAI writes, so agents do not load the same skill twice. A copy you edited, and any file SquadAI did not write, stays where it is.
+Projects applied with an earlier release have per-agent copies in `.opencode/skills/`, `.pi/skills/`, `.cursor/skills/`, `.copilot/skills/` or `.windsurf/skills/`. The next apply deletes each copy that SquadAI created and you did not change, so agents do not load the same skill twice. A copy you edited, and any file that `.squadai/managed.json` does not list as created by SquadAI, stays where it is.
 
-Releases before the flat layout wrote `<skills-dir>/<group>/<skill>/SKILL.md` (for example `.agents/skills/shared/testing/`). Apply removes those copies the same way, byte-identical ones only, and then removes folders left empty.
+Releases before the flat layout wrote `<skills-dir>/<group>/<skill>/SKILL.md` (for example `.agents/skills/shared/testing/`). Apply removes those copies the same way, and then removes folders left empty.
 
 ---
 

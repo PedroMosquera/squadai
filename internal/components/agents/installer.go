@@ -100,8 +100,7 @@ func New(agentDefs map[string]domain.AgentDef, cfg *domain.MergedConfig, project
 	for name, def := range agentDefs {
 		// Resolve prompt content from file if needed.
 		if def.Prompt == "" && def.PromptFile != "" && projectDir != "" {
-			filePath := filepath.Join(projectDir, ".squadai", def.PromptFile)
-			data, err := os.ReadFile(filePath)
+			data, err := fileutil.ReadInside(projectDir, filepath.Join(".squadai", def.PromptFile))
 			if err == nil {
 				def.Prompt = string(data)
 			}
@@ -464,6 +463,12 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 	return i.applyContent(action)
 }
 
+// WritesPart reports whether action writes a part of a file that SquadAI shares
+// with the user, not a role file.
+func WritesPart(action domain.PlannedAction) bool {
+	return strings.HasPrefix(action.Description, "team:prompt:") || strings.HasPrefix(action.Description, "team:solo:") || action.Description == startAgentDescription
+}
+
 // applyContent writes what RenderContent shows for the action.
 func (i *Installer) applyContent(action domain.PlannedAction) error {
 	content, err := i.RenderContent(action)
@@ -493,7 +498,7 @@ func keepRefinement(content, existing string) string {
 // wrote nothing yet.
 func ProjectInstructions(text string) string {
 	var written []string
-	for _, s := range marker.ExtractSections(text, refinementSectionID) {
+	for _, s := range marker.ExtractSections(strings.ReplaceAll(text, "\r\n", "\n"), refinementSectionID) {
 		if strings.TrimSpace(s) != "" && strings.TrimSpace(s) != refinementPlaceholder && !slices.Contains(written, s) {
 			written = append(written, s)
 		}
@@ -535,6 +540,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 			results = append(results, domain.VerifyResult{
 				Check:   fmt.Sprintf("agent-%s-exists", name),
 				Passed:  false,
+				Path:    domain.ProjectPath(projectDir, targetPath),
 				Message: fmt.Sprintf("agent file not found: %s", targetPath),
 			})
 			continue
@@ -553,6 +559,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 			results = append(results, domain.VerifyResult{
 				Check:   fmt.Sprintf("agent-%s-current", name),
 				Passed:  false,
+				Path:    domain.ProjectPath(projectDir, targetPath),
 				Message: fmt.Sprintf("agent %s content does not match expected", name),
 			})
 		}
@@ -591,7 +598,7 @@ func (i *Installer) verifyTeamAgents(adapter domain.Adapter, homeDir, projectDir
 		if err != nil {
 			return nil, fmt.Errorf("translate orchestrator for verify: %w", err)
 		}
-		results = append(results, verifyFileContent(
+		results = append(results, verifyFileContent(projectDir,
 			filepath.Join(agentsDir, "orchestrator.md"),
 			orchestratorContent, "team-orchestrator"))
 
@@ -618,7 +625,7 @@ func (i *Installer) verifyTeamAgents(adapter domain.Adapter, homeDir, projectDir
 			if transErr != nil {
 				return nil, fmt.Errorf("translate %s for verify: %w", roleName, transErr)
 			}
-			results = append(results, verifyFileContent(
+			results = append(results, verifyFileContent(projectDir,
 				filepath.Join(agentsDir, roleName+".md"),
 				translated, "team-"+roleName))
 		}
@@ -658,12 +665,13 @@ func (i *Installer) verifyTeamAgents(adapter domain.Adapter, homeDir, projectDir
 // Squadai marker sections (e.g. the refinement block added by apply) are stripped
 // from the disk content before comparison so that /squadai-init output does not
 // cause a spurious "content does not match" failure.
-func verifyFileContent(path, expected, checkName string) domain.VerifyResult {
+func verifyFileContent(projectDir, path, expected, checkName string) domain.VerifyResult {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return domain.VerifyResult{
 			Check:   fmt.Sprintf("%s-exists", checkName),
 			Passed:  false,
+			Path:    domain.ProjectPath(projectDir, path),
 			Message: fmt.Sprintf("file not found: %s", path),
 		}
 	}
@@ -684,6 +692,7 @@ func verifyFileContent(path, expected, checkName string) domain.VerifyResult {
 	return domain.VerifyResult{
 		Check:   fmt.Sprintf("%s-current", checkName),
 		Passed:  false,
+		Path:    domain.ProjectPath(projectDir, path),
 		Message: fmt.Sprintf("%s content does not match expected", checkName),
 	}
 }
@@ -842,8 +851,7 @@ func (i *Installer) renderMarkerInjectionContent(action domain.PlannedAction, va
 
 // renderCustomAgentContent computes the content for a custom agent file.
 func (i *Installer) renderCustomAgentContent(action domain.PlannedAction) (string, error) {
-	name := strings.TrimSuffix(filepath.Base(action.TargetPath), ".md")
-	return i.customAgentContent(action.Agent, name)
+	return i.customAgentContent(action.Agent, strings.TrimPrefix(action.ID, string(action.Agent)+"-agent-"))
 }
 
 // customAgentNames lists the single-file agents this installer manages for

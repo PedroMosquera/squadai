@@ -191,7 +191,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 		if err != nil {
 			return nil, err
 		}
-		if slices.ContainsFunc(actions, func(a domain.PlannedAction) bool { return a.Mode == domain.ModeKeptForUser }) {
+		if slices.ContainsFunc(actions, func(a domain.PlannedAction) bool { return a.Mode == domain.ModeLeftAlone }) {
 			return actions, nil // the servers have no other place to move to
 		}
 		// Order matters: the legacy action runs after the new file is written

@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 )
 
 // Manifest describes a plugin's contributions.
@@ -234,11 +236,11 @@ func List(projectDir string) ([]string, error) {
 
 // LoadManifest reads a plugin's plugin.json.
 func LoadManifest(pluginDir string) (*Manifest, error) {
-	data, err := os.ReadFile(filepath.Join(pluginDir, "plugin.json"))
+	if _, err := os.Lstat(filepath.Join(pluginDir, "plugin.json")); os.IsNotExist(err) {
+		return nil, fmt.Errorf("plugin.json not found in %s", pluginDir)
+	}
+	data, err := fileutil.ReadInside(pluginDir, "plugin.json")
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("plugin.json not found in %s", pluginDir)
-		}
 		return nil, fmt.Errorf("read plugin.json: %w", err)
 	}
 	var m Manifest

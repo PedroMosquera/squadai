@@ -590,3 +590,10 @@ func TestPlan_CustomSkillReplacesEmbeddedSkillOfTheSameName(t *testing.T) {
 		t.Fatalf("actions for %s = %v, want only the custom skill", target, descs)
 	}
 }
+
+func TestRenderSkill_HeaderWithWindowsLineEndings_StaysTheOnlyOne(t *testing.T) {
+	const content = "---\r\nname: mine\r\ndescription: x\r\n---\r\n\r\nSteps.\r\n"
+	if got := renderSkill("mine", domain.SkillDef{Content: content}); got != content {
+		t.Errorf("got %q, want the content as it is", got)
+	}
+}

@@ -222,6 +222,13 @@ func runDiff(args []string, stdout io.Writer, homeDir, projectDir string) error 
 		}
 	}
 
+	if note := leftOutNote(merged); note != "" {
+		notes := stdout
+		if jsonOut {
+			notes = os.Stderr
+		}
+		fmt.Fprintf(notes, "%s\n\n", note)
+	}
 	if !jsonOut {
 		for _, a := range managed.LeftAsIs(actions) {
 			fmt.Fprintf(stdout, "=== %s\n\n", a.Description)

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -15,6 +16,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/cleanup"
 	"github.com/PedroMosquera/squadai/internal/codexconfig"
 	"github.com/PedroMosquera/squadai/internal/components/mcp"
+	"github.com/PedroMosquera/squadai/internal/config"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
@@ -223,6 +225,11 @@ func RunRemove(args []string, stdout io.Writer) error {
 	}
 
 	mergedCfg, err := loadAndMerge(homeDir, projectDir)
+	if errors.Is(err, config.ErrControlCharacter) {
+		// Without a setup, the record alone says what SquadAI created.
+		user, _ := config.LoadUser(homeDir)
+		mergedCfg, err = config.Merge(user, nil, nil), nil
+	}
 	if err != nil {
 		return err
 	}
@@ -263,7 +270,7 @@ func RunRemove(args []string, stdout io.Writer) error {
 			}
 		}
 	}
-	removals, err := planRemovals(projectDir, paths, writtenBySquadAI(actions))
+	removals, err := planRemovals(projectDir, paths, writtenBySquadAI(actions), p.WhyKeep)
 	if err != nil {
 		return err
 	}
@@ -402,7 +409,7 @@ var untouchedFile = removal{kind: removalKeep, why: "no SquadAI content found, l
 func writtenBySquadAI(actions []domain.PlannedAction) map[string]bool {
 	out := make(map[string]bool)
 	for _, a := range actions {
-		if a.Mode != domain.ModeKeptForUser && (a.Action == domain.ActionSkip || a.Action == domain.ActionDelete) {
+		if a.Mode != domain.ModeKeptForUser && a.Mode != domain.ModeLeftAlone && (a.Action == domain.ActionSkip || a.Action == domain.ActionDelete) {
 			out[a.TargetPath] = true
 		}
 	}
@@ -412,14 +419,14 @@ func writtenBySquadAI(actions []domain.PlannedAction) map[string]bool {
 // planRemovals decides what remove does to the files at paths. A file that
 // several of them lead to is decided once, by the name that takes out the most,
 // because the record of what SquadAI wrote may be under any of them.
-func planRemovals(projectDir string, paths []string, squadAIs map[string]bool) ([]removal, error) {
+func planRemovals(projectDir string, paths []string, squadAIs map[string]bool, whyKeep func(path string) (string, error)) ([]removal, error) {
 	type found struct {
 		removal
 		cleanup.Entry
 	}
 	var all []found
 	for _, path := range paths {
-		r, err := planRemoval(projectDir, path, squadAIs[path])
+		r, err := planRemoval(projectDir, path, squadAIs[path], whyKeep)
 		if err != nil {
 			return nil, err
 		}
@@ -482,9 +489,9 @@ func summarize(removals []removal) (result removeResult, stay []string) {
 }
 
 // planRemoval decides what remove does to one file without writing. It follows
-// cleanup.InspectAll, and also deletes a file that squadAIs says the plan
-// recognizes.
-func planRemoval(projectDir, path string, squadAIs bool) (removal, error) {
+// cleanup.InspectAll, but keeps a whole file that whyKeep has a reason for, and
+// names one that squadAIs says the plan recognizes without a record of it.
+func planRemoval(projectDir, path string, squadAIs bool, whyKeep func(path string) (string, error)) (removal, error) {
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() {
 		return removal{}, nil
@@ -504,8 +511,19 @@ func planRemoval(projectDir, path string, squadAIs bool) (removal, error) {
 		return r, nil
 	case found.Kind == cleanup.Strip && strings.TrimSpace(string(found.Content)) != "":
 		r.kind = removalStrip
-	case found.Kind == cleanup.None && (!squadAIs || whole == ""):
+	case found.Kind == cleanup.None && whole != "" && squadAIs:
+		r.kind, r.why = removalChanged, cleanup.NoOrigin
+		return r, nil
+	case found.Kind == cleanup.None:
 		return untouchedFile, nil
+	case found.Kind == cleanup.Delete && whole != "":
+		if r.why, err = whyKeep(path); err != nil {
+			return removal{}, err
+		}
+		if r.why != "" {
+			r.kind = removalChanged
+			return r, nil
+		}
 	}
 	if whole == "" || whole == domain.ComponentAgents {
 		data, err := os.ReadFile(path)

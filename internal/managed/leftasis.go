@@ -25,7 +25,7 @@ func LeaveAsIs(a domain.PlannedAction, err error) domain.PlannedAction {
 	if len(a.Unmet) > 0 && !problem.Broken {
 		a.Description += missingFromFile + strings.Join(a.Unmet, ", ")
 	}
-	a.Action, a.Mode = domain.ActionSkip, domain.ModeKeptForUser
+	a.Action, a.Mode = domain.ActionSkip, domain.ModeLeftAlone
 	return a
 }
 
@@ -60,7 +60,7 @@ func LeftAsIs(actions []domain.PlannedAction) []domain.PlannedAction {
 		return reason
 	}
 	for _, a := range actions {
-		if a.Mode != domain.ModeKeptForUser || a.Component == domain.ComponentCleanup {
+		if a.Mode != domain.ModeLeftAlone {
 			continue
 		}
 		i := slices.IndexFunc(left, func(l domain.PlannedAction) bool { return same(why(l), why(a)) })

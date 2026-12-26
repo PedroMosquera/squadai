@@ -298,3 +298,19 @@ func TestContextWindow(t *testing.T) {
 		t.Errorf("ContextWindow(junk) = %d, want 0", got)
 	}
 }
+
+func TestLoad_ProjectOverrideOutsideTheProject_IsRefusedWithoutItsText(t *testing.T) {
+	project, outside := t.TempDir(), filepath.Join(t.TempDir(), "models.json")
+	if err := os.WriteFile(outside, []byte(`{"schema_version":1,"updated":"TOP-SECRET"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(project, ".squadai"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, ProjectOverridePath(project)); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	if _, err := Load("", project); err == nil || strings.Contains(err.Error(), "TOP-SECRET") || !strings.Contains(err.Error(), "inside the project") {
+		t.Errorf("err = %v, want one that asks for a file inside the project", err)
+	}
+}

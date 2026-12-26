@@ -34,18 +34,22 @@ const (
 	// Keep means that SquadAI wrote the file, but it holds something of the
 	// user's.
 	Keep
-	// Unsure means that SquadAI created the file, but an older version did not
-	// record its content.
+	// Unsure means that the record does not say whether the user changed the
+	// file: an older version left out its content.
 	Unsure
 )
 
-// Why a file stays although SquadAI wrote it.
+// Why a file stays as it is.
 const (
-	Changed      = "you changed it after SquadAI wrote it"
-	Instructions = "it holds project instructions from /squadai-init"
-	NoRecord     = "an older version did not record its content, so it may hold changes of yours"
-	NotPlainTOML = "SquadAI cannot take its MCP servers out of it: "
-	Unreadable   = "it cannot be read"
+	Changed        = "you changed it after SquadAI wrote it"
+	Instructions   = "it holds project instructions from /squadai-init"
+	NoRecord       = "an older version did not record its content, so it may hold changes of yours"
+	NotPlainTOML   = "SquadAI cannot take its MCP servers out of it: "
+	Unreadable     = "it cannot be read"
+	NotWritten     = "SquadAI did not write it"
+	ThereBefore    = "it was there before SquadAI used it"
+	NoOrigin       = "nothing on record says that SquadAI created it"
+	OutsideProject = "a link leads out of the project"
 )
 
 // Removal is the outcome for one file. Content is what is left without
@@ -65,7 +69,7 @@ func Inspect(projectDir, path string, parts ...string) (Removal, error) {
 
 // InspectAll is Inspect for a user who wants to be rid of SquadAI. It also
 // takes out project instructions and files that an older version left no record
-// of.
+// of, which the caller must check for changes by the user.
 func InspectAll(projectDir, path string) (Removal, error) {
 	return inspect(projectDir, path, true, nil)
 }
@@ -154,6 +158,8 @@ func inspectWhole(projectDir, path string, component domain.ComponentID, data []
 		return Removal{Kind: Keep, Why: Changed}, nil
 	case !record.Same && !record.Created:
 		return Removal{}, nil
+	case !record.Created:
+		return Removal{Kind: Keep, Why: ThereBefore}, nil
 	case all:
 		return Removal{Kind: Delete}, nil
 	case component == domain.ComponentAgents && HasInstructions(string(data)):
@@ -167,7 +173,7 @@ func inspectWhole(projectDir, path string, component domain.ComponentID, data []
 // Lookup returns what is on record about a file that SquadAI writes as a
 // whole, whose present content is data.
 func Lookup(projectDir, path string, data []byte) (managed.ContentRecord, error) {
-	return managed.CompareContent(projectDir, path, squadAIText(WholeFileComponent(projectDir, path), data))
+	return managed.CompareContent(projectDir, path, SquadAIText(WholeFileComponent(projectDir, path), data))
 }
 
 // HasInstructions reports whether /squadai-init wrote project instructions
@@ -176,9 +182,9 @@ func HasInstructions(text string) bool {
 	return agents.ProjectInstructions(text) != ""
 }
 
-// squadAIText returns data without the project instructions of a role file,
+// SquadAIText returns data without the project instructions of a role file,
 // which change without SquadAI and are not an edit by the user either.
-func squadAIText(component domain.ComponentID, data []byte) []byte {
+func SquadAIText(component domain.ComponentID, data []byte) []byte {
 	if component != domain.ComponentAgents || !slices.Contains(marker.SectionIDs(string(data)), agents.RefinementSectionID) {
 		return data
 	}
@@ -230,22 +236,15 @@ func Apply(projectDir string, action domain.PlannedAction) error {
 
 // Record remembers the files among the targets of actions that SquadAI writes
 // as a whole, as they are now, and forgets older names of theirs. Call it right
-// after the actions. A file that was right already and is not on record may be
-// the user's, so it stays off the record.
+// after the actions. A file that was right already counts too: unrecorded, it
+// would look like the user's once the setup changes. One that the plan keeps for
+// the user stays off the record.
 func Record(projectDir string, actions []domain.PlannedAction) error {
-	recorded, err := managed.ListRecordedFiles(projectDir)
-	if err != nil {
-		return err
-	}
-	onRecord := make(map[string]bool)
-	for _, rel := range recorded {
-		onRecord[filepath.Join(projectDir, rel)] = true
-	}
 	contents := make(map[string][]byte)
 	for _, a := range actions {
 		path := a.TargetPath
 		component := WholeFileComponent(projectDir, path)
-		if component == "" || a.Action == domain.ActionSkip && !onRecord[path] {
+		if component == "" || a.Mode == domain.ModeKeptForUser || a.Mode == domain.ModeLeftAlone {
 			continue
 		}
 		data, err := os.ReadFile(path)
@@ -255,7 +254,7 @@ func Record(projectDir string, actions []domain.PlannedAction) error {
 		if err != nil {
 			return fmt.Errorf("read %s: %w", path, err)
 		}
-		contents[path] = squadAIText(component, data)
+		contents[path] = SquadAIText(component, data)
 	}
 	if err := managed.RecordContents(projectDir, contents); err != nil {
 		return err
@@ -264,26 +263,41 @@ func Record(projectDir string, actions []domain.PlannedAction) error {
 }
 
 // forgetOtherNames drops what is on record under any other name that leads to
-// one of the files at paths. It describes a content that is gone.
+// one of the files at paths. It describes a content that is gone, but who
+// created the file still counts.
 func forgetOtherNames(projectDir string, paths []string) error {
 	recorded, err := managed.ListRecordedFiles(projectDir)
 	if err != nil {
 		return err
 	}
-	var written []Entry
+	created, err := managed.ListCreatedFiles(projectDir)
+	if err != nil {
+		return err
+	}
+	written := map[string]Entry{}
 	for _, path := range paths {
 		if e, ok := EntryOf(path); ok {
-			written = append(written, e)
+			written[path] = e
 		}
 	}
 	for _, rel := range recorded {
 		path := filepath.Join(projectDir, rel)
 		e, ok := EntryOf(path)
-		if !ok || slices.Contains(paths, path) || !slices.ContainsFunc(written, e.Same) {
+		if !ok || slices.Contains(paths, path) {
 			continue
 		}
-		if err := managed.ForgetFile(projectDir, path); err != nil {
-			return err
+		for name, now := range written {
+			if !e.Same(now) {
+				continue
+			}
+			if slices.Contains(created, rel) {
+				if err := managed.TrackCreatedFile(projectDir, name); err != nil {
+					return err
+				}
+			}
+			if err := managed.ForgetFile(projectDir, path); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

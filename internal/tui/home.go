@@ -340,7 +340,7 @@ func (m Model) homeHeadline() (headline, detail string) {
 	}
 	detail += ". Nothing to apply."
 	if n := len(s.kept); n > 0 {
-		detail += " " + count(n, "file keeps a setting", "files keep settings") + " of yours."
+		detail += " " + count(n, "file keeps", "files keep") + " something of yours."
 	}
 	return bold(successStyle, headline), detail
 }

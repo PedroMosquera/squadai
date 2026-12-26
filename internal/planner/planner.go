@@ -48,6 +48,7 @@ type Planner struct {
 	copilotManager       *copilot.Manager
 	copilotConfig        domain.CopilotConfig // of the last Plan
 	opts                 Options
+	whole                *wholeFiles // of the last Plan
 }
 
 // Options controls optional behavior passed to component installers.
@@ -56,6 +57,9 @@ type Options struct {
 	SetClaudeDefaultAgent bool
 	// OnlyAgents limits the removal of leftovers to these tools, when not empty.
 	OnlyAgents []string
+	// OverwriteUserFiles replaces roles, skills, commands and workflows that the
+	// user wrote or changed.
+	OverwriteUserFiles bool
 }
 
 // New returns a Planner with default component installers.
@@ -102,13 +106,17 @@ func (p *Planner) Plan(cfg *domain.MergedConfig, adapters []domain.Adapter, home
 	if err != nil {
 		return nil, err
 	}
-	leftovers, err := p.planLeftovers(cfg, adapters, actions, homeDir, projectDir)
+	// A built-in role or skill of the same name would replace the user's.
+	actions = slices.DeleteFunc(actions, func(a domain.PlannedAction) bool { return isLeftOut(cfg, projectDir, a.TargetPath) })
+	p.whole = &wholeFiles{cfg: cfg, homeDir: homeDir, projectDir: projectDir}
+	leftovers, err := p.planLeftovers(cfg, adapters, actions, p.whole, homeDir, projectDir)
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(append(actions, leftovers...), func(a domain.PlannedAction) bool {
+	actions = slices.DeleteFunc(append(actions, leftovers...), func(a domain.PlannedAction) bool {
 		return a.Action == domain.ActionDelete && cleanup.LeadsOutside(projectDir, a.TargetPath)
-	}), nil
+	})
+	return p.whole.keepUserFiles(actions, p.opts.OverwriteUserFiles)
 }
 
 // build makes the full installer set via the shared bundle builder so the

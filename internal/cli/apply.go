@@ -106,6 +106,9 @@ func RunPlan(args []string, stdout io.Writer) error {
 
 	fmt.Fprintf(stdout, "Mode: %s\n\n", merged.Mode)
 
+	if note := leftOutNote(merged); note != "" {
+		fmt.Fprintf(stdout, "%s\n\n", note)
+	}
 	if len(actions) == 0 {
 		fmt.Fprintln(stdout, "No actions needed. Everything is up to date.")
 		return nil
@@ -230,6 +233,8 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			fmt.Fprintln(stdout, "                         without this flag MCP servers of yours stay and")
 			fmt.Fprintln(stdout, "                         non-TTY applies halt on other merge conflicts.")
 			fmt.Fprintln(stdout, "                         The review starts with these keys on overwrite; its answers count.")
+			fmt.Fprintln(stdout, "                         Also replaces roles, skills, commands and workflows of yours that")
+			fmt.Fprintln(stdout, "                         have the name of one of SquadAI's, or that you changed.")
 			fmt.Fprintln(stdout, "  --agent=<csv>       Explicitly select agents to apply (e.g. opencode,cursor). Bypasses state filter.")
 			fmt.Fprintln(stdout, "  --model=role=tier,... Override model tier per role for this run (in-memory only).")
 			fmt.Fprintln(stdout, "                      Tiers: premium, standard, cheap. Example: --model=orchestrator=premium,implementer=cheap")
@@ -272,7 +277,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 
 	plan, err := planApply(homeDir, projectDir, applyOptions{
 		agents: explicitAgents, models: modelOverrides, profile: flagProfile, fitModel: fitModel, maxTokens: maxTokens,
-		allDetected: !respectState, noBrand: noBrand, claudeStartAgent: setClaudeDefaultAgent,
+		allDetected: !respectState, noBrand: noBrand, claudeStartAgent: setClaudeDefaultAgent, overwriteUserFiles: overwriteUnmanaged,
 	})
 	if err != nil {
 		return err
@@ -303,6 +308,11 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		fmt.Fprintf(stdout, "Dry run: %d action(s) would be executed.\n", len(actions))
 		for _, a := range actions {
 			fmt.Fprintf(stdout, "  %-8s %s\n", a.Action, a.Description)
+		}
+		for _, note := range []string{earlierValuesNote(p), leftOutNote(merged)} {
+			if note != "" {
+				fmt.Fprintln(stdout, note)
+			}
 		}
 		return nil
 	}
@@ -452,6 +462,11 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			return fmt.Errorf("marshal apply report: %w", err)
 		}
 		fmt.Fprintln(stdout, string(data))
+		for _, note := range []string{earlierValuesNote(p), leftOutNote(merged)} {
+			if note != "" && report.Success {
+				fmt.Fprintln(warnings, note)
+			}
+		}
 		if !report.Success {
 			return exitcode.ErrApplyFailed(fmt.Sprintf("rolled back, backup: %s — run 'squadai restore %s' if needed", report.BackupID, report.BackupID))
 		}
@@ -501,6 +516,12 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			}
 		}
 	}
+	if note := earlierValuesNote(p); note != "" {
+		fmt.Fprintln(stdout, note)
+	}
+	if note := leftOutNote(merged); note != "" {
+		fmt.Fprintln(stdout, note)
+	}
 	if note := agentsMDMigrationNote(report); note != "" {
 		fmt.Fprintln(stdout, note)
 	}
@@ -530,20 +551,51 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	return nil
 }
 
-// keptNote names the files that the setup no longer uses and why they stay, or
-// returns "".
+// keptNote names the files that apply left to the user and why, or returns "".
 func keptNote(report *domain.ApplyReport) string {
-	var files []string
+	var unused, own string
 	for _, s := range report.Steps {
-		if s.Action.Mode == domain.ModeKeptForUser && s.Action.Component == domain.ComponentCleanup {
-			files = append(files, "\n  "+s.Action.Description)
+		switch {
+		case s.Action.Mode != domain.ModeKeptForUser:
+		case s.Action.Component == domain.ComponentCleanup:
+			unused += "\n  " + s.Action.Description
+		default:
+			own += "\n  " + s.Action.Description
 		}
 	}
-	if len(files) == 0 {
+	var notes []string
+	if own != "" {
+		notes = append(notes, "Note: some files stay as you have them:"+own)
+	}
+	if unused != "" {
+		notes = append(notes, "Note: some files stay although the setup no longer uses them. "+
+			"Delete one yourself only if you need nothing in it:"+unused)
+	}
+	return strings.Join(notes, "\n")
+}
+
+// earlierValuesNote says which values the plan read back from the roles of a
+// release that kept no record, or returns "".
+func earlierValuesNote(p *planner.Planner) string {
+	values := p.EarlierValues()
+	if len(values) == 0 {
 		return ""
 	}
-	return "Note: some files stay although the setup no longer uses them. " +
-		"Delete one yourself only if you need nothing in it:" + strings.Join(files, "")
+	return fmt.Sprintf("Note: every role shows %s, so SquadAI takes it for an earlier setting and updates the roles. "+
+		"If you changed it yourself, the backup of this apply has your files.", strings.Join(values, ", "))
+}
+
+// leftOutNote names the items of the setup that are not used and why, or
+// returns "".
+func leftOutNote(cfg *domain.MergedConfig) string {
+	if len(cfg.LeftOut) == 0 {
+		return ""
+	}
+	note := "Note: some items of the setup are left out, what SquadAI wrote for them before stays:"
+	for _, item := range cfg.LeftOut {
+		note += "\n  " + item.Why
+	}
+	return note
 }
 
 // agentsMDMigrationNote returns the one-time notice for an apply that moved

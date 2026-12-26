@@ -157,7 +157,7 @@ type PlannedAction struct {
 	// Mode selects the render mode for the action's content. Empty means the
 	// full content; "summary" means the condensed variant chosen by the budget
 	// fitter. Installers that support summaries (memory, rules) honor it. On a
-	// skipped action it can be ModeKeptForUser instead.
+	// skipped action it can be ModeKeptForUser or ModeLeftAlone instead.
 	Mode string `json:"mode,omitempty"`
 	// Parts limits a cleanup to these marker sections or top-level JSON keys.
 	Parts []string `json:"parts,omitempty"`
@@ -169,10 +169,13 @@ type PlannedAction struct {
 	Digest string `json:"-"`
 }
 
-// ModeKeptForUser marks an action skipped because the file holds something of
-// the user's: a cleanup of a file that the setup no longer uses, or a change
-// that SquadAI cannot make without damage. Description says why.
+// ModeKeptForUser marks a skipped action on a file that holds something of the
+// user's, so it stays as it is. On a cleanup, the setup no longer uses the file.
 const ModeKeptForUser = "kept-for-user"
+
+// ModeLeftAlone marks a skipped action on a shared file that SquadAI cannot
+// change without damage to what the user has in it. Description says why.
+const ModeLeftAlone = "left-alone"
 
 // StepResult records what happened when a PlannedAction was executed.
 type StepResult struct {

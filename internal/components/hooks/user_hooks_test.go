@@ -230,7 +230,7 @@ func checkUserHooks(t *testing.T, h hooksTarget, content string) (leftAlone bool
 		t.Fatalf("apply changed the user's part: %s\nbefore %s\nafter %s", loss, content, applied)
 	}
 	if bytes.Equal(applied, []byte(content)) {
-		if len(actions) != 1 || actions[0].Mode != domain.ModeKeptForUser || !strings.Contains(actions[0].Description, filepath.Base(h.path(dir))) {
+		if len(actions) != 1 || actions[0].Mode != domain.ModeLeftAlone || !strings.Contains(actions[0].Description, filepath.Base(h.path(dir))) {
 			t.Fatalf("a file left alone needs one action that names it, got %+v for %s", actions, content)
 		}
 		leftAlone = true
@@ -365,7 +365,7 @@ func TestUserHooks_UnusableShapeIsLeftAndNamed(t *testing.T) {
 			t.Run(h.name+"/"+name, func(t *testing.T) {
 				dir := h.write(t, tc.content)
 				actions := h.apply(t, dir, h.on())
-				if len(actions) != 1 || actions[0].Mode != domain.ModeKeptForUser {
+				if len(actions) != 1 || actions[0].Mode != domain.ModeLeftAlone {
 					t.Fatalf("plan = %+v, want one action that keeps the file", actions)
 				}
 				if d := actions[0].Description; !strings.Contains(d, filepath.Base(h.path(dir))) || !strings.Contains(d, tc.reason) || strings.Contains(d, "\n") {
@@ -390,7 +390,7 @@ func TestUserHooks_OwnHooksInUnreadableFileAreNamedWhenSwitchedOff(t *testing.T)
 	for _, h := range hooksTargets() {
 		dir := h.write(t, `{ // mine
  "hooks":{"Stop":[{"hooks":[{"type":"command","command":"squadai budget-hook --event Stop"}]}]}}`)
-		if actions := h.apply(t, dir, h.off()); len(actions) != 1 || actions[0].Mode != domain.ModeKeptForUser {
+		if actions := h.apply(t, dir, h.off()); len(actions) != 1 || actions[0].Mode != domain.ModeLeftAlone {
 			t.Errorf("%s: plan = %+v, want one action that names the file", h.name, actions)
 		}
 	}

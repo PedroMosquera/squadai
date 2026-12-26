@@ -135,6 +135,15 @@ func writeSkillFile(t *testing.T, path, content string) {
 	}
 }
 
+// writeCreatedSkill leaves a skill the way an older squadai did.
+func writeCreatedSkill(t *testing.T, project, rel, content string) {
+	t.Helper()
+	writeSkillFile(t, filepath.Join(project, rel), content)
+	if err := managed.TrackCreatedFile(project, rel); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func embeddedSkill(t *testing.T, rel string) string {
 	t.Helper()
 	content, err := assets.Read("skills/" + rel + "/SKILL.md")
@@ -176,8 +185,9 @@ func TestApplySkills_WritesEachSkillOnceToAgentsSkills(t *testing.T) {
 func TestApplySkills_MigrationRemovesOnlyUnchangedRedundantCopies(t *testing.T) {
 	edited := embeddedSkill(t, "shared/testing") + "\nLocal note kept by the user.\n"
 	project, _, _ := applySkillsProject(t, func(project string) {
-		writeSkillFile(t, filepath.Join(project, ".opencode/skills/shared/context-discipline/SKILL.md"), embeddedSkill(t, "shared/context-discipline"))
-		writeSkillFile(t, filepath.Join(project, ".pi/skills/house-style/SKILL.md"), houseStyleSkill)
+		writeCreatedSkill(t, project, ".opencode/skills/shared/context-discipline/SKILL.md", embeddedSkill(t, "shared/context-discipline"))
+		writeCreatedSkill(t, project, ".pi/skills/house-style/SKILL.md", houseStyleSkill)
+		writeSkillFile(t, filepath.Join(project, ".cursor/skills/house-style/SKILL.md"), houseStyleSkill)
 		writeSkillFile(t, filepath.Join(project, ".cursor/skills/shared/testing/SKILL.md"), edited)
 	})
 
@@ -189,6 +199,9 @@ func TestApplySkills_MigrationRemovesOnlyUnchangedRedundantCopies(t *testing.T) 
 	got, err := os.ReadFile(filepath.Join(project, ".cursor/skills/shared/testing/SKILL.md"))
 	if err != nil || string(got) != edited {
 		t.Errorf("user-edited .cursor/skills copy must survive unchanged (err %v)", err)
+	}
+	if _, err := os.Stat(filepath.Join(project, ".cursor/skills/house-style/SKILL.md")); err != nil {
+		t.Errorf("nothing says that squadai created this copy, so it must stay: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(project, ".claude/skills/context-discipline/SKILL.md")); err != nil {
 		t.Errorf("Claude Code does not read .agents/skills, so its copy must stay: %v", err)
@@ -202,19 +215,26 @@ func TestApplySkills_MigrationRemovesOnlyUnchangedRedundantCopies(t *testing.T) 
 // Upgrades from v0.8 leave copies written by an older squadai, whose text no
 // longer matches the current assets, so byte equality alone never removes
 // them. Pi and OpenCode load project copies ahead of .agents/skills, so a
-// stale copy shadows the current skill. The sidecar proves squadai wrote it.
+// stale copy shadows the current skill.
 func TestApplySkills_MigrationRemovesStaleCopiesSquadaiCreated(t *testing.T) {
-	stale := strings.Replace(embeddedSkill(t, "shared/testing"), "Testing", "Testing (older wording)", 1)
+	stale := strings.TrimRight(readFile(t, filepath.Join("testdata", "skill-testing-0.8.1.md")), "\n")
+	edited := stale + "\nMy own addition.\n"
+	const editedCopy = ".opencode/skills/shared/testing/SKILL.md"
 	project, _, _ := applySkillsProject(t, func(project string) {
-		for _, rel := range []string{".pi/skills/shared/testing/SKILL.md", ".opencode/skills/testing/SKILL.md", ".pi/skills/shared/house-style/SKILL.md"} {
-			writeSkillFile(t, filepath.Join(project, rel), stale)
-			if err := managed.TrackCreatedFile(project, rel); err != nil {
-				t.Fatal(err)
-			}
+		for rel, text := range map[string]string{
+			".pi/skills/shared/testing/SKILL.md":     stale,
+			".opencode/skills/testing/SKILL.md":      stale,
+			".pi/skills/shared/house-style/SKILL.md": "---\ndescription: House style\n---\n\n" + houseStyleSkill,
+			editedCopy:                               edited,
+		} {
+			writeCreatedSkill(t, project, rel, text)
 		}
-		writeSkillFile(t, filepath.Join(project, ".cursor/skills/shared/testing/SKILL.md"), stale)
+		writeSkillFile(t, filepath.Join(project, ".cursor/skills/shared/testing/SKILL.md"), "my own skill\n")
 	})
 
+	if got, err := os.ReadFile(filepath.Join(project, editedCopy)); err != nil || string(got) != edited {
+		t.Errorf("a copy that the user changed must stay (err %v), got:\n%s", err, got)
+	}
 	// v0.8 init declared built-in skills as custom skills and wrote them grouped.
 	for _, rel := range []string{".pi/skills/shared/testing/SKILL.md", ".opencode/skills/testing/SKILL.md", ".pi/skills/shared/house-style/SKILL.md"} {
 		if _, err := os.Stat(filepath.Join(project, rel)); !os.IsNotExist(err) {
@@ -357,8 +377,8 @@ func TestApplySkills_EverySkillPathInGeneratedFilesExists(t *testing.T) {
 func TestApplySkills_MigrationFlattensNestedCopies(t *testing.T) {
 	edited := embeddedSkill(t, "shared/code-review") + "\nLocal note kept by the user.\n"
 	project, _, _ := applySkillsProject(t, func(project string) {
-		writeSkillFile(t, filepath.Join(project, ".agents/skills/shared/testing/SKILL.md"), embeddedSkill(t, "shared/testing"))
-		writeSkillFile(t, filepath.Join(project, ".claude/skills/tdd/brainstorming/SKILL.md"), embeddedSkill(t, "tdd/brainstorming"))
+		writeCreatedSkill(t, project, ".agents/skills/shared/testing/SKILL.md", embeddedSkill(t, "shared/testing"))
+		writeCreatedSkill(t, project, ".claude/skills/tdd/brainstorming/SKILL.md", embeddedSkill(t, "tdd/brainstorming"))
 		writeSkillFile(t, filepath.Join(project, ".agents/skills/shared/code-review/SKILL.md"), edited)
 		// An earlier migration deleted files but left their folders behind.
 		if err := os.MkdirAll(filepath.Join(project, ".opencode/skills/shared/find-skills"), 0o755); err != nil {

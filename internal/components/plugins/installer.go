@@ -270,6 +270,7 @@ func (i *Installer) verifySkillFile(adapter domain.Adapter, name string, project
 		return domain.VerifyResult{
 			Check:     checkName,
 			Passed:    false,
+			Path:      domain.ProjectPath(projectDir, targetPath),
 			Severity:  domain.SeverityError,
 			Component: "plugins",
 			Message:   fmt.Sprintf("skill file not found: %s", targetPath),
@@ -288,6 +289,7 @@ func (i *Installer) verifySkillFile(adapter domain.Adapter, name string, project
 	return domain.VerifyResult{
 		Check:     checkName,
 		Passed:    false,
+		Path:      domain.ProjectPath(projectDir, targetPath),
 		Severity:  domain.SeverityError,
 		Component: "plugins",
 		Message:   fmt.Sprintf("plugin skill %s content does not match expected", name),

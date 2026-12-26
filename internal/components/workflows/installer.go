@@ -176,6 +176,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 		return []domain.VerifyResult{{
 			Check:     checkName + "-exists",
 			Passed:    false,
+			Path:      domain.ProjectPath(projectDir, targetPath),
 			Severity:  domain.SeverityError,
 			Component: "workflows",
 			Message:   fmt.Sprintf("workflow file not found: %s", targetPath),
@@ -194,6 +195,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 	return []domain.VerifyResult{{
 		Check:     checkName + "-current",
 		Passed:    false,
+		Path:      domain.ProjectPath(projectDir, targetPath),
 		Severity:  domain.SeverityError,
 		Component: "workflows",
 		Message:   fmt.Sprintf("workflow %s content does not match expected", filename),

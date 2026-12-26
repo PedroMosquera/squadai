@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -331,12 +332,11 @@ func resolveContent(cfg domain.RulesConfig, projectDir string) (string, error) {
 
 	// File reference: relative to .squadai/ in projectDir.
 	if cfg.TeamStandardsFile != "" && projectDir != "" {
-		filePath := filepath.Join(projectDir, ".squadai", cfg.TeamStandardsFile)
-		data, err := os.ReadFile(filePath)
+		data, err := fileutil.ReadInside(projectDir, filepath.Join(".squadai", cfg.TeamStandardsFile))
+		if errors.Is(err, fileutil.ErrNotInside) {
+			return "", nil // config.LeaveOut reports it
+		}
 		if err != nil {
-			if os.IsNotExist(err) {
-				return "", nil // file not yet created — skip silently
-			}
 			return "", fmt.Errorf("read team standards file: %w", err)
 		}
 		return string(data), nil

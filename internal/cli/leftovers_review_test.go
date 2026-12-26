@@ -571,9 +571,17 @@ func TestApply_C_2_DoesNotTakeOverAFileThatWasAlreadyRight(t *testing.T) {
 		t.Fatalf("precondition: the skill is right already\n%s", out)
 	}
 	editProject(t, project, drop("skills", "deploy"))
-	applyOutput(t)
+	for range 2 {
+		if out := applyOutput(t); !strings.Contains(out, "it was there before SquadAI used it") {
+			t.Errorf("apply does not say why the skill stays:\n%s", out)
+		}
+		if got, err := os.ReadFile(mine); err != nil || string(got) != body {
+			t.Errorf("the user's skill holds %q (%v)", got, err)
+		}
+	}
+	removeOutput(t, "--force")
 	if got, err := os.ReadFile(mine); err != nil || string(got) != body {
-		t.Errorf("the user's skill holds %q (%v)", got, err)
+		t.Errorf("after remove, the user's skill holds %q (%v)", got, err)
 	}
 }
 

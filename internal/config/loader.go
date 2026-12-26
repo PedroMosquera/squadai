@@ -33,6 +33,10 @@ const (
 	PolicyConfigFile = "policy.json"
 )
 
+// ErrControlCharacter is the ErrInvalidConfig for a name or value that cannot be
+// printed safely.
+var ErrControlCharacter = fmt.Errorf("%w", domain.ErrInvalidConfig)
+
 // UserConfigPath returns the full path to the user config file.
 func UserConfigPath(homeDir string) string {
 	return filepath.Join(homeDir, UserConfigDir, UserConfigFile)
@@ -85,6 +89,24 @@ func LoadUser(homeDir string) (*domain.UserConfig, error) {
 // LoadProject reads and parses .squadai/project.json.
 // Returns domain.ErrConfigNotFound if the file does not exist.
 func LoadProject(projectDir string) (*domain.ProjectConfig, error) {
+	return loadProject(projectDir, nil)
+}
+
+// LoadForMerge returns nil for a file that does not exist. Names of items may
+// hold control characters: call LeaveOut before anything prints them.
+func LoadForMerge(projectDir string) (*domain.ProjectConfig, *domain.PolicyConfig, error) {
+	project, err := loadProject(projectDir, namesFiles)
+	if err != nil && !errors.Is(err, domain.ErrConfigNotFound) {
+		return nil, nil, fmt.Errorf("load project config: %w", err)
+	}
+	policy, err := loadPolicy(projectDir, namesFiles)
+	if err != nil && !errors.Is(err, domain.ErrConfigNotFound) {
+		return nil, nil, fmt.Errorf("load policy: %w", err)
+	}
+	return project, policy, nil
+}
+
+func loadProject(projectDir string, unchecked map[string]bool) (*domain.ProjectConfig, error) {
 	path := ProjectConfigPath(projectDir)
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -109,7 +131,7 @@ func LoadProject(projectDir string) (*domain.ProjectConfig, error) {
 	for _, p := range cfg.Models.Profiles {
 		values = slices.AppendSeq(values, maps.Values(p.Adapters))
 	}
-	if err := refuseControlCharacters(path, data, values...); err != nil {
+	if err := refuseControlCharacters(path, data, unchecked, values...); err != nil {
 		return nil, err
 	}
 
@@ -132,6 +154,10 @@ func SaveProject(projectDir string, cfg *domain.ProjectConfig) error {
 // LoadPolicy reads and parses .squadai/policy.json.
 // Returns domain.ErrConfigNotFound if the file does not exist.
 func LoadPolicy(projectDir string) (*domain.PolicyConfig, error) {
+	return loadPolicy(projectDir, nil)
+}
+
+func loadPolicy(projectDir string, unchecked map[string]bool) (*domain.PolicyConfig, error) {
 	path := PolicyConfigPath(projectDir)
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -153,7 +179,7 @@ func LoadPolicy(projectDir string) (*domain.PolicyConfig, error) {
 	for _, p := range cfg.Required.Plugins {
 		values = append(values, p.Package)
 	}
-	if err := refuseControlCharacters(path, data, values...); err != nil {
+	if err := refuseControlCharacters(path, data, unchecked, values...); err != nil {
 		return nil, err
 	}
 
@@ -178,39 +204,43 @@ func WriteJSON(path string, v interface{}) error {
 // refuseControlCharacters returns an error when a JSON object key in data, or one
 // of values, contains a control character. Commands print these as they are and
 // the file can come from a cloned repository, so a line break in one could pass
-// for SquadAI's own output. Other values may span lines, as prompts do.
-func refuseControlCharacters(path string, data []byte, values ...string) error {
+// for SquadAI's own output. Other values may span lines, as prompts do. It skips
+// the keys of the objects named in unchecked.
+func refuseControlCharacters(path string, data []byte, unchecked map[string]bool, values ...string) error {
 	names := values
 	dec := json.NewDecoder(bytes.NewReader(data))
 	// Decoding into a map would drop the first of two equal keys, whose
 	// content the typed config keeps.
-	var collectKeys func() error
-	collectKeys = func() error {
+	var collectKeys func(parent string) error
+	collectKeys = func(parent string) error {
 		open, err := dec.Token()
 		if err != nil || (open != json.Delim('{') && open != json.Delim('[')) {
 			return err
 		}
 		for dec.More() {
+			name := ""
 			if open == json.Delim('{') {
 				key, err := dec.Token()
 				if err != nil {
 					return err
 				}
-				names = append(names, key.(string))
+				if name = key.(string); !unchecked[parent] {
+					names = append(names, name)
+				}
 			}
-			if err := collectKeys(); err != nil {
+			if err := collectKeys(name); err != nil {
 				return err
 			}
 		}
 		_, err = dec.Token()
 		return err
 	}
-	if err := collectKeys(); err != nil {
+	if err := collectKeys(""); err != nil {
 		return err
 	}
 	for _, name := range names {
 		if strings.ContainsFunc(name, unicode.IsControl) {
-			return fmt.Errorf("%w: %s: %q contains a control character", domain.ErrInvalidConfig, path, name)
+			return fmt.Errorf("%w: %s: %q contains a control character", ErrControlCharacter, path, name)
 		}
 	}
 	return nil

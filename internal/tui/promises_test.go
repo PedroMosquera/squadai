@@ -559,6 +559,33 @@ func TestHome_OtherBackupsAreNotTheLastApply(t *testing.T) {
 	}
 }
 
+func TestHome_ARoleTheUserChangedIsNotWaiting(t *testing.T) {
+	const role = ".claude/agents/orchestrator.md"
+	a := newApp(t)
+	if err := cli.RunInit([]string{"--agents=opencode,claude-code", "--methodology=tdd"}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	a.openMenu()
+	a.applyAll()
+	a.write(role, "my own orchestrator\n")
+	a.openMenu()
+	a.shows("tools match", "1 file keeps")
+	if len(a.m.home.pending) != 0 {
+		t.Errorf("apply would change nothing, but these files are waiting: %v", a.m.home.pending)
+	}
+	a.press("2")
+	a.wait("the checks", func(m Model) bool { return m.check != nil })
+	var about []finding
+	for _, f := range a.m.check.findings {
+		if f.status != doctor.CheckPass && strings.Contains(f.text, "orchestrator") {
+			about = append(about, f)
+		}
+	}
+	if len(about) != 1 || about[0].status != doctor.CheckWarn || !strings.Contains(about[0].fix, "delete the file") {
+		t.Errorf("want one line about the role with a way back, got %+v", about)
+	}
+}
+
 func TestHome_AKeptSettingIsNotWaiting(t *testing.T) {
 	a := newApp(t)
 	a.write(".mcp.json", `{"mcpServers":{"context7":{"command":"my-own"}}}`)
@@ -571,7 +598,7 @@ func TestHome_AKeptSettingIsNotWaiting(t *testing.T) {
 	}
 	a.applyAll()
 	a.openMenu()
-	a.shows("tools match", "1 file keeps a")
+	a.shows("tools match", "1 file keeps")
 	if len(a.m.home.pending) != 0 {
 		t.Errorf("apply would change nothing, but these files are waiting: %v", a.m.home.pending)
 	}

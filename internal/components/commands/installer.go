@@ -139,6 +139,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 			results = append(results, domain.VerifyResult{
 				Check:   fmt.Sprintf("command-%s-exists", name),
 				Passed:  false,
+				Path:    domain.ProjectPath(projectDir, targetPath),
 				Message: fmt.Sprintf("command file not found: %s", targetPath),
 			})
 			continue
@@ -153,6 +154,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 			results = append(results, domain.VerifyResult{
 				Check:   fmt.Sprintf("command-%s-current", name),
 				Passed:  false,
+				Path:    domain.ProjectPath(projectDir, targetPath),
 				Message: fmt.Sprintf("command %s content does not match expected", name),
 			})
 		}
@@ -187,7 +189,7 @@ func renderCommand(name string, def domain.CommandDef) string {
 // RenderContent returns the content that Apply would write for the given action,
 // without performing the write. Used by the diff renderer.
 func (i *Installer) RenderContent(action domain.PlannedAction) (string, error) {
-	name := strings.TrimSuffix(filepath.Base(action.TargetPath), ".md")
+	name := strings.TrimPrefix(action.ID, string(action.Agent)+"-command-")
 	if def, ok := i.commands[name]; ok {
 		return renderCommand(name, def), nil
 	}

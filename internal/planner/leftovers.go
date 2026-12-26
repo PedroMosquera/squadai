@@ -61,14 +61,13 @@ type leftovers struct {
 	// inUse are the existing files among wanted and planned. A link or a name
 	// in another case leads to the same file.
 	inUse []os.FileInfo
-	// recognized are the files that hold exactly what SquadAI would write.
-	recognized map[string]bool
+	own   *wholeFiles
 	// only limits the removal to these tools, when not empty.
 	only []string
 }
 
-func (p *Planner) planLeftovers(cfg *domain.MergedConfig, detected []domain.Adapter, actions []domain.PlannedAction, homeDir, projectDir string) ([]domain.PlannedAction, error) {
-	l := leftovers{cfg: cfg, homeDir: homeDir, projectDir: projectDir, only: p.opts.OnlyAgents, wanted: wantedFiles{}, planned: map[string]bool{}}
+func (p *Planner) planLeftovers(cfg *domain.MergedConfig, detected []domain.Adapter, actions []domain.PlannedAction, own *wholeFiles, homeDir, projectDir string) ([]domain.PlannedAction, error) {
+	l := leftovers{cfg: cfg, own: own, homeDir: homeDir, projectDir: projectDir, only: p.opts.OnlyAgents, wanted: wantedFiles{}, planned: map[string]bool{}}
 	for _, a := range actions {
 		l.planned[a.TargetPath] = true
 	}
@@ -208,7 +207,7 @@ func (l *leftovers) unwanted(path string) (owner domain.Adapter, why string) {
 	}
 	if tool := first(on); tool != nil {
 		component := cleanup.WholeFileComponent(l.projectDir, path)
-		if component == "" || !l.configured(component) || !l.selected(path) {
+		if component == "" || !l.configured(component) || !l.selected(path) || isLeftOut(l.cfg, l.projectDir, path) {
 			return nil, ""
 		}
 		return tool, "the setup no longer uses it"
@@ -217,6 +216,19 @@ func (l *leftovers) unwanted(path string) (owner domain.Adapter, why string) {
 		return tool, fmt.Sprintf("%s is switched off", tool.ID())
 	}
 	return nil, ""
+}
+
+// isLeftOut reports whether the file at path belongs to an item that the setup
+// has, but that cannot be used as it is.
+func isLeftOut(cfg *domain.MergedConfig, projectDir, path string) bool {
+	component := cleanup.WholeFileComponent(projectDir, path)
+	return slices.ContainsFunc(cfg.LeftOut, func(item domain.LeftOutItem) bool {
+		file := "/" + item.Name + ".md"
+		if component == domain.ComponentSkills {
+			file = "/" + item.Name + "/SKILL.md"
+		}
+		return item.Component == component && strings.HasSuffix(filepath.ToSlash(path), file)
+	})
 }
 
 func (l *leftovers) inProject(path string) bool {
@@ -373,7 +385,8 @@ func (l *leftovers) unwantedSections(path string) ([]string, error) {
 			continue
 		}
 		component, known := sectionComponents[base]
-		if known && l.configured(component) && !l.wanted[path][component] {
+		leftOut := slices.ContainsFunc(l.cfg.LeftOut, func(item domain.LeftOutItem) bool { return item.Name == "" && item.Component == component })
+		if known && l.configured(component) && !leftOut && !l.wanted[path][component] {
 			out = append(out, id)
 		}
 	}
@@ -389,7 +402,7 @@ func (l *leftovers) action(owner domain.AgentID, path, why string, removal clean
 	}
 	if removal.Kind == cleanup.Unsure {
 		removal.Kind = cleanup.Keep
-		if data, err := os.ReadFile(path); err == nil && l.recognizes(path) {
+		if data, err := os.ReadFile(path); err == nil && l.own.recognizes(path, data) {
 			removal.Kind, a.Digest = cleanup.Delete, managed.Digest(data)
 		}
 	}
@@ -408,40 +421,6 @@ func (l *leftovers) action(owner domain.AgentID, path, why string, removal clean
 		return nil
 	}
 	return a
-}
-
-// recognizes reports whether the file at path holds exactly what SquadAI would
-// write with every tool and part on, for any way of working.
-func (l *leftovers) recognizes(path string) bool {
-	if l.recognized != nil {
-		return l.recognized[path]
-	}
-	l.recognized = map[string]bool{}
-	every := *l.cfg
-	every.ActiveContextProfile = nil
-	every.Adapters, every.Components = maps.Clone(l.cfg.Adapters), maps.Clone(l.cfg.Components)
-	for id, c := range every.Components {
-		c.Enabled = true
-		every.Components[id] = c
-	}
-	for _, method := range []domain.Methodology{l.cfg.Methodology, domain.MethodologyTDD, domain.MethodologySDD, domain.MethodologyConventional} {
-		if method != l.cfg.Methodology {
-			every.Methodology, every.Team = method, domain.DefaultTeam(method)
-		}
-		for _, tool := range slices.Concat(l.on, l.off) {
-			every.Adapters[string(tool.ID())] = domain.AdapterConfig{Enabled: true, Settings: l.cfg.Adapters[string(tool.ID())].Settings}
-			actions, err := New().planWanted(&every, tool, l.homeDir, l.projectDir)
-			if err != nil {
-				continue
-			}
-			for _, a := range actions {
-				if a.Action == domain.ActionSkip && a.Mode != domain.ModeKeptForUser {
-					l.recognized[a.TargetPath] = true
-				}
-			}
-		}
-	}
-	return l.recognized[path]
 }
 
 // toolFiles returns the single files that SquadAI may write parts of for tool,

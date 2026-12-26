@@ -247,11 +247,15 @@ func Fit(actions []domain.PlannedAction, opts Options) (*FitResult, error) {
 	// Update — the on-disk content is the full render, not the summary.
 	finalActions := make([]domain.PlannedAction, 0, len(actions))
 	for _, a := range actions {
-		if a.Mode == domain.ModeKeptForUser {
+		if a.Mode == domain.ModeLeftAlone {
 			finalActions = append(finalActions, a)
 			continue
 		}
-		switch modeByComp[a.Component] {
+		mode := modeByComp[a.Component]
+		if mode == ModeSummary && a.Mode == domain.ModeKeptForUser {
+			mode = ModeFull
+		}
+		switch mode {
 		case ModeOmit:
 			continue
 		case ModeSummary:

@@ -129,6 +129,15 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 			Message:   fmt.Sprintf("%d managed project file(s) match what apply would write", inSync),
 		})
 	}
+	if kept := userFiles(actions, projectDir); len(kept) > 0 {
+		report.Results = append(report.Results, domain.VerifyResult{
+			Check:     "project-content-kept",
+			Passed:    true,
+			Severity:  domain.SeverityInfo,
+			Component: "ci",
+			Message:   fmt.Sprintf("%d file(s) hold something SquadAI did not write, so apply leaves them as they are: %s", len(kept), strings.Join(kept, ", ")),
+		})
+	}
 	if len(skipped) > 0 {
 		report.Results = append(report.Results, domain.VerifyResult{
 			Check:     "project-content-gitignored",
@@ -139,6 +148,10 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 		})
 	}
 	report.Results = append(report.Results, verify.PolicyResults(merged)...)
+	if len(merged.LeftOut) > 0 {
+		report.AllPass = false
+		report.Results = append(report.Results, verify.LeftOutResults(merged)...)
+	}
 	cat, _ := modelcatalog.Load(bareHome, projectDir)
 	outside := verify.AllowListResults(merged, allAdapters(), cat)
 	if len(outside) > 0 {
@@ -172,6 +185,11 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 	if len(outside) > 0 {
 		return errOutsideAllowLists(len(outside))
 	}
+	if n := len(merged.LeftOut); n > 0 {
+		return exitcode.New(exitcode.Config, "E-301",
+			fmt.Sprintf("%d item(s) of the setup cannot be used", n),
+			"Fix them in .squadai/project.json or .squadai/policy.json.")
+	}
 	if !report.AllPass {
 		if len(drifted) == 0 {
 			return exitcode.New(exitcode.Drift, "E-401",
@@ -183,6 +201,18 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 			"Run 'squadai apply' on a machine with every configured agent and commit the result.")
 	}
 	return nil
+}
+
+// userFiles returns the project-relative paths of the files that apply would
+// write if the user had not written or changed them.
+func userFiles(actions []domain.PlannedAction, projectDir string) []string {
+	var kept []string
+	for _, a := range actions {
+		if a.Mode == domain.ModeKeptForUser && a.Component != domain.ComponentCleanup {
+			kept = append(kept, domain.ProjectPath(projectDir, a.TargetPath))
+		}
+	}
+	return kept
 }
 
 // projectPending returns the non-skip actions that target files inside
@@ -206,7 +236,7 @@ func projectPending(actions []domain.PlannedAction, projectDir string) ([]domain
 	}
 	inSync := make(map[string]bool)
 	for _, a := range actions {
-		if a.Action == domain.ActionSkip && a.Mode != domain.ModeKeptForUser && a.TargetPath != "" && insideDir(projectDir, a.TargetPath) && !pendingPaths[a.TargetPath] {
+		if a.Action == domain.ActionSkip && a.Mode != domain.ModeKeptForUser && a.Mode != domain.ModeLeftAlone && a.TargetPath != "" && insideDir(projectDir, a.TargetPath) && !pendingPaths[a.TargetPath] {
 			inSync[a.TargetPath] = true
 		}
 	}

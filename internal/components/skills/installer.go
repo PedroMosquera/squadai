@@ -49,8 +49,7 @@ func New(skills map[string]domain.SkillDef, cfg *domain.MergedConfig, projectDir
 	for name, def := range skills {
 		// Resolve content from file if needed.
 		if def.Content == "" && def.ContentFile != "" && projectDir != "" {
-			filePath := filepath.Join(projectDir, ".squadai", def.ContentFile)
-			data, err := os.ReadFile(filePath)
+			data, err := fileutil.ReadInside(projectDir, filepath.Join(".squadai", def.ContentFile))
 			if err == nil {
 				def.Content = string(data)
 			}
@@ -201,7 +200,8 @@ func LegacyProjectDir(agent domain.AgentID, projectDir string) string {
 // legacy directory. A copy is removed when it is byte-identical to what Plan
 // now writes, or when the sidecar records that squadai created it: copies from
 // older releases differ from the current assets, and Pi and OpenCode load them
-// ahead of .agents/skills. A differing copy squadai has no record of stays.
+// ahead of .agents/skills. A differing copy squadai has no record of stays, and
+// the planner keeps one that squadai did not create or the user changed.
 func (i *Installer) planLegacyRemoval(adapter domain.Adapter, projectDir, skillsDir string) ([]domain.PlannedAction, error) {
 	desired, err := i.desired()
 	if err != nil {
@@ -231,6 +231,9 @@ func (i *Installer) planLegacyRemoval(adapter domain.Adapter, projectDir, skills
 	var actions []domain.PlannedAction
 	seen := map[string]bool{}
 	for _, rel := range rels {
+		if _, custom := i.skills[rel]; custom && strings.Contains(rel, "/") {
+			continue // the slash is part of the name, there is no other layout
+		}
 		var candidates []string
 		if strings.Contains(rel, "/") {
 			candidates = append(candidates, filepath.Join(skillsDir, filepath.FromSlash(rel), "SKILL.md"))
@@ -382,7 +385,6 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 		return i.applyEmbeddedSkill(action)
 	}
 
-	// Custom skill: extract skill name from path: .../skills/<name>/SKILL.md
 	return i.applyCustomSkill(action)
 }
 
@@ -450,10 +452,16 @@ func removeEmptyDirs(dir string) {
 	}
 }
 
+// CustomName returns the name that a skill from config has there, which may
+// hold slashes.
+func CustomName(action domain.PlannedAction) string {
+	return strings.TrimPrefix(action.ID, string(action.Agent)+"-skill-")
+}
+
 // applyCustomSkill writes a custom skill definition from config.
 func (i *Installer) applyCustomSkill(action domain.PlannedAction) error {
 	dir := filepath.Dir(action.TargetPath)
-	name := filepath.Base(dir)
+	name := CustomName(action)
 	def, ok := i.skills[name]
 	if !ok {
 		return fmt.Errorf("skill %q not found in config", name)
@@ -488,13 +496,13 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 	// Verify embedded methodology skills.
 	if i.config != nil && i.config.Methodology != "" {
 		for _, assetDir := range sharedSkillPaths() {
-			r := i.verifyEmbeddedSkill(assetDir, skillsDir)
+			r := i.verifyEmbeddedSkill(assetDir, skillsDir, projectDir)
 			if r != nil {
 				results = append(results, *r)
 			}
 		}
 		for _, assetDir := range methodologySkillPaths(i.config.Methodology) {
-			r := i.verifyEmbeddedSkill(assetDir, skillsDir)
+			r := i.verifyEmbeddedSkill(assetDir, skillsDir, projectDir)
 			if r != nil {
 				results = append(results, *r)
 			}
@@ -517,6 +525,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 			results = append(results, domain.VerifyResult{
 				Check:   fmt.Sprintf("skill-%s-exists", name),
 				Passed:  false,
+				Path:    domain.ProjectPath(projectDir, targetPath),
 				Message: fmt.Sprintf("skill file not found: %s", targetPath),
 			})
 			continue
@@ -532,6 +541,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 			results = append(results, domain.VerifyResult{
 				Check:   fmt.Sprintf("skill-%s-current", name),
 				Passed:  false,
+				Path:    domain.ProjectPath(projectDir, targetPath),
 				Message: fmt.Sprintf("skill %s content does not match expected", name),
 			})
 		}
@@ -541,7 +551,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 }
 
 // verifyEmbeddedSkill checks that an embedded skill file exists and is current.
-func (i *Installer) verifyEmbeddedSkill(assetDir, skillsDir string) *domain.VerifyResult {
+func (i *Installer) verifyEmbeddedSkill(assetDir, skillsDir, projectDir string) *domain.VerifyResult {
 	relative := strings.TrimPrefix(assetDir, "skills/")
 	if !i.inScope(relative) || i.shadowedByCustom(relative) {
 		return nil // filtered out by the active context profile
@@ -560,6 +570,7 @@ func (i *Installer) verifyEmbeddedSkill(assetDir, skillsDir string) *domain.Veri
 		r := domain.VerifyResult{
 			Check:   checkName + "-exists",
 			Passed:  false,
+			Path:    domain.ProjectPath(projectDir, targetPath),
 			Message: fmt.Sprintf("embedded skill file not found: %s", targetPath),
 		}
 		return &r
@@ -576,6 +587,7 @@ func (i *Installer) verifyEmbeddedSkill(assetDir, skillsDir string) *domain.Veri
 	r := domain.VerifyResult{
 		Check:   checkName + "-current",
 		Passed:  false,
+		Path:    domain.ProjectPath(projectDir, targetPath),
 		Message: fmt.Sprintf("embedded skill %s content does not match", relative),
 	}
 	return &r
@@ -625,7 +637,7 @@ func sharedSkillPaths() []string {
 // frontmatter. Content that already starts with frontmatter is written as is,
 // so a full SKILL.md can be used as a content_file.
 func renderSkill(name string, def domain.SkillDef) string {
-	if strings.HasPrefix(def.Content, "---\n") {
+	if strings.HasPrefix(def.Content, "---\n") || strings.HasPrefix(def.Content, "---\r\n") {
 		return def.Content
 	}
 	var b strings.Builder
@@ -667,9 +679,7 @@ func (i *Installer) RenderContent(action domain.PlannedAction) (string, error) {
 		return content, nil
 	}
 
-	// Custom skill: extract name from path.
-	dir := filepath.Dir(action.TargetPath)
-	name := filepath.Base(dir)
+	name := CustomName(action)
 	def, ok := i.skills[name]
 	if !ok {
 		return "", fmt.Errorf("skill %q not found in config", name)
