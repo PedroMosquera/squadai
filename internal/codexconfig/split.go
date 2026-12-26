@@ -1,6 +1,7 @@
 package codexconfig
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
 	"sort"
@@ -95,7 +96,7 @@ func split(doc string) (*file, error) {
 			return nil, err
 		}
 		if is, err := read(strings.Join(f.lines, "")); err != nil || !reflect.DeepEqual(is, was) {
-			return nil, errOtherSettings
+			return nil, fmt.Errorf("one of its texts has a line like %q, SquadAI's marker for its own part", marker.HashOpenTag(sectionID))
 		}
 	}
 	for i := range f.tables {

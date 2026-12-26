@@ -26,7 +26,7 @@ const sectionID = "mcp"
 var (
 	localKeys  = []string{"command", "args", "env", "env_vars", "cwd"}
 	remoteKeys = []string{"url", "bearer_token", "bearer_token_env_var", "http_headers", "env_http_headers", "http_headers_helper", "http_headers_helper_env_vars", "oauth_resource", "auth", "oauth"}
-	// anyKind fit both. A key that is not listed goes when the kind changes.
+	// anyKind fit both. A key that is not listed goes when another server comes.
 	anyKind = []string{"enabled", "required", "name", "scopes", "environment_id", "startup_readiness", "startup_timeout_sec", "startup_timeout_ms", "tool_timeout_sec",
 		"tool_input_schema_max_bytes", "tools", "enabled_tools", "disabled_tools", "omit_tools_from", "default_tools_approval_mode", "supports_parallel_tool_calls"}
 	// startKeys say what a server is. With another value it is another server.
@@ -40,14 +40,18 @@ type Result struct {
 	Content string
 	// Kept are the servers it left out, because the user has one of that name.
 	Kept []string
+	// Dropped are the settings that the user added to a server and that do not go
+	// to the one that takes its place, by server.
+	Dropped map[string][]string
 }
 
 // Set returns doc with exactly servers as SquadAI's servers, each given as its
 // complete table. wrote are the tables that SquadAI wrote there before, empty
 // for a name of which only the leftovers may still be there. A server that
 // starts another way is the user's and stays, and so does what they added to one
-// of SquadAI's as long as that is there. When that is not possible it returns
-// doc and an error that says why.
+// of SquadAI's as long as that is there. When it starts another way now, keys and
+// approvals do not go to the new one. When SquadAI cannot change doc safely, it
+// returns doc and an error that says why.
 func Set(doc string, servers, wrote map[string]string) (Result, error) {
 	unchanged := Result{Content: doc}
 	f, err := split(doc)
@@ -98,6 +102,12 @@ func Set(doc string, servers, wrote map[string]string) (Result, error) {
 		}
 		if own[name], err = f.merge(name, servers[name], wrote[name], old); err != nil {
 			return unchanged, err
+		}
+		if dropped := own[name].dropped; len(dropped) > 0 {
+			if res.Dropped == nil {
+				res.Dropped = map[string][]string{}
+			}
+			res.Dropped[name] = dropped
 		}
 	}
 	mayBeOurs := func(name string) bool {
@@ -198,11 +208,14 @@ type merged struct {
 	server map[string]any
 	// drop are the keys whose text goes, also a table such as [mcp_servers.x.env].
 	drop map[string]bool
+	// dropped names the user's settings that are left out.
+	dropped []string
 }
 
 // merge brings the server name up to date. A value that is not the one SquadAI
-// wrote is the user's and stays, unless Codex would refuse it now. old is the
-// main table of the server, nil when it is new.
+// wrote is the user's and stays, unless Codex would refuse it now or it was meant
+// for a server that starts another way. old is the main table of the server, nil
+// when it is new.
 func (f *file) merge(name, now, wrote string, old *table) (*merged, error) {
 	notes := map[string]string{}
 	if old != nil {
@@ -228,12 +241,21 @@ func (f *file) merge(name, now, wrote string, old *table) (*merged, error) {
 	}
 
 	m := &merged{server: map[string]any{}, drop: map[string]bool{}}
-	otherKind := old == nil || (in["url"] == nil) != (want["url"] == nil)
+	another := old == nil || !sameServer(name, in, want)
 	for key, value := range in {
-		next := mergeValue(value, want[key], was[key])
-		if slices.Contains(startKeys, key) || otherKind && !slices.Contains(anyKind, key) {
-			next = want[key]
+		if slices.Contains(startKeys, key) {
+			value = was[key]
 		}
+		stays := value
+		if another {
+			stays = withoutTrust(key, value)
+		}
+		next := want[key]
+		if stays != nil {
+			next = mergeValue(stays, want[key], was[key])
+		}
+		m.dropped = append(m.dropped, missing(key, mergeValue(value, nil, was[key]), next)...)
+		value = in[key]
 		if next != nil {
 			m.server[key] = next
 		}
@@ -258,6 +280,7 @@ func (f *file) merge(name, now, wrote string, old *table) (*merged, error) {
 			m.server[key] = want[key]
 		}
 	}
+	slices.Sort(m.dropped)
 	take := func(key string) string {
 		line := lines[key]
 		delete(lines, key)
@@ -291,6 +314,53 @@ func (f *file) merge(name, now, wrote string, old *table) (*merged, error) {
 	}
 	m.table = strings.TrimRight(b.String(), "\r\n")
 	return m, nil
+}
+
+// sameServer reports whether now starts what was does, in any version.
+func sameServer(name string, was, now map[string]any) bool {
+	from, to := anyVersion(startOf(was)), anyVersion(startOf(now))
+	return slices.Equal(from, to) || name == "github" && slices.Equal(from, oldGitHub) && slices.Equal(to, anyVersion(offer(name)))
+}
+
+// withoutTrust returns the part of a setting of the user that may go to a server
+// other than the one it was made for: no keys, and no approvals of tools.
+func withoutTrust(key string, value any) any {
+	const approved = "approve"
+	switch {
+	case !slices.Contains(anyKind, key), key == "default_tools_approval_mode" && value == approved:
+		return nil
+	case key != "tools":
+		return value
+	}
+	tools, _ := value.(map[string]any)
+	tools = maps.Clone(tools)
+	maps.DeleteFunc(tools, func(_ string, tool any) bool {
+		settings, _ := tool.(map[string]any)
+		return settings["approval_mode"] == approved
+	})
+	if len(tools) == 0 {
+		return nil
+	}
+	return tools
+}
+
+// missing names what the setting key has in had and not in next.
+func missing(key string, had, next any) []string {
+	if had == nil || reflect.DeepEqual(had, next) {
+		return nil
+	}
+	parts, ok := had.(map[string]any)
+	if !ok {
+		return []string{key}
+	}
+	var out []string
+	has, _ := next.(map[string]any)
+	for part, value := range parts {
+		if !reflect.DeepEqual(value, has[part]) {
+			out = append(out, key+"."+part)
+		}
+	}
+	return out
 }
 
 // mergeValue returns what has becomes when SquadAI wrote was and now wants want,

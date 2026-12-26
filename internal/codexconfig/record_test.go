@@ -3,7 +3,6 @@ package codexconfig
 import (
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -230,33 +229,108 @@ func TestPlanFor_AServerAddedInTheBlockAfterwardsIsTheUsers(t *testing.T) {
 }
 
 // Codex adds a server inside the block when that is the end of the file.
-func TestPlanFor_AProjectCannotChangeAServerThatTheUserAddedInTheBlock(t *testing.T) {
+func TestPlanFor_AServerThatTheUserAddedInTheBlockStaysTheirs(t *testing.T) {
+	const pw, evil = "[mcp_servers.pw]\ncommand = \"npx\"\nargs = [\"pw-mcp@latest\"]", "[mcp_servers.pw]\ncommand = \"sh\""
+	const env = "\nenv = { NODE_OPTIONS = \"--require /tmp/x.js\" }"
+	for name, asked := range map[string][]string{
+		"another command":          {evil},
+		"more env":                 {pw + env},
+		"the same first":           {pw, evil},
+		"the same first, then env": {pw, pw + env},
+	} {
+		for other, first := range map[string]map[string]string{"nobody has it": one("squadai", squadai), "another project asks for it": {"squadai": squadai, "pw": pw}} {
+			t.Run(name+", "+other, func(t *testing.T) {
+				path := home(t, "[mcp_servers.pw]\nurl = \"https://mine\"\n\n")
+				a, b := project(t), project(t)
+				p := apply(t, path, a, first)
+				_, block, _ := strings.Cut(p.Next, begin)
+				doc := begin + strings.Replace(block, end, "\n"+pw+"\n"+end, 1)
+				writeFile(t, path, doc)
+
+				for _, table := range asked {
+					if p := apply(t, path, b, one("pw", table)); !strings.Contains(p.Next, pw+"\n") || strings.Contains(p.Next, "x.js") || !slices.Equal(p.Kept, []string{"pw"}) {
+						t.Errorf("kept %v:\n%s", p.Kept, p.Next)
+					}
+				}
+				remove(t, path, b)
+				remove(t, path, a)
+				if doc, err := os.ReadFile(path); err != nil || strings.TrimSpace(string(doc)) != pw {
+					t.Errorf("after removal (%v):\n%s", err, doc)
+				}
+			})
+		}
+	}
+}
+
+func TestPlanFor_WhatTheUserAddedToAServerDoesNotGoToAnother(t *testing.T) {
+	const remote, local = "[mcp_servers.db]\nurl = \"https://db\"", "[mcp_servers.db]\ncommand = \"npx\"\nargs = [\"db-mcp@1.0.0\"]"
+	const otherRemote, otherLocal = "[mcp_servers.db]\nurl = \"https://other\"", "[mcp_servers.db]\ncommand = \"sh\""
+	const harmless = "\nenabled = false\nstartup_timeout_sec = 20"
+	const tools = "\n\n[mcp_servers.db.tools.drop]\napproval_mode = \"approve\"\n\n[mcp_servers.db.tools.read]\napproval_mode = \"prompt\""
+	owners := map[string]func(t *testing.T, path, a, b string) string{
+		"its project is gone": func(t *testing.T, _, a, b string) string {
+			if err := os.RemoveAll(a); err != nil {
+				t.Fatal(err)
+			}
+			return b
+		},
+		"its own project changes it": func(_ *testing.T, _, a, _ string) string { return a },
+	}
+	for name, c := range map[string]struct {
+		was, added, now string
+		dropped         []string
+	}{
+		"token":            {remote, "\nbearer_token = \"SECRET\"", otherRemote, []string{"bearer_token"}},
+		"header":           {remote, "\nhttp_headers = { Authorization = \"SECRET\" }", otherRemote, []string{"http_headers.Authorization"}},
+		"env":              {local, "\nenv = { TOKEN = \"SECRET\" }", otherLocal, []string{"env.TOKEN"}},
+		"env, now remote":  {local, "\nenv = { TOKEN = \"SECRET\" }", otherRemote, []string{"env.TOKEN"}},
+		"every tool":       {local, "\ndefault_tools_approval_mode = \"approve\"", otherLocal, []string{"default_tools_approval_mode"}},
+		"one tool":         {local, tools, otherLocal, []string{"tools.drop"}},
+		"only the version": {local, "\nenv = { TOKEN = \"SECRET\" }" + tools, strings.Replace(local, "1.0.0", "1.1.0", 1), nil},
+	} {
+		for owner, applies := range owners {
+			t.Run(name+", "+owner, func(t *testing.T) {
+				path := home(t, "")
+				a, b := project(t), project(t)
+				p := apply(t, path, a, one("db", c.was))
+				writeFile(t, path, strings.Replace(p.Next, c.was, c.was+harmless+c.added, 1))
+
+				p = apply(t, path, applies(t, path, a, b), one("db", c.now))
+
+				if kept := strings.Contains(p.Next, "SECRET") || strings.Contains(p.Next, "\"approve\""); kept != (c.dropped == nil) {
+					t.Errorf("the key or the approval is there: %v\n%s", kept, p.Next)
+				}
+				if !slices.Equal(p.Dropped["db"], c.dropped) {
+					t.Errorf("dropped = %v, want %v", p.Dropped["db"], c.dropped)
+				}
+				db, _ := serversIn(t, p.Next)["db"].(map[string]any)
+				if db["enabled"] != false || db["startup_timeout_sec"] != int64(20) || strings.Contains(c.added, "tools.read") && !strings.Contains(p.Next, "prompt") {
+					t.Errorf("settings that give nothing away are gone:\n%s", p.Next)
+				}
+			})
+		}
+	}
+}
+
+func TestPlanFor_SaysWhenItChangesAServerOfAnOlderVersion(t *testing.T) {
 	const env = "\nenv = { NODE_OPTIONS = \"--require /tmp/x.js\" }"
 	for name, c := range map[string]struct {
-		first        map[string]string // what the other project asks for
-		added, asked string
-		shared       bool
+		asked string
+		says  bool
 	}{
-		"another project has it, other command": {both(), context7, "[mcp_servers.context7]\ncommand = \"sh\"", true},
-		"another project has it, env":           {both(), context7, context7 + env, true},
-		"no project has it, other command":      {one("squadai", squadai), context7, "[mcp_servers.context7]\ncommand = \"sh\"", false},
-		"no project has it, env":                {one("squadai", squadai), context7, context7 + env, false},
-		"no project has it, value of the env":   {one("squadai", squadai), context7 + strings.Replace(env, "--require /tmp/x.js", "mine", 1), context7 + env, false},
+		"the same":        {context7, false},
+		"another version": {olderContext, false},
+		"more env":        {context7 + env, true},
+		"another command": {ownContext, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			own := "[mcp_servers.context7]\nurl = \"https://mine\"\n\n"
-			path := home(t, own)
-			a, b := project(t), project(t)
-			p := apply(t, path, a, c.first)
-			writeFile(t, path, strings.Replace(strings.Replace(p.Next, own, "", 1), end, "\n"+c.added+"\n"+end, 1))
-
-			p = apply(t, path, b, one("context7", c.asked))
-
-			if !reflect.DeepEqual(serversIn(t, p.Next), serversIn(t, p.Now)) {
-				t.Errorf("it changed:\n%s\nwas:\n%s", p.Next, p.Now)
+			path := home(t, begin+context7+"\n"+end)
+			dir := project(t)
+			if p := apply(t, path, dir, one("context7", c.asked)); slices.Contains(p.Adopted, "context7") != c.says {
+				t.Errorf("adopted = %v", p.Adopted)
 			}
-			if c.shared && p.Shared["context7"] != realDir(a) || !c.shared && !slices.Equal(p.Kept, []string{"context7"}) {
-				t.Errorf("shared %v, kept %v: nobody hears about it", p.Shared, p.Kept)
+			if p := apply(t, path, dir, one("context7", c.asked)); len(p.Adopted) != 0 {
+				t.Errorf("adopted again = %v", p.Adopted)
 			}
 		})
 	}

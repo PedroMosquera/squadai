@@ -606,6 +606,41 @@ func TestCodexConfig_SaysWhoseServerTheCatalogsReplaces(t *testing.T) {
 	}
 }
 
+func TestCodexConfig_NamesTheSettingsThatDoNotGoToAnotherServer(t *testing.T) {
+	path := codexProject(t, "model = \"x\"\n")
+	setURL := func(url string) {
+		changeServers(t, map[string]any{"api": map[string]any{"enabled": true, "type": "remote", "url": url}})
+	}
+	setURL("https://one")
+	runApplyOutput(t)
+	writeUserFile(t, path, strings.Replace(readFile(t, path), "url = \"https://one\"", "url = \"https://one\"\nbearer_token = \"SECRET\"", 1))
+	setURL("https://two")
+
+	for _, args := range [][]string{{"--dry-run"}, nil} {
+		if out := runApplyOutput(t, args...); !strings.Contains(out, "bearer_token") || strings.Contains(out, "SECRET") {
+			t.Errorf("%v: the output must name the setting and not its value:\n%s", args, out)
+		}
+	}
+	if api := codexServers(t, path)["api"]; api["url"] != "https://two" || api["bearer_token"] != nil {
+		t.Errorf("api = %v", api)
+	}
+}
+
+func TestCodexConfig_SaysWhenItChangesAServerOfAnOlderVersion(t *testing.T) {
+	codexProject(t, "model = \"x\"\n")
+	runApplyOutput(t)
+	record := filepath.Join(os.Getenv("HOME"), ".squadai", "codex-servers.json")
+	if err := os.Remove(record); err != nil {
+		t.Fatal(err)
+	}
+	changeServers(t, map[string]any{"context7": map[string]any{"enabled": true, "command": []string{"my-context"}}})
+	for _, args := range [][]string{{"--dry-run"}, nil} {
+		if out := runApplyOutput(t, args...); !strings.Contains(out, "older version of SquadAI set up the context7 server") {
+			t.Errorf("%v: nobody hears about it:\n%s", args, out)
+		}
+	}
+}
+
 func TestCodexConfig_VerifyFindsWhatThisProjectLeftBehind(t *testing.T) {
 	path := codexProject(t, "model = \"x\"\n")
 	runApplyOutput(t)

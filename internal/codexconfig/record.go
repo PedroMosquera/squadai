@@ -39,6 +39,12 @@ type Plan struct {
 	Shared map[string]string
 	// Replaced says the same for a server that SquadAI's own one now replaces.
 	Replaced map[string]string
+	// Dropped are the settings that the user added to a server and that do not go
+	// to the one that takes its place.
+	Dropped map[string][]string
+	// Adopted are the servers of an older version, which did not note for which
+	// project, that this project changes.
+	Adopted []string
 	// Problem says why the file has to stay as it is.
 	Problem error
 
@@ -88,7 +94,8 @@ func (p Plan) fill(servers map[string]string) (Plan, error) {
 		p.Problem = err
 		return p, nil
 	}
-	p.Next = res.Content
+	p.Next, p.Dropped = res.Content, res.Dropped
+	p.Adopted = slices.DeleteFunc(p.Adopted, func(name string) bool { return slices.Contains(res.Kept, name) })
 	for _, name := range res.Kept {
 		if _, mine := servers[name]; mine {
 			p.Kept = append(p.Kept, name)
@@ -281,12 +288,11 @@ func stillAsked(dir string, tables map[string]string) map[string]string {
 	return tables
 }
 
-// wrote returns the servers that SquadAI has in the file. Besides what is on record
-// these are the ones in the block that are exactly as a project asks for them. An older
-// version, which kept no record, may have written the block, so without one these
-// count as well: what the project asks for in another version, and what SquadAI offers
-// when it names its version, as SquadAI does and people rarely do. Only SquadAI wrote
-// a server that is there twice, because Codex does not start with such a file.
+// wrote returns the servers that SquadAI has in the file: those on record. When there
+// is no record, or a server is there twice, which stops Codex and is a fault of
+// versions up to 0.11.0, one of those wrote the block. Then these in it count as well:
+// the one that is there twice, what the project asks for in any version, and what
+// SquadAI offers when it names its version, as SquadAI does and people rarely do.
 func (p *Plan) wrote(servers map[string]string) map[string]string {
 	out := map[string]string{}
 	maps.Copy(out, p.was.Wrote)
@@ -294,6 +300,10 @@ func (p *Plan) wrote(servers map[string]string) map[string]string {
 	if err != nil {
 		return out
 	}
+	twice := func(name string) bool {
+		return slices.ContainsFunc(f.tables, func(o table) bool { return !o.inBlock && len(o.path) == 2 && o.server() == name })
+	}
+	older := !p.known || slices.ContainsFunc(f.tables, func(t table) bool { return t.inBlock && len(t.path) == 2 && twice(t.server()) })
 	for _, t := range f.tables {
 		name := t.server()
 		if !t.inBlock || len(t.path) != 2 {
@@ -304,27 +314,15 @@ func (p *Plan) wrote(servers map[string]string) map[string]string {
 			continue
 		}
 		asked := serverIn(servers[name])
-		if !p.known && sameStart(in, asked) {
-			out[name] = f.common(t, asked)
-			continue
-		}
-		is := serverIn(f.serverText(name, &t))
-		delete(is, "tools") // Codex adds the approvals
-		tables := []string{servers[name]}
-		for _, dir := range slices.Sorted(maps.Keys(p.was.Projects)) {
-			tables = append(tables, p.was.Projects[dir][name])
-		}
-		if i := slices.IndexFunc(tables, func(table string) bool { return table != "" && reflect.DeepEqual(is, serverIn(table)) }); i >= 0 {
-			out[name] = tables[i]
-			continue
-		}
 		start := startOf(in)
 		same := func(other []string) bool { return slices.Equal(anyVersion(other), anyVersion(start)) }
-		twice := slices.ContainsFunc(f.tables, func(o table) bool { return !o.inBlock && len(o.path) == 2 && o.server() == name })
 		named := name == "squadai" || !slices.Equal(anyVersion(start), start)
 		offered := named && (same(offer(name)) || name == "github" && same(oldGitHub))
-		if twice || !p.known && (same(startOf(asked)) || offered) {
+		if older && (twice(name) || same(startOf(asked)) || offered) {
 			out[name] = f.common(t, asked)
+			if asked != nil && (!same(startOf(asked)) || changes(serverIn(f.serverText(name, &t)), asked)) {
+				p.Adopted = append(p.Adopted, name)
+			}
 		}
 	}
 	if !f.hasBlock() {
@@ -342,6 +340,17 @@ func (p *Plan) wrote(servers map[string]string) map[string]string {
 func (p *Plan) asked(name string) bool {
 	for dir, tables := range p.was.Projects {
 		if tables[name] != "" && (sameDir(dir, p.project) || stillAsked(dir, tables)[name] != "") {
+			return true
+		}
+	}
+	return false
+}
+
+// changes reports whether asked sets a value that server has not. Older versions did
+// not forward variables, so new names of those do not count.
+func changes(server, asked map[string]any) bool {
+	for key, value := range asked {
+		if key != "env_vars" && !slices.Contains(startKeys, key) && !reflect.DeepEqual(server[key], value) {
 			return true
 		}
 	}

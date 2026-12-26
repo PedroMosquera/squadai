@@ -221,8 +221,8 @@ func TestSet_LeavesAFileItCannotEditSafely(t *testing.T) {
 		"defined twice by the user": {"[mcp_servers.a]\ncommand = \"x\"\n[mcp_servers.a]\ncommand = \"y\"\n", "line 3"},
 		"servers in one line":       {"mcp_servers = { mine = { command = \"x\" } }\n", "mcp_servers"},
 		"servers of another type":   {"mcp_servers = \"none\"\n", "mcp_servers"},
-		"start marker in a text":    {"notes = \"\"\"first \\\n" + begin + "last\"\"\"\n", "other settings"},
-		"end marker in a text":      {"notes = \"\"\"first \\\n" + end + "last\"\"\"\n", "other settings"},
+		"start marker in a text":    {"notes = \"\"\"first \\\n" + begin + "last\"\"\"\n", "marker"},
+		"end marker in a text":      {"notes = \"\"\"first \\\n" + end + "last\"\"\"\n", "marker"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			res, err := Set(c.doc, both(), nil)
@@ -363,24 +363,24 @@ func TestSet_KeepsCommentsAndKeysThatOnlyThePositionTies(t *testing.T) {
 // Codex and the user may add anything to a server of SquadAI's.
 func TestSet_KeepsWhatTheUserAddedToOurServer(t *testing.T) {
 	const api = "[mcp_servers.api]\nurl = \"https://a.b\"\nhttp_headers = { X = \"1\" }"
-	const tool = "[mcp_servers.tool]\ncommand = \"t\"\nenv = { A = \"1\" }\nenv_vars = [\"T\"]"
+	const tool = "[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@1.0.0\"]\nenv = { A = \"1\" }\nenv_vars = [\"T\"]"
 	remote := "[mcp_servers.tool]\nurl = \"https://t\""
-	newer := strings.NewReplacer("\"t\"", "\"t2\"", "A = \"1\"", "A = \"2\"").Replace(tool)
+	newer := strings.NewReplacer("1.0.0", "2.0.0", "A = \"1\"", "A = \"2\"").Replace(tool)
 	for name, c := range map[string]struct{ in, now, was, want string }{
 		"key of its own":       {tool + "\ncwd = \"/x\"", newer, tool, newer + "\ncwd = \"/x\""},
-		"env changed":          {strings.Replace(tool, "A = \"1\"", "A = \"1\", KEY = \"s\"", 1), newer, tool, "[mcp_servers.tool]\ncommand = \"t2\"\nenv = { A = \"2\", KEY = \"s\" }\nenv_vars = [\"T\"]"},
-		"env value changed":    {strings.Replace(tool, "A = \"1\"", "A = \"mine\"", 1), newer, tool, "[mcp_servers.tool]\ncommand = \"t2\"\nenv = { A = \"mine\" }\nenv_vars = [\"T\"]"},
-		"one env var goes":     {strings.Replace(tool, "A = \"1\"", "A = \"1\", KEY = \"s\"", 1), "[mcp_servers.tool]\ncommand = \"t\"", tool, "[mcp_servers.tool]\ncommand = \"t\"\nenv = { KEY = \"s\" }"},
+		"env changed":          {strings.Replace(tool, "A = \"1\"", "A = \"1\", KEY = \"s\"", 1), newer, tool, "[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@2.0.0\"]\nenv = { A = \"2\", KEY = \"s\" }\nenv_vars = [\"T\"]"},
+		"env value changed":    {strings.Replace(tool, "A = \"1\"", "A = \"mine\"", 1), newer, tool, "[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@2.0.0\"]\nenv = { A = \"mine\" }\nenv_vars = [\"T\"]"},
+		"one env var goes":     {strings.Replace(tool, "A = \"1\"", "A = \"1\", KEY = \"s\"", 1), "[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@1.0.0\"]", tool, "[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@1.0.0\"]\nenv = { KEY = \"s\" }"},
 		"env_vars added":       {strings.Replace(tool, "[\"T\"]", "[\"MINE\", \"T\"]", 1), strings.Replace(tool, "[\"T\"]", "[\"T2\"]", 1), tool, strings.Replace(tool, "[\"T\"]", "[\"MINE\", \"T2\"]", 1)},
-		"env as dotted keys":   {"[mcp_servers.tool]\ncommand = \"t\"\nenv.KEY = \"s\"\nenv.B = \"2\"", newer, "[mcp_servers.tool]\ncommand = \"t\"", "[mcp_servers.tool]\ncommand = \"t2\"\nenv = { A = \"2\", KEY = \"s\", B = \"2\" }\nenv_vars = [\"T\"]"},
-		"our env as a table":   {"[mcp_servers.tool]\ncommand = \"t\"\nenv_vars = [\"T\"]\n\n[mcp_servers.tool.env]\nA = \"1\"", newer, tool, newer},
-		"their env as a table": {"[mcp_servers.tool]\ncommand = \"t\"\nenv_vars = [\"T\"]\n\n[mcp_servers.tool.env]\nA = \"9\"", newer, tool, "[mcp_servers.tool]\ncommand = \"t2\"\nenv_vars = [\"T\"]\nenv = { A = \"9\" }"},
-		"env we no longer set": {tool, "[mcp_servers.tool]\ncommand = \"t\"", tool, "[mcp_servers.tool]\ncommand = \"t\""},
-		"local to remote":      {tool + "\nenabled = false\ncwd = \"/x\"\n\n[mcp_servers.tool.tools.a]\napproval_mode = \"approve\"", remote, tool, remote + "\nenabled = false\ntools = { a = { approval_mode = \"approve\" } }"},
-		"local to remote, env": {"[mcp_servers.tool]\ncommand = \"t\"\n\n[mcp_servers.tool.env]\nK = \"s\"", remote, "[mcp_servers.tool]\ncommand = \"t\"", remote},
+		"env as dotted keys":   {"[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@1.0.0\"]\nenv.KEY = \"s\"\nenv.B = \"2\"", newer, "[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@1.0.0\"]", "[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@2.0.0\"]\nenv = { A = \"2\", KEY = \"s\", B = \"2\" }\nenv_vars = [\"T\"]"},
+		"our env as a table":   {"[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@1.0.0\"]\nenv_vars = [\"T\"]\n\n[mcp_servers.tool.env]\nA = \"1\"", newer, tool, newer},
+		"their env as a table": {"[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@1.0.0\"]\nenv_vars = [\"T\"]\n\n[mcp_servers.tool.env]\nA = \"9\"", newer, tool, "[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@2.0.0\"]\nenv_vars = [\"T\"]\nenv = { A = \"9\" }"},
+		"env we no longer set": {tool, "[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@1.0.0\"]", tool, "[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@1.0.0\"]"},
+		"local to remote":      {tool + "\nenabled = false\ncwd = \"/x\"\n\n[mcp_servers.tool.tools.a]\napproval_mode = \"approve\"", remote, tool, remote + "\nenabled = false"},
+		"local to remote, env": {"[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@1.0.0\"]\n\n[mcp_servers.tool.env]\nK = \"s\"", remote, "[mcp_servers.tool]\ncommand = \"t\"\nargs = [\"x@1.0.0\"]", remote},
 		"remote to local":      {api + "\nbearer_token_env_var = \"T\"\nrequired = true\n\n[mcp_servers.api.env_http_headers]\nK = \"s\"", "[mcp_servers.api]\ncommand = \"a\"", api, "[mcp_servers.api]\ncommand = \"a\"\nrequired = true"},
 		"header helper":        {api + "\nhttp_headers_helper = \"/usr/local/bin/tok\"\nsome_new_key = 1", "[mcp_servers.api]\ncommand = \"a\"", api, "[mcp_servers.api]\ncommand = \"a\""},
-		"leftover env table":   {"[mcp_servers.tool.env]\nK = \"s\"\n\n[mcp_servers.tool.tools.a]\napproval_mode = \"approve\"", remote, remote, remote + "\ntools = { a = { approval_mode = \"approve\" } }"},
+		"leftover env table":   {"[mcp_servers.tool.env]\nK = \"s\"\n\n[mcp_servers.tool.tools.a]\napproval_mode = \"approve\"", remote, remote, remote},
 	} {
 		for place, doc := range map[string]string{"in the block": begin + c.in + "\n" + end, "behind it": strings.Replace(begin+c.in+"\n", "\n\n[", "\n"+end+"\n[", 1)} {
 			if !strings.Contains(doc, end) {
