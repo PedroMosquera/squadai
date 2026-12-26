@@ -120,12 +120,13 @@ func recordInTheWay(projectDir string) error {
 		"SquadAI records there what it writes, so that remove can take it out. Put a real file or folder in its place.")
 }
 
-// wholeFiles returns the content of each file that actions replace or delete as a
-// whole. A missing file has no entry.
+// wholeFiles returns the content of each file that holds only text of SquadAI after
+// actions, also of those that are right already: cleanup.Record notes them all. A
+// missing file has no entry.
 func wholeFiles(projectDir string, actions []domain.PlannedAction) map[string]string {
 	files := make(map[string]string)
 	for _, a := range actions {
-		if a.Action == domain.ActionSkip || cleanup.WholeFileComponent(projectDir, a.TargetPath) == "" {
+		if a.Stays() || cleanup.WholeFileComponent(projectDir, a.TargetPath) == "" {
 			continue
 		}
 		if data, err := os.ReadFile(a.TargetPath); err == nil {

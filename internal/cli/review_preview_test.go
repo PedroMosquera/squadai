@@ -412,3 +412,31 @@ func TestApply_StopsWhenAFileChangesDuringTheReview(t *testing.T) {
 	}
 	sameFiles(t, treeOf(t, project), before)
 }
+
+func TestApply_AnEditDuringTheReviewOfAFileThatWasRightStays(t *testing.T) {
+	newMachineWithEveryTool(t)
+	project := t.TempDir()
+	t.Chdir(project)
+	initAndApply(t, "--methodology=tdd", "--agents=claude-code")
+	setClaudeAdapter(t, project, "settings", map[string]any{"env": map[string]any{"FOO": "1"}})
+
+	origHook, origTTY := ReviewPromptHook, IsTTYHook
+	t.Cleanup(func() { ReviewPromptHook, IsTTYHook = origHook, origTTY })
+	IsTTYHook = func() bool { return true }
+	for _, rel := range []string{".claude/agents/planner.md", ".claude/skills/code-review/SKILL.md", ".claude/commands/memory-add.md"} {
+		path := filepath.Join(project, rel)
+		mine := readFile(t, path) + "\nMINE\n"
+		ReviewPromptHook = func([]domain.PreviewEntry, []AdapterSelection) (domain.ReviewDecision, error) {
+			writeUserFile(t, path, mine)
+			return domain.ReviewDecision{Confirmed: true}, nil
+		}
+		if err := RunApply(nil, io.Discard); err == nil || !strings.Contains(err.Error(), filepath.Base(path)) {
+			t.Errorf("want apply to stop and name %s, got %v", rel, err)
+		}
+		mustRun(t, runApply, "--no-review")
+		if got := readFile(t, path); got != mine {
+			t.Errorf("the edit of %s is gone", rel)
+		}
+		setClaudeAdapter(t, project, "settings", map[string]any{"env": map[string]any{"FOO": rel}})
+	}
+}
