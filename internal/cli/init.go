@@ -292,6 +292,10 @@ func RunInit(args []string, stdout io.Writer) error {
 
 	var proj *domain.ProjectConfig
 	if !force && !merge && !os.IsNotExist(statErr) {
+		info, err := os.Stat(projectPath)
+		if err != nil || !info.Mode().IsRegular() {
+			return fmt.Errorf("cannot load existing .squadai/project.json: expected a readable regular file")
+		}
 		existing, loadErr := config.LoadProject(projectDir)
 		if loadErr != nil {
 			return fmt.Errorf("cannot load existing .squadai/project.json: check its permissions and contents")

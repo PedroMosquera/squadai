@@ -570,6 +570,38 @@ func TestRunInit_SkipDanglingProjectLink_AC_2_C_2(t *testing.T) {
 	}
 }
 
+func TestRunInit_SkipProjectLink_AC_2_C_2(t *testing.T) {
+	t.Run("device", func(t *testing.T) {
+		path := config.ProjectConfigPath(setupInitDir(t))
+		link(t, os.DevNull, path)
+		var buf bytes.Buffer
+		err := RunInit(nil, &buf)
+		if err == nil || !strings.Contains(err.Error(), "regular file") {
+			t.Errorf("expected a nonregular file error, got %v", err)
+		}
+		if buf.Len() != 0 {
+			t.Error("unexpected output on failure")
+		}
+	})
+	t.Run("regular", func(t *testing.T) {
+		project := setupInitDir(t)
+		target := filepath.Join(project, "saved.json")
+		writeUserFile(t, target, `{"mcp":{"custom":{}}}`)
+		path := config.ProjectConfigPath(project)
+		link(t, target, path)
+		var buf bytes.Buffer
+		if err := RunInit([]string{"--mcp=none"}, &buf); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(buf.String(), "\n  MCP servers: custom\n") {
+			t.Error("missing saved declaration from linked project")
+		}
+		if got, err := os.Readlink(path); err != nil || got != target {
+			t.Error("init replaced the project link")
+		}
+	})
+}
+
 func TestRunInit_SkipInvalidProject_AC_2_C_2(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
