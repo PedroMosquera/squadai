@@ -92,8 +92,8 @@ func budgetPath(projectDir string) string {
 
 // isContentComponent reports whether c is a content component subject to budget
 // truncation. Components not in the priority list (cleanup, hooks, agent_teams,
-// workflows, settings, permissions) are operational and always kept in ModeFull:
-// the model never reads them, and some of them protect files.
+// workflows, settings, permissions) are always kept in ModeFull. Permissions
+// protect files, so no cap may leave them out.
 func isContentComponent(c domain.ComponentID) bool {
 	for _, p := range componentPriority {
 		if p == c {
@@ -175,8 +175,8 @@ func Fit(actions []domain.PlannedAction, opts Options) (*FitResult, error) {
 
 	// effective returns the token contribution of a component under its mode.
 	effective := func(c domain.ComponentID) int {
-		if !isContentComponent(c) {
-			return 0
+		if c == domain.ComponentSettings || c == domain.ComponentPermissions {
+			return 0 // the model never reads them
 		}
 		switch modeByComp[c] {
 		case ModeOmit:

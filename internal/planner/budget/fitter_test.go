@@ -299,6 +299,10 @@ func TestFit_SettingsAndPermissionsStayAndDoNotCount(t *testing.T) {
 	for _, c := range []domain.ComponentID{domain.ComponentMCP, domain.ComponentSettings, domain.ComponentPermissions} {
 		actions = append(actions, domain.PlannedAction{ID: string(c), Component: c, Action: domain.ActionUpdate})
 	}
+	workflow := domain.PlannedAction{ID: "w", Component: domain.ComponentWorkflows, Action: domain.ActionUpdate}
+	if res, err := Fit([]domain.PlannedAction{workflow}, Options{MaxTokens: 1, ComponentTokens: map[domain.ComponentID]int{domain.ComponentWorkflows: 9}}); err != nil || res.TotalTokens != 9 {
+		t.Errorf("a workflow, which the model reads: %+v, %v, want 9 tokens", res, err)
+	}
 	for _, tt := range []struct{ limit, want int }{{100, 3}, {1, 2}} {
 		res, err := Fit(actions, Options{MaxTokens: tt.limit, ComponentTokens: tokens})
 		if err != nil {
