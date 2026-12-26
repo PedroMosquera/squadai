@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/PedroMosquera/squadai/internal/backup"
 	"github.com/PedroMosquera/squadai/internal/cleanup"
+	"github.com/PedroMosquera/squadai/internal/codexconfig"
 	"github.com/PedroMosquera/squadai/internal/components/copilot"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/managed"
@@ -299,10 +301,9 @@ func deleteFile(path string) error {
 }
 
 // collectTargetPaths extracts unique target paths from non-skip actions and
-// appends the managed-keys sidecar path when a projectDir is configured.
-// Including the sidecar ensures rollback restores the (file, sidecar) pair
-// as a single unit — otherwise a partial-failure rollback would leave the
-// sidecar claiming keys the restored file no longer contains.
+// appends the records of what SquadAI wrote. Including them ensures rollback
+// restores a file and its record as a single unit: otherwise a partial-failure
+// rollback would leave a record of keys the restored file no longer contains.
 func (e *Executor) collectTargetPaths(plan []domain.PlannedAction) []string {
 	seen := make(map[string]bool)
 	var paths []string
@@ -320,6 +321,9 @@ func (e *Executor) collectTargetPaths(plan []domain.PlannedAction) []string {
 		if !seen[sidecar] {
 			paths = append(paths, sidecar)
 		}
+	}
+	if record, err := codexconfig.RecordPath(); err == nil && slices.ContainsFunc(paths, codexconfig.IsConfig) {
+		paths = append(paths, record)
 	}
 	return paths
 }

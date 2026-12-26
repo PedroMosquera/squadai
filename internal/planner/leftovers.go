@@ -14,6 +14,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/components/efficiency"
 	"github.com/PedroMosquera/squadai/internal/components/hooks"
 	"github.com/PedroMosquera/squadai/internal/components/legacyinstructions"
+	"github.com/PedroMosquera/squadai/internal/components/mcp"
 	"github.com/PedroMosquera/squadai/internal/components/memory"
 	"github.com/PedroMosquera/squadai/internal/components/plugins"
 	"github.com/PedroMosquera/squadai/internal/components/rules"
@@ -264,6 +265,7 @@ func (l *leftovers) partsOfFilesInUse() ([]domain.PlannedAction, error) {
 				return nil, err
 			}
 			add(tool, path, names...)
+			add(tool, mcp.UserConfigPath(tool, l.homeDir), tool.MCPRootKey())
 		}
 		if tool.ID() == domain.AgentClaudeCode && l.configured(domain.ComponentAgents) {
 			role := filepath.Join(tool.ProjectAgentsDir(l.projectDir), agents.OrchestratorAgent+".md")

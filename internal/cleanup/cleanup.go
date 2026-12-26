@@ -46,6 +46,7 @@ const (
 	Instructions = "it holds project instructions from /squadai-init"
 	NoRecord     = "an older version did not record its content, so it may hold changes of yours"
 	NotPlainJSON = "it is not plain JSON, so SquadAI cannot take its entries out"
+	NotPlainTOML = "SquadAI cannot take its MCP servers out of it: "
 	Unreadable   = "it cannot be read"
 )
 
@@ -99,7 +100,10 @@ func inspect(projectDir, path string, all bool, parts []string) (Removal, error)
 		return Removal{}, err
 	}
 	if stale.Unreadable {
-		return Removal{Kind: Keep, Why: NotPlainJSON}, nil
+		if isJSON {
+			return Removal{Kind: Keep, Why: NotPlainJSON}, nil
+		}
+		return Removal{Kind: Keep, Why: NotPlainTOML + stale.Problem.Error()}, nil
 	}
 	content, found, empty := stale.Stripped, stale.Found, stale.OnlySquadAI
 	if len(parts) == 0 && isJSON {

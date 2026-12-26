@@ -128,10 +128,9 @@ func buildSmartProjectConfig(meta domain.ProjectMeta, adapters []domain.Adapter,
 	} else {
 		proj.MCP = allMCP
 	}
-	// Enable MCP component when servers are configured.
-	if len(proj.MCP) > 0 {
-		proj.Components[string(domain.ComponentMCP)] = domain.ComponentConfig{Enabled: true}
-	}
+	// Without servers it says so: SquadAI only takes out what the setup switches
+	// off, not what it leaves open.
+	proj.Components[string(domain.ComponentMCP)] = domain.ComponentConfig{Enabled: len(proj.MCP) > 0}
 
 	// Apply plugin selections if provided.
 	if len(pluginSelections) > 0 {

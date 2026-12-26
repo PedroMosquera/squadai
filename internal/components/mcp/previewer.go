@@ -69,11 +69,8 @@ func (i *Installer) Preview(adapter domain.Adapter, homeDir, projectDir string) 
 // owned by SquadAI, and different from what SquadAI would write. kept is the
 // document with those servers left as they are, nil without a conflict.
 func (i *Installer) detectConflicts(action domain.PlannedAction, projectDir string) (conflicts []domain.Conflict, kept map[string]any, err error) {
-	// TOML targets (Codex's config.toml) are marker-managed: Apply rewrites
-	// only the hash-marker block and preserves user TOML outside it verbatim,
-	// so root-key conflicts cannot occur — and the file must never be parsed
-	// as JSON.
-	if strings.HasPrefix(action.Description, "mcp:toml:") {
+	// In a TOML config the user's server of the same name simply stays.
+	if strings.HasPrefix(action.Description, tomlPrefix) {
 		return nil, nil, nil
 	}
 	// The legacy migration only removes servers squadai owns; it never writes

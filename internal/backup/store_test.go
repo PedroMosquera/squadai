@@ -554,3 +554,121 @@ func TestManifest_JSONRoundTrip(t *testing.T) {
 		t.Errorf("AffectedFiles = %d, want 1", len(m.AffectedFiles))
 	}
 }
+
+func modeOf(t *testing.T, path string) os.FileMode {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Mode().Perm()
+}
+
+func TestSnapshotFiles_IsPrivate(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "backups")
+	path := filepath.Join(t.TempDir(), "x")
+	if err := os.WriteFile(path, []byte("token"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := NewStore(base).SnapshotFiles([]string{path}, "apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]os.FileMode{"": 0o700, "files": 0o700, "files/0": 0o600, "manifest.json": 0o600} {
+		if got := modeOf(t, filepath.Join(base, m.ID, name)); got != want {
+			t.Errorf("%q in the backup has mode %o, want %o", name, got, want)
+		}
+	}
+}
+
+func TestSnapshotFiles_MakesBackupsOfOlderVersionsPrivate(t *testing.T) {
+	base := t.TempDir()
+	path := filepath.Join(t.TempDir(), "x")
+	if err := os.WriteFile(path, []byte("token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore(base)
+	old, err := store.SnapshotFiles([]string{path}, "apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	notOurs := filepath.Join(base, "photos")
+	if err := os.Mkdir(notOurs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := t.TempDir()
+	if err := os.WriteFile(filepath.Join(elsewhere, "manifest.json"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(base, "link")); err != nil {
+		t.Skip("no links here")
+	}
+	for _, dir := range []string{base, filepath.Join(base, old.ID), elsewhere} {
+		if err := os.Chmod(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.SnapshotFiles([]string{path}, "apply"); err != nil {
+		t.Fatal(err)
+	}
+	for dir, want := range map[string]os.FileMode{base: 0o755, notOurs: 0o755, elsewhere: 0o755, filepath.Join(base, old.ID): 0o700} {
+		if got := modeOf(t, dir); got != want {
+			t.Errorf("%s has mode %o, want %o", dir, got, want)
+		}
+	}
+}
+
+func TestRestore_GivesTheModeBack(t *testing.T) {
+	tests := map[string]struct {
+		before, after, want os.FileMode
+		gone, oldBackup     bool
+		sameText            bool
+	}{
+		"made wider":               {before: 0o600, after: 0o644, want: 0o600},
+		"made narrower":            {before: 0o755, after: 0o600, want: 0o755},
+		"only the mode changed":    {before: 0o600, after: 0o644, want: 0o600, sameText: true},
+		"deleted":                  {before: 0o600, gone: true, want: 0o600},
+		"old backup":               {before: 0o600, after: 0o600, want: 0o600, oldBackup: true},
+		"old backup, file deleted": {before: 0o600, gone: true, want: 0o644, oldBackup: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			store := NewStore(t.TempDir())
+			path := filepath.Join(t.TempDir(), "x")
+			if err := os.WriteFile(path, []byte("mine\n"), tt.before); err != nil {
+				t.Fatal(err)
+			}
+			m, err := store.SnapshotFiles([]string{path}, "apply")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.oldBackup {
+				m.AffectedFiles[0].Mode = 0
+				if err := store.writeManifest(m.ID, m); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if !tt.gone {
+				text := "squadai\n"
+				if tt.sameText {
+					text = "mine\n"
+				}
+				if err := os.WriteFile(path, []byte(text), tt.after); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := store.Restore(m.ID); err != nil {
+				t.Fatal(err)
+			}
+			if got := modeOf(t, path); got != tt.want {
+				t.Errorf("mode %o, want %o", got, tt.want)
+			}
+			if body, _ := os.ReadFile(path); string(body) != "mine\n" {
+				t.Errorf("content %q", body)
+			}
+		})
+	}
+}

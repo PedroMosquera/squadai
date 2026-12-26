@@ -49,9 +49,11 @@ func (s *Store) SnapshotFiles(paths []string, command string) (*Manifest, error)
 	backupDir := filepath.Join(s.baseDir, id)
 	filesDir := filepath.Join(backupDir, "files")
 
-	if err := os.MkdirAll(filesDir, 0755); err != nil {
+	if err := os.MkdirAll(filesDir, 0700); err != nil {
 		return nil, fmt.Errorf("create backup dir: %w", err)
 	}
+
+	s.closeOldBackups()
 
 	manifest := &Manifest{
 		ID:            id,
@@ -79,11 +81,17 @@ func (s *Store) SnapshotFiles(paths []string, command string) (*Manifest, error)
 			return nil, fmt.Errorf("read %s: %w", path, err)
 		}
 
+		info, err := os.Stat(path)
+		if err != nil {
+			os.RemoveAll(backupDir)
+			return nil, fmt.Errorf("stat %s: %w", path, err)
+		}
 		snap.ExistedBefore = true
 		snap.ChecksumBefore = Checksum(data)
+		snap.Mode = info.Mode().Perm()
 
 		dest := filepath.Join(backupDir, snap.BackupFile)
-		if _, err := fileutil.WriteAtomic(dest, data, 0644); err != nil {
+		if _, err := fileutil.WriteAtomic(dest, data, 0600); err != nil {
 			os.RemoveAll(backupDir)
 			return nil, fmt.Errorf("backup %s: %w", path, err)
 		}
@@ -97,6 +105,21 @@ func (s *Store) SnapshotFiles(paths []string, command string) (*Manifest, error)
 	}
 
 	return manifest, nil
+}
+
+// closeOldBackups keeps other users of the machine out of the backups of versions up
+// to 0.11, which let everybody read them.
+func (s *Store) closeOldBackups() {
+	entries, _ := os.ReadDir(s.baseDir)
+	for _, entry := range entries {
+		dir := filepath.Join(s.baseDir, entry.Name())
+		if info, err := entry.Info(); err != nil || !info.IsDir() || info.Mode().Perm()&0o077 == 0 {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, "manifest.json")); err == nil {
+			_ = os.Chmod(dir, 0o700)
+		}
+	}
 }
 
 // Rollback restores all files from a backup and marks the manifest as "rolled_back".
@@ -226,7 +249,14 @@ func (s *Store) restoreFiles(id string) (*Manifest, error) {
 			return nil, fmt.Errorf("create dir for %s: %w", snap.Path, err)
 		}
 
-		if _, err := fileutil.WriteAtomic(snap.Path, data, 0644); err != nil {
+		mode := snap.Mode
+		if mode == 0 {
+			mode = 0o644
+			if info, err := os.Stat(snap.Path); err == nil {
+				mode = info.Mode().Perm()
+			}
+		}
+		if err := fileutil.RestoreFile(snap.Path, data, mode); err != nil {
 			return nil, fmt.Errorf("restore %s: %w", snap.Path, err)
 		}
 	}
@@ -241,7 +271,7 @@ func (s *Store) writeManifest(id string, m *Manifest) error {
 	if err != nil {
 		return fmt.Errorf("marshal manifest: %w", err)
 	}
-	if _, err := fileutil.WriteAtomic(path, append(data, '\n'), 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(path, append(data, '\n'), 0600); err != nil {
 		return fmt.Errorf("write manifest: %w", err)
 	}
 	return nil

@@ -13,6 +13,8 @@ import (
 
 	"github.com/PedroMosquera/squadai/internal/backup"
 	"github.com/PedroMosquera/squadai/internal/cleanup"
+	"github.com/PedroMosquera/squadai/internal/codexconfig"
+	"github.com/PedroMosquera/squadai/internal/components/mcp"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
@@ -243,10 +245,17 @@ func RunRemove(args []string, stdout io.Writer) error {
 
 	// Files that are up to date go too, so skip actions count.
 	paths := collectAllTargetPaths(actions)
+	var userFiles []string
 	if len(explicitAgents) == 0 {
 		recorded, err := recordedFiles(homeDir, projectDir)
 		if err != nil {
 			return err
+		}
+		// The servers in a file of the user are on record outside the project.
+		for _, a := range adapters {
+			if path := mcp.UserConfigPath(a, homeDir); path != "" {
+				userFiles = append(userFiles, path)
+			}
 		}
 		for _, path := range recorded {
 			if !slices.Contains(paths, path) {
@@ -295,6 +304,11 @@ func RunRemove(args []string, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("list .squadai directory: %w", err)
 	}
+	if record, err := codexconfig.RecordPath(); err == nil && slices.ContainsFunc(slices.Concat(result.Deleted, result.Stripped), codexconfig.IsConfig) {
+		if _, err := os.Stat(record); err == nil {
+			settings = append(settings, record)
+		}
+	}
 	var backupID string
 	if toBackup := slices.Concat(result.Deleted, result.Stripped, settings); len(toBackup) > 0 {
 		manifest, err := store.SnapshotFiles(toBackup, "remove")
@@ -306,6 +320,11 @@ func RunRemove(args []string, stdout io.Writer) error {
 
 	if err := applyRemovals(removals); err != nil {
 		return fmt.Errorf("%w (to undo what is done already, run: squadai restore %s)", err, backupID)
+	}
+	for _, path := range userFiles {
+		if err := managed.ForgetFile(projectDir, path); err != nil {
+			return err
+		}
 	}
 	result.BackupID = backupID
 	removedDirs := removeEmptyManagedDirs(projectDir, result.Deleted)
@@ -485,7 +504,7 @@ func planRemoval(projectDir, path string, squadAIs bool) (removal, error) {
 		return r, nil
 	case found.Kind == cleanup.Strip && strings.TrimSpace(string(found.Content)) != "":
 		r.kind = removalStrip
-	case found.Kind == cleanup.None && (!squadAIs || whole == "" && strings.EqualFold(filepath.Ext(path), ".json")):
+	case found.Kind == cleanup.None && (!squadAIs || whole == ""):
 		return untouchedFile, nil
 	}
 	if whole == "" || whole == domain.ComponentAgents {

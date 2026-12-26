@@ -26,6 +26,8 @@ type FileSnapshot struct {
 	ChecksumBefore string `json:"checksum_before,omitempty"` // SHA-256 hex; empty if file didn't exist
 	ExistedBefore  bool   `json:"existed_before"`
 	BackupFile     string `json:"backup_file"` // relative path within backup dir (e.g., "files/0")
+	// Mode is 0 when unknown, as in backups of older versions.
+	Mode os.FileMode `json:"mode,omitempty"`
 }
 
 // GenerateID creates a unique backup ID based on timestamp + random suffix.
