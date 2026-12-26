@@ -749,8 +749,10 @@ func placeRule(sections map[string]map[string]any, order *fileutil.KeyOrder, tar
 			for i, glob := range order.Child(name).Keys() {
 				effect, isRule := sections[name][glob].(string)
 				switch {
+				case glob == pattern && name == target:
+					return 0, false
 				case !isRule:
-				case glob == pattern && (name == target || effect != want):
+				case glob == pattern && effect != want:
 					return 0, false
 				case covers(v.glob(glob), v.glob(pattern)):
 					denied = effect == "deny"

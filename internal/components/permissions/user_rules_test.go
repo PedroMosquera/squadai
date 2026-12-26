@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
@@ -20,6 +21,15 @@ func TestMergeClaudePermissions_KeepsRulesBesideAnEntryThatIsNoText(t *testing.T
 	}
 	if !slices.Contains(deny, any("Read("+denyPaths[0]+")")) {
 		t.Errorf("deny = %v lacks SquadAI's rules", deny)
+	}
+}
+
+func TestApply_OpenCodeRuleThatIsNoText_IsNotWrittenTwice(t *testing.T) {
+	for _, value := range []string{"5", "null", `{"x":"ask"}`} {
+		data := applyOpenCode(t, `{"permission":{"bash":{"git push -f*":`+value+`,"ls":"allow"}}}`)
+		if n := strings.Count(string(data), `"git push -f*"`); n != 1 || !strings.Contains(string(data), `"sudo rm*": "ask"`) {
+			t.Errorf("with %s the rule is there %d times, want once and the others added:\n%s", value, n, data)
+		}
 	}
 }
 
