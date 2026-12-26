@@ -32,12 +32,12 @@ jobs:
         run: go vet ./...
 
   test-cli:
-    name: Command line tests (${{ matrix.os }}, ${{ matrix.part }} of 4)
+    name: Command line tests (${{ matrix.os }}, ${{ matrix.part }} of 6)
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
         os: [macos-latest, ubuntu-latest]
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5, 6]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -51,7 +51,7 @@ jobs:
         run: ./scripts/test-cli.sh -race
         env:
           PART: ${{ matrix.part }}
-          PARTS: 4
+          PARTS: 6
 
   lint:
     name: Lint
