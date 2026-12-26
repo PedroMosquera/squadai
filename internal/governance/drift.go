@@ -1,12 +1,13 @@
 package governance
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/marker"
 )
@@ -65,7 +66,7 @@ func checkManagedFile(projectDir, relPath string) DriftResult {
 			Detail: fmt.Sprintf("unreadable: %v", err)}
 	}
 
-	keys, err := managed.ReadManagedKeys(projectDir, relPath)
+	keys, err := managed.ReadKeysInUse(projectDir, relPath)
 	if err != nil || len(keys) == 0 {
 		return DriftResult{Path: relPath} // nothing to validate
 	}
@@ -84,9 +85,9 @@ func checkCreatedFile(projectDir, relPath string) DriftResult {
 }
 
 func checkJSONKeys(relPath string, data []byte, keys []string) DriftResult {
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(data, &obj); err != nil {
-		return DriftResult{Path: relPath, Kind: KindDriftJSONKeys, Detail: "invalid JSON"}
+	obj, err := fileutil.DecodeJSONObject(data)
+	if obj == nil {
+		return DriftResult{Path: relPath, Kind: KindDriftJSONKeys, Detail: fmt.Sprintf("invalid JSON: %v", err)}
 	}
 
 	var missing []string
@@ -108,9 +109,9 @@ func checkJSONKeys(relPath string, data []byte, keys []string) DriftResult {
 
 func checkMarkerBlocks(relPath, content string, keys []string) DriftResult {
 	var stripped []string
+	present := marker.SectionIDs(content)
 	for _, id := range keys {
-		if !strings.Contains(content, marker.OpenTag(id)) ||
-			!strings.Contains(content, marker.CloseTag(id)) {
+		if !slices.Contains(present, id) {
 			stripped = append(stripped, id)
 		}
 	}

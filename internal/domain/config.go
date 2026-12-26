@@ -54,6 +54,14 @@ type ContextConfig struct {
 	Profiles       map[string]ContextProfile `json:"profiles,omitempty"`
 }
 
+// LeftOutItem is one item of the setup that SquadAI does not use. Name is empty
+// for a part with only one item.
+type LeftOutItem struct {
+	Component ComponentID `json:"component"`
+	Name      string      `json:"name,omitempty"`
+	Why       string      `json:"why"`
+}
+
 // ContextProfile controls which local context is assembled for an agent run.
 //
 // MCPServers and SkillScopes deliberately have no omitempty: nil means "no
@@ -360,13 +368,21 @@ type MergedConfig struct {
 	// with locked policy fields. These are informational — the policy value wins.
 	Violations []string `json:"violations,omitempty"`
 
+	// LeftOut lists the items that were taken out of this config because they
+	// cannot be written or read safely.
+	LeftOut []LeftOutItem `json:"left_out,omitempty"`
+
 	// ActiveContextProfile is the resolved context profile applied for this run.
 	// Runtime-only: set by the CLI after profile resolution so component
 	// installers (memory, agents, skills, mcp) can adjust their output. Never
 	// serialized — the canonical source is Context.Profiles.
 	ActiveContextProfile *ContextProfile `json:"-"`
+	// Required is what the policy requires. No profile or token cap takes it out.
+	Required RequiredBlock `json:"-"`
 	// ActiveProfileName is the name of ActiveContextProfile. Runtime-only.
 	ActiveProfileName string `json:"-"`
+	// EveryServer is MCP before ActiveContextProfile took servers out, or nil.
+	EveryServer map[string]MCPServerDef `json:"-"`
 
 	// PersonalAdapters and PersonalComponents name the entries of Adapters and
 	// Components that only this user's settings or a flag decide. Project files

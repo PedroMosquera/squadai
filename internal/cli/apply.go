@@ -2,19 +2,24 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/PedroMosquera/squadai/internal/backup"
+	"github.com/PedroMosquera/squadai/internal/cleanup"
 	"github.com/PedroMosquera/squadai/internal/components/hooks"
 	"github.com/PedroMosquera/squadai/internal/components/legacyinstructions"
+	"github.com/PedroMosquera/squadai/internal/components/mcp"
 	"github.com/PedroMosquera/squadai/internal/components/plugins"
+	"github.com/PedroMosquera/squadai/internal/components/settings"
 	"github.com/PedroMosquera/squadai/internal/config"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
@@ -30,7 +35,7 @@ func RunPlan(args []string, stdout io.Writer) error {
 	dryRun := false
 	jsonOut := false
 	verbose := false
-	for _, arg := range args {
+	for _, arg := range withoutEmpty(args) {
 		switch arg {
 		case "--dry-run":
 			dryRun = true
@@ -56,6 +61,8 @@ func RunPlan(args []string, stdout io.Writer) error {
 			fmt.Fprintln(stdout, "  squadai plan --json")
 			fmt.Fprintln(stdout, "  squadai plan --verbose")
 			return nil
+		default:
+			return fmt.Errorf("unknown flag %q for plan", arg)
 		}
 	}
 
@@ -75,14 +82,12 @@ func RunPlan(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	applyDefaultProfile(merged)
 
-	adapters := DetectAdapters(homeDir)
-	p := planner.New()
-	actions, err := p.Plan(merged, adapters, homeDir, projectDir)
+	form, err := plainForm(merged, DetectAdapters(homeDir), homeDir, projectDir)
 	if err != nil {
-		return fmt.Errorf("plan: %w", err)
+		return err
 	}
+	actions := form.actions
 
 	if jsonOut {
 		data, err := json.MarshalIndent(actions, "", "  ")
@@ -104,6 +109,9 @@ func RunPlan(args []string, stdout io.Writer) error {
 
 	fmt.Fprintf(stdout, "Mode: %s\n\n", merged.Mode)
 
+	if note := leftOutNote(merged); note != "" {
+		fmt.Fprintf(stdout, "%s\n\n", note)
+	}
 	if len(actions) == 0 {
 		fmt.Fprintln(stdout, "No actions needed. Everything is up to date.")
 		return nil
@@ -152,7 +160,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	flagProfile := ""
 	var explicitAgents []string
 	var modelOverrides []string // raw "role=tier" pairs from --model flag
-	for _, arg := range args {
+	for _, arg := range joinFlagValues(withoutEmpty(args), "--max-tokens", "--fit-model", "--profile", "--agent", "-a", "--model") {
 		switch {
 		case arg == "--dry-run":
 			dryRun = true
@@ -167,9 +175,11 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		case arg == "--no-brand":
 			noBrand = true
 		case strings.HasPrefix(arg, "--max-tokens="):
-			if v, err := strconv.Atoi(arg[len("--max-tokens="):]); err == nil {
-				maxTokens = v
+			v, err := strconv.Atoi(arg[len("--max-tokens="):])
+			if err != nil {
+				return exitcode.ErrUnknownValue("--max-tokens", arg[len("--max-tokens="):], "a whole number")
 			}
+			maxTokens = v
 		case strings.HasPrefix(arg, "--fit-model="):
 			fitModel = arg[len("--fit-model="):]
 		case strings.HasPrefix(arg, "--profile="):
@@ -198,7 +208,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 				}
 			}
 		case arg == "-h" || arg == "--help":
-			fmt.Fprintln(stdout, "Usage: squadai apply [--dry-run] [--json] [--force] [--respect-state] [--verbose] [--model role=tier,...] [--no-brand] [--profile=<name>] [--max-tokens=N] [--fit-model=<name>]")
+			fmt.Fprintln(stdout, "Usage: squadai apply [--dry-run] [--json] [--force] [--respect-state] [--verbose] [--model=role=tier,...] [--no-brand] [--profile=<name>] [--max-tokens=N] [--fit-model=<name>]")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "Apply the planned configuration changes to your project. Creates or updates agent")
 			fmt.Fprintln(stdout, "config files, MCP server settings, skill files, and team definitions for all")
@@ -206,7 +216,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			fmt.Fprintln(stdout, "Devin Desktop (Windsurf), OpenCode).")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "All managed files are backed up automatically before any changes are written.")
-			fmt.Fprintln(stdout, "If any step fails, all completed changes are rolled back using the backup.")
+			fmt.Fprintln(stdout, "If any step fails or you press Ctrl-C, all completed changes are rolled back using the backup.")
 			fmt.Fprintln(stdout, "The backup ID is printed so you can restore manually if needed.")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "Flags:")
@@ -225,8 +235,11 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			fmt.Fprintln(stdout, "                      Defaults to the profile's usage tier, then the standard-tier model.")
 			fmt.Fprintln(stdout, "  --overwrite-unmanaged  Grant blanket consent to overwrite any user-owned key")
 			fmt.Fprintln(stdout, "                         SquadAI would write. Complements --no-review / CI flows;")
-			fmt.Fprintln(stdout, "                         without this flag non-TTY applies halt on merge conflicts.")
+			fmt.Fprintln(stdout, "                         without this flag MCP servers of yours stay and")
+			fmt.Fprintln(stdout, "                         non-TTY applies halt on other merge conflicts.")
 			fmt.Fprintln(stdout, "                         The review starts with these keys on overwrite; its answers count.")
+			fmt.Fprintln(stdout, "                         Also replaces roles, skills, commands and workflows of yours that")
+			fmt.Fprintln(stdout, "                         have the name of one of SquadAI's, or that you changed.")
 			fmt.Fprintln(stdout, "  --agent=<csv>       Explicitly select agents to apply (e.g. opencode,cursor). Bypasses state filter.")
 			fmt.Fprintln(stdout, "  --model=role=tier,... Override model tier per role for this run (in-memory only).")
 			fmt.Fprintln(stdout, "                      Tiers: premium, standard, cheap. Example: --model=orchestrator=premium,implementer=cheap")
@@ -243,6 +256,8 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			fmt.Fprintln(stdout, "  squadai apply --no-respect-state")
 			fmt.Fprintln(stdout, "  squadai apply --model=orchestrator=premium,implementer=cheap")
 			return nil
+		default:
+			return fmt.Errorf("unknown flag %q for apply", arg)
 		}
 	}
 
@@ -256,6 +271,13 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		return fmt.Errorf("resolve working directory: %w", err)
 	}
 
+	if noReview && !dryRun {
+		if hook := startedByOldGitHook(projectDir, jsonOut); hook != "" {
+			fmt.Fprintf(os.Stderr, "squadai: skipped an apply that git started, because the old hook %s applies any branch unasked. Run 'squadai install-hooks' to replace it, then 'squadai apply'.\n", hook)
+			return nil
+		}
+	}
+
 	// Guard: require project.json to exist unless --force is given.
 	projectConfigPath := config.ProjectConfigPath(projectDir)
 	if _, statErr := os.Stat(projectConfigPath); os.IsNotExist(statErr) {
@@ -267,9 +289,13 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		fmt.Fprintln(stdout, "Warning: No project.json found. Running with default config (--force).")
 	}
 
+	if err := recordInTheWay(projectDir); err != nil {
+		return err
+	}
+
 	plan, err := planApply(homeDir, projectDir, applyOptions{
 		agents: explicitAgents, models: modelOverrides, profile: flagProfile, fitModel: fitModel, maxTokens: maxTokens,
-		allDetected: !respectState, noBrand: noBrand, claudeStartAgent: setClaudeDefaultAgent,
+		allDetected: !respectState, noBrand: noBrand, claudeStartAgent: setClaudeDefaultAgent, overwriteUserFiles: overwriteUnmanaged, settle: !dryRun,
 	})
 	if err != nil {
 		return err
@@ -283,7 +309,11 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		fmt.Fprintf(warnings, "warning: could not fit within %d tokens even with all truncation. Proceeding with minimal set.\n", plan.tokenCap)
 	}
 
+	applyPolicy := domain.ApplyPolicy{OverwriteAll: overwriteUnmanaged}
 	if dryRun {
+		if actions, err = plan.withConsent(applyPolicy); err != nil {
+			return err
+		}
 		if jsonOut {
 			data, err := json.MarshalIndent(actions, "", "  ")
 			if err != nil {
@@ -295,7 +325,15 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		writeSelection(stdout, selection)
 		fmt.Fprintf(stdout, "Dry run: %d action(s) would be executed.\n", len(actions))
 		for _, a := range actions {
-			fmt.Fprintf(stdout, "  %-8s %s\n", a.Action, a.Description)
+			if a.Mode != domain.ModeLeftAlone {
+				fmt.Fprintf(stdout, "  %-8s %s\n", a.Action, a.Description)
+			}
+		}
+		writeLeftAlone(stdout, actions)
+		for _, note := range []string{earlierValuesNote(p), leftOutNote(merged)} {
+			if note != "" {
+				fmt.Fprintln(stdout, note)
+			}
 		}
 		return nil
 	}
@@ -306,8 +344,8 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 
 	// Pre-apply review: show the user every file change before touching disk.
 	// Skipped when --no-review, --json, or stdout is not a TTY (CI, pipes).
-	applyPolicy := domain.ApplyPolicy{OverwriteAll: overwriteUnmanaged}
 	if shouldRunReview(noReview, jsonOut) {
+		planned := wholeFiles(projectDir, actions)
 		entries, err := reviewEntries(p, actions, adapters, homeDir, projectDir)
 		if err != nil {
 			return fmt.Errorf("build review preview: %w", err)
@@ -326,14 +364,28 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 				fmt.Fprintln(stdout, "Apply canceled.")
 				return ErrApplyCanceled
 			}
+			if changed := changedFrom(planned, wholeFiles(projectDir, actions)); len(changed) > 0 {
+				return exitcode.ErrPrecondition(
+					fmt.Sprintf("%s changed while the review was open, so nothing was written", strings.Join(changed, ", ")),
+					"Run 'squadai apply' again to see what it does with the files as they are now.")
+			}
 			applyPolicy = decision.Policy
 			applyPolicy.KeepUserValues = true
 		}
 	}
-	if plan.fit != nil {
-		if err := budget.Persist(projectDir, plan.fit); err != nil {
-			fmt.Fprintf(warnings, "warning: could not persist budget: %v\n", err)
-		}
+	if actions, err = plan.withConsent(applyPolicy); err != nil {
+		return err
+	}
+	if applyPolicy.OverwriteAll {
+		actions = settings.WithConsent(actions)
+	}
+	if err := plan.rulesAfterConsent(actions, applyPolicy); err != nil {
+		return err
+	}
+
+	before, err := p.WrittenBefore(actions)
+	if err != nil {
+		return err
 	}
 
 	// Create backup store for apply safety.
@@ -372,7 +424,16 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	}
 
 	exec.WithSink(effectiveSink)
-	report, execErr := exec.Execute(actions)
+	ctx := context.Background()
+	if externalSink == nil { // the terminal UI handles signals itself
+		var stop context.CancelFunc
+		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		// The first signal is taken, the next one ends the program at once.
+		context.AfterFunc(ctx, stop)
+	}
+	report, execErr := exec.WithContext(ctx).Execute(actions)
+	interrupted := ctx.Err() != nil
 
 	if verbose {
 		// Close the channel so the drainer goroutine exits, then wait for it.
@@ -393,17 +454,28 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			}
 			return execErr
 		}
-		if errors.Is(execErr, domain.ErrMergeConflict) {
-			fmt.Fprintln(stdout, "Apply halted: user-owned keys would be overwritten.")
-			fmt.Fprintln(stdout, "Re-run without --no-review to resolve interactively, or")
-			fmt.Fprintln(stdout, "pass --overwrite-unmanaged to grant blanket consent.")
-			return execErr
-		}
 		return fmt.Errorf("apply: %w", execErr)
 	}
 
 	// Persist installed agent IDs to state (warning-only on failure).
 	if report.Success {
+		if plan.fit != nil {
+			if err := budget.Persist(projectDir, plan.fit); err != nil {
+				fmt.Fprintf(warnings, "warning: could not persist budget: %v\n", err)
+			}
+		}
+		if err := managed.RecordContents(projectDir, before); err != nil {
+			fmt.Fprintf(warnings, "warning: could not record what an older version wrote: %v\n", err)
+		}
+		if err := managed.SettleConflict(projectDir); err != nil {
+			fmt.Fprintf(warnings, "warning: could not settle the merge conflict in .squadai/managed.json: %v\n", err)
+		}
+		// Applied to some tools only, the others keep what the last apply left.
+		if applied := departure(plan); applied != nil || len(explicitAgents) == 0 {
+			if err := managed.RecordApplied(projectDir, applied); err != nil {
+				fmt.Fprintf(warnings, "warning: could not record the profile of this run: %v\n", err)
+			}
+		}
 		agentIDs := make([]string, 0, len(adapters))
 		var personal []string
 		for _, a := range adapters {
@@ -415,6 +487,11 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		}
 		if err := managed.RememberPersonalTools(projectDir, personal); err != nil {
 			fmt.Fprintf(warnings, "Warning: could not record the tools of this run: %v\n", err)
+		}
+		if servers, ok := p.ComponentInstallers()[domain.ComponentMCP].(*mcp.Installer); ok {
+			if err := servers.Remember(actions); err != nil {
+				fmt.Fprintf(warnings, "Warning: could not record the MCP servers: %v\n", err)
+			}
 		}
 		if statePath, pathErr := state.DefaultPath(); pathErr == nil {
 			if st, loadErr := state.Load(statePath); loadErr == nil {
@@ -429,12 +506,26 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		}
 	}
 
+	var hookNotes []string
+	hooksMissing := false
+	if report.Success {
+		hookNotes, hooksMissing = refreshGitHooks(projectDir)
+	}
+
 	if jsonOut {
 		data, err := json.MarshalIndent(report, "", "  ")
 		if err != nil {
 			return fmt.Errorf("marshal apply report: %w", err)
 		}
 		fmt.Fprintln(stdout, string(data))
+		for _, note := range append([]string{earlierValuesNote(p), leftOutNote(merged)}, hookNotes...) {
+			if note != "" && report.Success {
+				fmt.Fprintln(warnings, note)
+			}
+		}
+		if !report.Success && interrupted {
+			return exitcode.ErrApplyInterrupted("Run 'squadai apply' again when you are ready.")
+		}
 		if !report.Success {
 			return exitcode.ErrApplyFailed(fmt.Sprintf("rolled back, backup: %s — run 'squadai restore %s' if needed", report.BackupID, report.BackupID))
 		}
@@ -446,6 +537,9 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	}
 
 	for _, s := range report.Steps {
+		if s.Action.Mode == domain.ModeLeftAlone {
+			continue
+		}
 		icon := "ok"
 		switch s.Status {
 		case domain.StepFailed:
@@ -462,6 +556,10 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	// Print summary line.
 	printApplySummary(stdout, report.Steps)
 
+	if !report.Success && interrupted {
+		fmt.Fprintf(stdout, "\nApply interrupted. All changes rolled back (backup: %s).\n", report.BackupID)
+		return exitcode.ErrApplyInterrupted("Run 'squadai apply' again when you are ready.")
+	}
 	if !report.Success {
 		fmt.Fprintf(stdout, "\nApply failed. All changes rolled back (backup: %s).\n", report.BackupID)
 		fmt.Fprintf(stdout, "Use 'squadai restore %s' to manually restore if needed.\n", report.BackupID)
@@ -469,7 +567,26 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	}
 
 	fmt.Fprintln(stdout, "\nApply complete. Use 'squadai verify' to check.")
+	writeLeftAlone(stdout, actions)
 	if note := keptNote(report); note != "" {
+		fmt.Fprintln(stdout, note)
+	}
+	for _, a := range managed.LeftAsIs(actions) {
+		fmt.Fprintln(stdout, "Note: "+a.Description+".")
+	}
+	said := map[string]bool{}
+	for _, a := range serversNotAsSetUp(actions) {
+		for _, server := range a.Unmet {
+			if note := mcp.KeepsYours(a.TargetPath, server); !said[note] {
+				said[note] = true
+				fmt.Fprintln(stdout, "Note: "+note+".")
+			}
+		}
+	}
+	if note := earlierValuesNote(p); note != "" {
+		fmt.Fprintln(stdout, note)
+	}
+	if note := leftOutNote(merged); note != "" {
 		fmt.Fprintln(stdout, note)
 	}
 	if note := agentsMDMigrationNote(report); note != "" {
@@ -481,35 +598,74 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	if note := claudePluginInstallNote(p.ComponentInstallers()); note != "" {
 		fmt.Fprintln(stdout, note)
 	}
-
-	// Repeats on every apply until hooks are installed. Detection errors are
-	// swallowed so the nudge never fails apply or shows outside a git repo.
-	if !jsonOut {
-		if !hooksInstalled(projectDir) {
-			gitDir := filepath.Join(projectDir, ".git")
-			if _, statErr := os.Stat(gitDir); statErr == nil {
-				fmt.Fprintln(stdout, "Tip: run 'squadai install-hooks' to auto-verify on commit and re-apply on merge/checkout.")
-			}
+	if servers, ok := p.ComponentInstallers()[domain.ComponentMCP].(*mcp.Installer); ok {
+		for _, note := range servers.Notes() {
+			fmt.Fprintln(stdout, "Note: "+note)
 		}
+	}
+
+	for _, note := range hookNotes {
+		fmt.Fprintln(stdout, note)
+	}
+	if hooksMissing {
+		fmt.Fprintln(stdout, "Tip: run 'squadai install-hooks' to check every commit, and to hear when a merge or checkout changed .squadai.")
 	}
 
 	return nil
 }
 
-// keptNote names the files that the setup no longer uses and why they stay, or
-// returns "".
+// writeLeftAlone says which links keep apply from writing, one line for each.
+func writeLeftAlone(stdout io.Writer, actions []domain.PlannedAction) {
+	for _, line := range cleanup.LeftAlone(actions) {
+		fmt.Fprintf(stdout, "Note: %s\n", line)
+	}
+}
+
+// keptNote names the files that apply left to the user and why, or returns "".
 func keptNote(report *domain.ApplyReport) string {
-	var files []string
+	var unused, own string
 	for _, s := range report.Steps {
-		if s.Action.Mode == domain.ModeKeptForUser {
-			files = append(files, "\n  "+s.Action.Description)
+		switch {
+		case s.Action.Mode != domain.ModeKeptForUser:
+		case s.Action.Component == domain.ComponentCleanup:
+			unused += "\n  " + s.Action.Description
+		default:
+			own += "\n  " + s.Action.Description
 		}
 	}
-	if len(files) == 0 {
+	var notes []string
+	if own != "" {
+		notes = append(notes, "Note: some files stay as you have them:"+own)
+	}
+	if unused != "" {
+		notes = append(notes, "Note: some files stay although the setup no longer uses them. "+
+			"Delete one yourself only if you need nothing in it:"+unused)
+	}
+	return strings.Join(notes, "\n")
+}
+
+// earlierValuesNote says which values the plan read back from the roles of a
+// release that kept no record, or returns "".
+func earlierValuesNote(p *planner.Planner) string {
+	values := p.EarlierValues()
+	if len(values) == 0 {
 		return ""
 	}
-	return "Note: some files stay although the setup no longer uses them. " +
-		"Delete them yourself if you do not need them:" + strings.Join(files, "")
+	return fmt.Sprintf("Note: every role shows %s, so SquadAI takes it for an earlier setting and updates the roles. "+
+		"If you changed it yourself, your roles are in the backup that apply makes before it updates them.", strings.Join(values, ", "))
+}
+
+// leftOutNote names the items of the setup that are not used and why, or
+// returns "".
+func leftOutNote(cfg *domain.MergedConfig) string {
+	if len(cfg.LeftOut) == 0 {
+		return ""
+	}
+	note := "Note: some items of the setup are left out, what SquadAI wrote for them before stays:"
+	for _, item := range cfg.LeftOut {
+		note += "\n  " + item.Why
+	}
+	return note
 }
 
 // agentsMDMigrationNote returns the one-time notice for an apply that moved

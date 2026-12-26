@@ -128,6 +128,7 @@ type Model struct {
 	writes      int               // changes made
 	applyBefore map[string]string // what the listed files held
 	applyKept   map[string]bool   // listed files that did not change
+	blocked     int               // files that the last apply could not set up
 
 	applyProgressCh <-chan pipeline.Event
 	applyDone       int
@@ -197,8 +198,9 @@ func firstModel(version, homeDir string) Model {
 
 // commandResult carries the output of a finished task.
 type commandResult struct {
-	output string
-	err    error
+	output  string
+	err     error
+	blocked int // files that the apply could not set up
 }
 
 // setupSavedMsg reports the end of the init run that starts every setup, so
@@ -257,7 +259,11 @@ func (m Model) startApply() (Model, tea.Cmd) {
 		var buf bytes.Buffer
 		err := cli.RunApplyWithProgress(nil, &buf, sink)
 		close(ch)
-		return commandResult{output: buf.String(), err: err}
+		result := commandResult{output: buf.String(), err: err}
+		if err == nil {
+			result.blocked = len(loadHomeState(m.homeDir).blocked)
+		}
+		return result
 	}
 	return m, tea.Batch(work, listenForPipelineEvent(ch))
 }
@@ -336,7 +342,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m.startApply()
 	case commandResult:
-		m.output, m.err, m.writing = msg.output, msg.err, false
+		m.output, m.err, m.blocked, m.writing = msg.output, msg.err, msg.blocked, false
 		if m.quitAsked && msg.err == nil {
 			return m.quit()
 		}

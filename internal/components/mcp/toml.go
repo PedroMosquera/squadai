@@ -49,6 +49,9 @@ func renderTOMLServers(rootKey string, servers map[string]domain.MCPServerDef) s
 			}
 		}
 
+		if def.URL != "" {
+			continue // Codex does not start with these on a remote server.
+		}
 		if len(def.Environment) > 0 {
 			fmt.Fprintf(&b, "env = %s\n", tomlInlineTable(def.Environment))
 		}
@@ -111,7 +114,7 @@ func tomlString(s string) string {
 		case '\f':
 			b.WriteString(`\f`)
 		default:
-			if r < 0x20 {
+			if r < 0x20 || r == 0x7f {
 				fmt.Fprintf(&b, `\u%04X`, r)
 			} else {
 				b.WriteRune(r)

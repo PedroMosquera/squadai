@@ -14,6 +14,21 @@
         "mcpServers": [
           "context7"
         ]
+      },
+      "entry_fields": {
+        "mcpServers": {
+          "context7": {
+            "args": [
+              "03e409841526e3f37fe8968e215e1c20"
+            ],
+            "command": [
+              "73e654254148df6be907beacc9af71db"
+            ],
+            "start": [
+              "4a9c7e9f261409bef78ba81d10811589"
+            ]
+          }
+        }
       }
     },
     ".pi/mcp.json": {
@@ -24,6 +39,21 @@
         "mcpServers": [
           "context7"
         ]
+      },
+      "entry_fields": {
+        "mcpServers": {
+          "context7": {
+            "args": [
+              "03e409841526e3f37fe8968e215e1c20"
+            ],
+            "command": [
+              "73e654254148df6be907beacc9af71db"
+            ],
+            "start": [
+              "4a9c7e9f261409bef78ba81d10811589"
+            ]
+          }
+        }
       }
     },
     "opencode.json": {
@@ -36,6 +66,21 @@
         "mcp": [
           "context7"
         ]
+      },
+      "entry_fields": {
+        "mcp": {
+          "context7": {
+            "command": [
+              "08268ca85f06864914e9f6c7c592dddc"
+            ],
+            "start": [
+              "4a9c7e9f261409bef78ba81d10811589"
+            ],
+            "type": [
+              "1b586bf55c7e9eab0aa2afb0549a3b76"
+            ]
+          }
+        }
       }
     }
   },
@@ -124,5 +169,76 @@
     "AGENTS.md",
     "CLAUDE.md",
     "opencode.json"
-  ]
+  ],
+  "contents": {
+    ".agents/skills/code-review/SKILL.md": "f6528d16ed995983e7372fdb1e9a1c74",
+    ".agents/skills/context-discipline/SKILL.md": "550f418f44edcde0c17c09185320ca7c",
+    ".agents/skills/find-skills/SKILL.md": "c89df15b59c2a2ad26bb5e7240e64cde",
+    ".agents/skills/pr-description/SKILL.md": "e08eb00a15ea20d6a02727e09df09645",
+    ".agents/skills/sdd-apply/SKILL.md": "fd58ece1351f0e27921ec434d96dea7f",
+    ".agents/skills/sdd-design/SKILL.md": "2f1f28d5a6a0f38c227b15716473d822",
+    ".agents/skills/sdd-explore/SKILL.md": "a970e17d16174d91eeedbed974fde194",
+    ".agents/skills/sdd-propose/SKILL.md": "a61092b45d9eb31e7407c3149023d806",
+    ".agents/skills/sdd-spec/SKILL.md": "0f1b3f6f28febaf307e4c01072f5c9f2",
+    ".agents/skills/sdd-tasks/SKILL.md": "1c530218a2470972f568c1ef22cdb4fb",
+    ".agents/skills/sdd-verify/SKILL.md": "a50798cca9511c90437dec95bbf66a2b",
+    ".agents/skills/squadai-init-playbook/SKILL.md": "06635cd8ad4f4e84bd16eea833f6999d",
+    ".agents/skills/testing/SKILL.md": "fe40350e0e7904fa67eb17e4813db8d2",
+    ".claude/agents/designer.md": "b5f71ea2ec29b8473581cadb61cc5c34",
+    ".claude/agents/explorer.md": "03bc0eb8701a2f8238dcdb30b6c198ff",
+    ".claude/agents/implementer.md": "cfdab1e00e9edf3d7017d544b18193ab",
+    ".claude/agents/orchestrator.md": "512ad520bcb423451e76e094db52e13a",
+    ".claude/agents/proposer.md": "a4533bb1701e83fe489be31448e8d819",
+    ".claude/agents/spec-writer.md": "9d766e991021d5db593c4c987acb1160",
+    ".claude/agents/squadai-manager.md": "51ef5c692ca7c679e9b656ec5eb8dc1b",
+    ".claude/agents/task-planner.md": "359590f68efeea86a7eb047154e08534",
+    ".claude/agents/verifier.md": "9c64c99034fc4d81f064a649fb390267",
+    ".claude/commands/memory-add.md": "b459a9b3635a30f2ab54052b19fd268e",
+    ".claude/commands/memory-promote.md": "b91f128e104eeab6a66f873c47002a2c",
+    ".claude/commands/memory-reindex.md": "c1541340a5d9bdd847de7ae44527366d",
+    ".claude/commands/memory-search.md": "fbb2fbfc187c03a1f7cb10dd1f6f5b57",
+    ".claude/commands/review.md": "93b4b099674135ad1e951ae7cfe13619",
+    ".claude/commands/spec.md": "e78d9ea28022bd7dc705e2d1329051c1",
+    ".claude/commands/squadai-apply.md": "c9f22330909c788ebddc8fdfdce739e9",
+    ".claude/commands/squadai-context.md": "be9a3395cdfb12dfc6e4631c5c6a9cf0",
+    ".claude/commands/squadai-doctor.md": "e8a6954731350deb3f1232f3e8707deb",
+    ".claude/commands/squadai-init.md": "ea5bd3965c82f4495b108d98f361c935",
+    ".claude/commands/squadai-plan.md": "5833e27d2ecf35ac62a6b28970a0eef5",
+    ".claude/commands/squadai-status.md": "82fa518ac8cfeef358731adb42f93f9c",
+    ".claude/commands/squadai-verify.md": "8bdbec6d70f076bf834e177b2000c01c",
+    ".claude/skills/code-review/SKILL.md": "f6528d16ed995983e7372fdb1e9a1c74",
+    ".claude/skills/context-discipline/SKILL.md": "550f418f44edcde0c17c09185320ca7c",
+    ".claude/skills/find-skills/SKILL.md": "c89df15b59c2a2ad26bb5e7240e64cde",
+    ".claude/skills/pr-description/SKILL.md": "e08eb00a15ea20d6a02727e09df09645",
+    ".claude/skills/sdd-apply/SKILL.md": "fd58ece1351f0e27921ec434d96dea7f",
+    ".claude/skills/sdd-design/SKILL.md": "2f1f28d5a6a0f38c227b15716473d822",
+    ".claude/skills/sdd-explore/SKILL.md": "a970e17d16174d91eeedbed974fde194",
+    ".claude/skills/sdd-propose/SKILL.md": "a61092b45d9eb31e7407c3149023d806",
+    ".claude/skills/sdd-spec/SKILL.md": "0f1b3f6f28febaf307e4c01072f5c9f2",
+    ".claude/skills/sdd-tasks/SKILL.md": "1c530218a2470972f568c1ef22cdb4fb",
+    ".claude/skills/sdd-verify/SKILL.md": "a50798cca9511c90437dec95bbf66a2b",
+    ".claude/skills/squadai-init-playbook/SKILL.md": "06635cd8ad4f4e84bd16eea833f6999d",
+    ".claude/skills/testing/SKILL.md": "fe40350e0e7904fa67eb17e4813db8d2",
+    ".opencode/agents/designer.md": "62598b5a3d7921c7b9ecd5809e1605b1",
+    ".opencode/agents/explorer.md": "cce0dd72188739eff6507f43c449defe",
+    ".opencode/agents/implementer.md": "68526dcc047fcc01c03320d21c7428df",
+    ".opencode/agents/orchestrator.md": "7fa41adb520260f581db480cda70db05",
+    ".opencode/agents/proposer.md": "f6a658af3fa2174a86710e69a712ab0d",
+    ".opencode/agents/spec-writer.md": "910b80bd8236be1168660abb09dfcf45",
+    ".opencode/agents/task-planner.md": "a1b9ec8ea546709827cc2c65523eeb93",
+    ".opencode/agents/verifier.md": "6ca7b70cf7e45c8e116e58ccced5b449",
+    ".opencode/commands/review.md": "93b4b099674135ad1e951ae7cfe13619",
+    ".opencode/commands/spec.md": "e78d9ea28022bd7dc705e2d1329051c1",
+    ".pi/agents/designer.md": "a920d53641b91f566ab2d3f1dc9e5a1d",
+    ".pi/agents/explorer.md": "87e96ab7d4601b479930ec8ef99ced51",
+    ".pi/agents/implementer.md": "b1bc2614be61752df084253e38c74591",
+    ".pi/agents/orchestrator.md": "5fc7c6fa230773ec63484e35c61d16c2",
+    ".pi/agents/proposer.md": "b60721929f18459dadaba7a6586ccdb9",
+    ".pi/agents/spec-writer.md": "7bd63515c6f7b54b4df142409fe2930f",
+    ".pi/agents/task-planner.md": "f9eb40dd10cdab14914124ce2304a4cc",
+    ".pi/agents/verifier.md": "d9d023aadf0fa080e7a6d9b5b1d28c22",
+    ".pi/extensions/squadai-budget.ts": "31491947f6983f69386e522aef88c826",
+    ".pi/prompts/review.md": "93b4b099674135ad1e951ae7cfe13619",
+    ".pi/prompts/spec.md": "e78d9ea28022bd7dc705e2d1329051c1"
+  }
 }

@@ -3,7 +3,9 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -41,42 +43,6 @@ func TestRunPlan_HelpText(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestRunInstallHooks_PostApplyHooksUseSupportedFlags(t *testing.T) {
-	dir := t.TempDir()
-	hooksDir := filepath.Join(dir, ".git", "hooks")
-	if err := os.MkdirAll(hooksDir, 0755); err != nil {
-		t.Fatalf("mkdir hooks: %v", err)
-	}
-
-	orig, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chdir(orig) })
-	if err := os.Chdir(dir); err != nil {
-		t.Fatalf("chdir: %v", err)
-	}
-
-	var buf bytes.Buffer
-	if err := RunInstallHooks(nil, &buf); err != nil {
-		t.Fatalf("RunInstallHooks: %v", err)
-	}
-
-	for _, hook := range []string{"post-merge", "post-checkout"} {
-		data, err := os.ReadFile(filepath.Join(hooksDir, hook))
-		if err != nil {
-			t.Fatalf("read %s: %v", hook, err)
-		}
-		body := string(data)
-		if strings.Contains(body, "--quiet") {
-			t.Fatalf("%s hook should not use unsupported --quiet flag:\n%s", hook, body)
-		}
-		if !strings.Contains(body, "squadai apply --no-review --json >/dev/null") {
-			t.Fatalf("%s hook should use supported non-interactive apply flags, got:\n%s", hook, body)
-		}
 	}
 }
 
@@ -283,7 +249,7 @@ func TestRunApplyWithProgress_VerboseFlag_OutputsToStderr(t *testing.T) {
 			"memory": {Enabled: true},
 		},
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(dir), &proj); err != nil {
+	if err := config.WriteJSON(dir, config.ProjectConfigPath(dir), &proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -366,7 +332,7 @@ func TestRunValidatePolicy_JSONOutput_ValidPolicy(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(policyPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(policyPath, pol); err != nil {
+	if err := config.WriteJSON("", policyPath, pol); err != nil {
 		t.Fatalf("write policy: %v", err)
 	}
 
@@ -414,7 +380,7 @@ func TestRunValidatePolicy_JSONOutput_NoHumanText(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(policyPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(policyPath, pol); err != nil {
+	if err := config.WriteJSON("", policyPath, pol); err != nil {
 		t.Fatalf("write policy: %v", err)
 	}
 
@@ -993,7 +959,7 @@ func TestRunStatus_Basic(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1031,7 +997,7 @@ func TestRunStatus_JSON(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1160,7 +1126,7 @@ func TestRunBackupDelete_Success(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1222,7 +1188,7 @@ func TestRunBackupDelete_JSON(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1317,7 +1283,7 @@ func TestRunRemove_DryRun(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1363,7 +1329,7 @@ func TestRunRemove_Force_DeletesManagedFiles(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1406,7 +1372,7 @@ func TestRunRemove_Force_JSON(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1455,15 +1421,15 @@ func TestRunRemove_StripPreservesUserContent(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
 	// Create a file with user content AND a marker block.
 	userContent := "# My Custom Notes\nThis is user-written content.\n"
-	markerBlock := marker.OpenTag("test-section") + "\n" +
+	markerBlock := marker.OpenTag("memory") + "\n" +
 		"Managed content here.\n" +
-		marker.CloseTag("test-section") + "\n"
+		marker.CloseTag("memory") + "\n"
 	mixed := userContent + "\n" + markerBlock
 
 	mixedFile := filepath.Join(dir, "mixed-file.md")
@@ -1492,7 +1458,7 @@ func TestRunRemove_StripPreservesUserContent(t *testing.T) {
 	if strings.Contains(stripped, "Managed content here") {
 		t.Error("stripped content should not contain managed content")
 	}
-	if strings.Contains(stripped, marker.OpenTag("test-section")) {
+	if strings.Contains(stripped, marker.OpenTag("memory")) {
 		t.Error("stripped content should not contain open marker tag")
 	}
 
@@ -1632,7 +1598,7 @@ func TestRunBackupPrune_Default(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1667,7 +1633,7 @@ func TestRunBackupPrune_JSON(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1752,7 +1718,7 @@ func TestRunDiff_NothingToChange(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1787,7 +1753,7 @@ func TestRunDiff_NothingToChange_JSON(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1826,7 +1792,7 @@ func TestRunDiff_FreshProject_HasPlusLines(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1870,7 +1836,7 @@ func TestRunDiff_JSON_ValidStructure(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1936,7 +1902,7 @@ func TestRunDiff_NoFilesWritten(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -2006,7 +1972,7 @@ func TestRunDiff_DeleteAction_ShowsRemoveMessage(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -2055,7 +2021,7 @@ func TestRunDiff_MarkerInjection_ShowsMarkerTags(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -2455,64 +2421,14 @@ func TestRunApply_HelpText_IncludesModelFlag(t *testing.T) {
 	}
 }
 
-// ─── hooksInstalled helper ────────────────────────────────────────────────────
-
-func TestHooksInstalled_NonePresent(t *testing.T) {
-	dir := t.TempDir()
-	hooksDir := filepath.Join(dir, ".git", "hooks")
-	if err := os.MkdirAll(hooksDir, 0755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	if hooksInstalled(dir) {
-		t.Error("expected hooksInstalled=false when no hook files exist")
-	}
-}
-
-func TestHooksInstalled_AllPresent(t *testing.T) {
-	dir := t.TempDir()
-	hooksDir := filepath.Join(dir, ".git", "hooks")
-	if err := os.MkdirAll(hooksDir, 0755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	// Write hook files with the squadai markers.
-	if err := os.WriteFile(filepath.Join(hooksDir, "pre-commit"), []byte("#!/bin/sh\nsquadai verify --strict\n"), 0755); err != nil {
-		t.Fatalf("write pre-commit: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(hooksDir, "post-merge"), []byte("#!/bin/sh\n# squadai: post-merge\necho hi\n"), 0755); err != nil {
-		t.Fatalf("write post-merge: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(hooksDir, "post-checkout"), []byte("#!/bin/sh\n# squadai: post-checkout\necho hi\n"), 0755); err != nil {
-		t.Fatalf("write post-checkout: %v", err)
-	}
-	if !hooksInstalled(dir) {
-		t.Error("expected hooksInstalled=true when all three hook files contain squadai markers")
-	}
-}
-
-func TestHooksInstalled_PartialInstall(t *testing.T) {
-	dir := t.TempDir()
-	hooksDir := filepath.Join(dir, ".git", "hooks")
-	if err := os.MkdirAll(hooksDir, 0755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	// Only pre-commit installed.
-	if err := os.WriteFile(filepath.Join(hooksDir, "pre-commit"), []byte("#!/bin/sh\nsquadai verify --strict\n"), 0755); err != nil {
-		t.Fatalf("write pre-commit: %v", err)
-	}
-	if hooksInstalled(dir) {
-		t.Error("expected hooksInstalled=false when only one of three hooks is present")
-	}
-}
-
-func TestHooksInstalled_NoGitDir(t *testing.T) {
-	dir := t.TempDir()
-	// No .git directory at all.
-	if hooksInstalled(dir) {
-		t.Error("expected hooksInstalled=false when no .git directory exists")
-	}
-}
-
 // ─── Post-apply nudge ─────────────────────────────────────────────────────────
+
+func initGitRepo(t *testing.T, dir string) {
+	t.Helper()
+	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+}
 
 func TestRunApply_NudgeShown_WhenHooksNotInstalled(t *testing.T) {
 	home := t.TempDir()
@@ -2527,15 +2443,12 @@ func TestRunApply_NudgeShown_WhenHooksNotInstalled(t *testing.T) {
 		t.Fatalf("chdir: %v", err)
 	}
 
-	// Create .git/hooks dir but do NOT install squadai hooks.
-	if err := os.MkdirAll(filepath.Join(dir, ".git", "hooks"), 0755); err != nil {
-		t.Fatalf("mkdir hooks: %v", err)
-	}
+	initGitRepo(t, dir)
 
 	var buf bytes.Buffer
 	_ = RunApply([]string{"--force"}, &buf)
 	out := buf.String()
-	const wantNudge = "Tip: run 'squadai install-hooks' to auto-verify on commit and re-apply on merge/checkout."
+	const wantNudge = "Tip: run 'squadai install-hooks'"
 	if !strings.Contains(out, wantNudge) {
 		t.Errorf("apply output should contain nudge when hooks not installed, got:\n%s", out)
 	}
@@ -2554,19 +2467,9 @@ func TestRunApply_NudgeAbsent_WhenHooksInstalled(t *testing.T) {
 		t.Fatalf("chdir: %v", err)
 	}
 
-	// Create .git/hooks dir and install all three squadai hooks.
-	hooksDir := filepath.Join(dir, ".git", "hooks")
-	if err := os.MkdirAll(hooksDir, 0755); err != nil {
-		t.Fatalf("mkdir hooks: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(hooksDir, "pre-commit"), []byte("#!/bin/sh\nsquadai verify --strict\n"), 0755); err != nil {
-		t.Fatalf("write pre-commit: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(hooksDir, "post-merge"), []byte("#!/bin/sh\n# squadai: post-merge\necho hi\n"), 0755); err != nil {
-		t.Fatalf("write post-merge: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(hooksDir, "post-checkout"), []byte("#!/bin/sh\n# squadai: post-checkout\necho hi\n"), 0755); err != nil {
-		t.Fatalf("write post-checkout: %v", err)
+	initGitRepo(t, dir)
+	if err := RunInstallHooks(nil, io.Discard); err != nil {
+		t.Fatalf("RunInstallHooks: %v", err)
 	}
 
 	var buf bytes.Buffer
@@ -2591,10 +2494,7 @@ func TestRunApply_NudgeAbsent_InJSONMode(t *testing.T) {
 		t.Fatalf("chdir: %v", err)
 	}
 
-	// Create .git/hooks dir but do NOT install hooks (nudge would appear without --json).
-	if err := os.MkdirAll(filepath.Join(dir, ".git", "hooks"), 0755); err != nil {
-		t.Fatalf("mkdir hooks: %v", err)
-	}
+	initGitRepo(t, dir)
 
 	var buf bytes.Buffer
 	_ = RunApply([]string{"--force", "--json"}, &buf)

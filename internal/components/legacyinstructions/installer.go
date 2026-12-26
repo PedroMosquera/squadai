@@ -107,14 +107,14 @@ func legacyFrontmatter(adapter domain.Adapter) string {
 // rules installer rewrote that file whole on every apply, so it is squadai's
 // to delete even when the sidecar predates created-file tracking.
 func (i *Installer) inspect(path, frontmatter string) (managed.StaleContent, bool, error) {
-	data, err := fileutil.ReadFileOrEmpty(path)
+	data, err := fileutil.ReadTarget(i.projectDir, path)
 	if err != nil {
 		return managed.StaleContent{}, false, err
 	}
 	keep := keepSections
 	// A populated /squadai-init block holds project-specific content that
 	// AGENTS.md does not have, so it stays where the harness still reads it.
-	if r := marker.ExtractSection(string(data), agents.RefinementSectionID); r != "" && r != agents.RefinementPlaceholder {
+	if agents.ProjectInstructions(string(data)) != "" {
 		keep = append([]string{agents.RefinementSectionID}, keep...)
 	}
 	stale, exists, err := managed.InspectStaleKeeping(i.projectDir, path, keep...)
@@ -146,7 +146,7 @@ func (i *Installer) pending(adapter domain.Adapter, homeDir, projectDir string) 
 	fm := legacyFrontmatter(adapter)
 	var out []legacyFile
 	for _, path := range LegacyFiles(adapter, homeDir, projectDir) {
-		if path == "" || current[path] || cleanup.LeadsOutside(projectDir, path) {
+		if path == "" || current[path] || cleanup.LeadsOutside(projectDir, path) || isShared(projectDir, path) {
 			continue
 		}
 		stale, exists, err := i.inspect(path, fm)
@@ -160,8 +160,17 @@ func (i *Installer) pending(adapter domain.Adapter, homeDir, projectDir string) 
 	return out, nil
 }
 
-func importCurrent(doc string) bool {
-	return marker.ExtractSection(doc, ImportSectionID) == importContent
+// isShared reports whether path leads to the shared AGENTS.md. Such a file has
+// all of its content already, must not import itself, and is no old copy.
+func isShared(projectDir, path string) bool {
+	return fileutil.SameFile(path, domain.SharedInstructionsFile(projectDir))
+}
+
+func importCurrent(projectDir, path, doc string) bool {
+	if isShared(projectDir, path) {
+		return !marker.HasSection(doc, ImportSectionID)
+	}
+	return marker.HasSection(doc, ImportSectionID) && marker.ExtractSection(doc, ImportSectionID) == importContent
 }
 
 // Plan emits the import action, then one update per legacy file that still
@@ -172,7 +181,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	var actions []domain.PlannedAction
 
 	if path := ImportFile(adapter, projectDir); path != "" {
-		existing, err := fileutil.ReadFileOrEmpty(path)
+		existing, err := fileutil.ReadTarget(projectDir, path)
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", path, err)
 		}
@@ -184,14 +193,19 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 			Action:      domain.ActionUpdate,
 			Description: fmt.Sprintf("import the shared AGENTS.md from %s", path),
 		}
+		current, shared := importCurrent(projectDir, path, string(existing)), isShared(projectDir, path)
 		switch {
-		case importCurrent(string(existing)):
+		case shared:
+			action.Description = fmt.Sprintf("take the import of AGENTS.md out of %s, which is the same file", path)
+		case current:
 			action.Action = domain.ActionSkip
 			action.Description = "AGENTS.md import already up to date"
 		case len(existing) == 0:
 			action.Action = domain.ActionCreate
 		}
-		actions = append(actions, action)
+		if !shared || !current {
+			actions = append(actions, action)
+		}
 	}
 
 	files, err := i.pending(adapter, homeDir, projectDir)
@@ -223,7 +237,11 @@ func (i *Installer) RenderContent(action domain.PlannedAction) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		return []byte(marker.InjectSection(string(existing), ImportSectionID, importContent)), nil
+		content := importContent
+		if isShared(i.projectDir, action.TargetPath) {
+			content = ""
+		}
+		return []byte(marker.InjectSection(string(existing), ImportSectionID, content)), nil
 	}
 	stale, exists, err := i.inspect(action.TargetPath, i.frontmatter[action.Agent])
 	if err != nil || !exists {
@@ -246,7 +264,7 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 		if err != nil {
 			return fmt.Errorf("read %s: %w", action.TargetPath, err)
 		}
-		if _, err := fileutil.WriteAtomic(action.TargetPath, updated, 0644); err != nil {
+		if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, updated, 0644); err != nil {
 			return fmt.Errorf("write %s: %w", action.TargetPath, err)
 		}
 		return nil
@@ -263,14 +281,17 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) ([]domain.VerifyResult, error) {
 	var results []domain.VerifyResult
 	if path := ImportFile(adapter, projectDir); path != "" {
-		existing, err := fileutil.ReadFileOrEmpty(path)
+		existing, err := fileutil.ReadTarget(projectDir, path)
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", path, err)
 		}
-		r := domain.VerifyResult{Check: "instructions-agents-md-import", Passed: importCurrent(string(existing))}
+		r := domain.VerifyResult{Check: "instructions-agents-md-import", Passed: importCurrent(projectDir, path, string(existing))}
 		if !r.Passed {
 			r.Severity = domain.SeverityError
 			r.Message = fmt.Sprintf("%s does not import AGENTS.md; run 'squadai apply'", path)
+			if isShared(projectDir, path) {
+				r.Message = fmt.Sprintf("%s is the same file as AGENTS.md, but imports it; run 'squadai apply'", path)
+			}
 		}
 		results = append(results, r)
 	}

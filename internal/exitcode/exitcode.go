@@ -4,6 +4,7 @@
 package exitcode
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"unicode"
@@ -94,10 +95,20 @@ func ErrApplyFailed(hint string) *AppError {
 	return New(Config, "E-302", "apply completed with failures", hint)
 }
 
+// ErrApplyInterrupted reports that a signal stopped squadai apply, which then
+// undid the steps it had done.
+func ErrApplyInterrupted(hint string) *AppError {
+	return New(Config, "E-304", "apply interrupted, all changes rolled back", hint)
+}
+
 // ErrPlanFailed reports that plan generation failed. It prints cause on one line
 // without control characters, because cause can quote a path or name from a
-// cloned repository.
+// cloned repository. A cause that brings its own advice keeps it.
 func ErrPlanFailed(cause error) *AppError {
+	var known *AppError
+	if errors.As(cause, &known) {
+		return known
+	}
 	line := strings.Join(strings.FieldsFunc(cause.Error(), unicode.IsControl), " ")
 	return Wrap(Config, "E-303", "plan generation failed: "+line,
 		"Check your project.json and policy.json for errors, then run 'squadai validate-policy'.", cause)

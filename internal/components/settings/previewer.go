@@ -3,12 +3,10 @@ package settings
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"reflect"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
-	"github.com/PedroMosquera/squadai/internal/managed"
 )
 
 // Preview implements domain.Previewer for the settings installer. It returns
@@ -46,12 +44,12 @@ func (i *Installer) Preview(adapter domain.Adapter, homeDir, projectDir string) 
 		entry.Diff = fileutil.UnifiedDiff(action.TargetPath, string(existingBytes), string(proposedBytes))
 
 		if action.Action == domain.ActionUpdate {
-			conflicts, kept, err := i.detectConflicts(action, projectDir)
+			m, err := i.merge(action.Agent, projectDir, action.TargetPath, domain.ApplyPolicy{})
 			if err != nil {
 				return nil, err
 			}
-			if entry.Conflicts = conflicts; len(conflicts) > 0 {
-				if proposedBytes, err = fileutil.MarshalForFile(action.TargetPath, kept); err != nil {
+			if entry.Conflicts = conflictsToDomain(m.conflicts); len(m.conflicts) > 0 {
+				if proposedBytes, err = m.render(action.Agent, action.ProjectDir, action.TargetPath, m.doc); err != nil {
 					return nil, err
 				}
 				entry.Diff = fileutil.UnifiedDiff(action.TargetPath, string(existingBytes), string(proposedBytes))
@@ -66,65 +64,16 @@ func (i *Installer) Preview(adapter domain.Adapter, homeDir, projectDir string) 
 
 // OnlyUserValuesDiffer implements domain.UserValueAware.
 func (i *Installer) OnlyUserValuesDiffer(action domain.PlannedAction, projectDir string) (bool, error) {
-	conflicts, kept, err := i.detectConflicts(action, projectDir)
-	if err != nil || len(conflicts) == 0 {
+	m, err := i.merge(action.Agent, projectDir, action.TargetPath, domain.ApplyPolicy{})
+	if err != nil || len(m.conflicts) == 0 {
 		return false, err
 	}
-	existing, err := fileutil.ReadJSONFile(action.TargetPath)
-	return reflect.DeepEqual(existing, kept), err
-}
-
-// detectConflicts returns the set of top-level key conflicts between the
-// existing on-disk file and what Apply would write — i.e. keys SquadAI
-// manages, present on disk, with a value the user has hand-edited. kept is the
-// document with those values left as they are, nil without a conflict.
-func (i *Installer) detectConflicts(action domain.PlannedAction, projectDir string) (conflicts []domain.Conflict, kept map[string]any, err error) {
-	existing, err := fileutil.ReadJSONFile(action.TargetPath)
-	if err != nil {
-		return nil, nil, fmt.Errorf("read existing JSON: %w", err)
-	}
-	if existing == nil {
-		return nil, nil, nil
-	}
-
-	agentID := string(action.Agent)
-	settings := i.adapterSettings[agentID]
-	if len(settings) == 0 {
-		return nil, nil, nil
-	}
-
-	incoming := make(map[string]any, len(settings)+1)
-	for k, v := range settings {
-		incoming[k] = v
-	}
-	if agentID == string(domain.AgentOpenCode) {
-		incoming["$schema"] = "https://opencode.ai/config.json"
-	}
-
-	relPath := action.TargetPath
-	if projectDir != "" {
-		if rel, relErr := filepath.Rel(projectDir, action.TargetPath); relErr == nil {
-			relPath = rel
-		}
-	}
-	managedKeys, err := managed.ReadManagedKeys(projectDir, relPath)
-	if err != nil {
-		return nil, nil, fmt.Errorf("read managed keys: %w", err)
-	}
-
-	kept, merges, _, mergeErr := fileutil.MergeJSON(existing, incoming, managedKeys, nil)
-	if mergeErr != nil {
-		return nil, nil, mergeErr
-	}
-	if len(merges) == 0 {
-		return nil, nil, nil
-	}
-	return conflictsToDomain(merges), kept, nil
+	return reflect.DeepEqual(m.existing, m.doc), nil
 }
 
 // readFileOrEmpty reads a file, returning nil if it does not exist.
 func readFileOrEmpty(path string) ([]byte, error) {
-	data, err := os.ReadFile(path)
+	data, err := fileutil.ReadText(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil

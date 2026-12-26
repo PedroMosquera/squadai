@@ -128,10 +128,9 @@ func buildSmartProjectConfig(meta domain.ProjectMeta, adapters []domain.Adapter,
 	} else {
 		proj.MCP = allMCP
 	}
-	// Enable MCP component when servers are configured.
-	if len(proj.MCP) > 0 {
-		proj.Components[string(domain.ComponentMCP)] = domain.ComponentConfig{Enabled: true}
-	}
+	// Without servers it says so: SquadAI only takes out what the setup switches
+	// off, not what it leaves open.
+	proj.Components[string(domain.ComponentMCP)] = domain.ComponentConfig{Enabled: len(proj.MCP) > 0}
 
 	// Apply plugin selections if provided.
 	if len(pluginSelections) > 0 {
@@ -404,12 +403,7 @@ func writeInitFile(stdout io.Writer, projectDir, path, content string, force boo
 		return
 	}
 
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		fmt.Fprintf(stdout, "  error   %s: %v\n", rel, err)
-		return
-	}
-
-	if _, err := fileutil.WriteAtomic(path, []byte(content), 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(projectDir, path, []byte(content), 0644); err != nil {
 		fmt.Fprintf(stdout, "  error   %s: %v\n", rel, err)
 		return
 	}
@@ -447,10 +441,7 @@ func writeMemoryScaffold(stdout io.Writer, projectDir string) error {
 		if readErr != nil {
 			return fmt.Errorf("read scaffold asset %s: %w", e.asset, readErr)
 		}
-		if mkErr := os.MkdirAll(filepath.Dir(destPath), 0755); mkErr != nil {
-			return fmt.Errorf("create scaffold dir for %s: %w", e.dest, mkErr)
-		}
-		if _, writeErr := fileutil.WriteAtomic(destPath, []byte(content), 0644); writeErr != nil {
+		if _, writeErr := fileutil.WriteAtomic(projectDir, destPath, []byte(content), 0644); writeErr != nil {
 			return fmt.Errorf("write scaffold file %s: %w", e.dest, writeErr)
 		}
 		anyCreated = true

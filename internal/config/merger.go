@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 )
 
 // Merge combines user, project, and policy configs with precedence:
@@ -123,6 +124,7 @@ func Merge(user *domain.UserConfig, project *domain.ProjectConfig, policy *domai
 
 	// Layer 3: policy locked fields override everything.
 	if policy != nil {
+		merged.Required = policy.Required
 		if policy.Mode != "" {
 			merged.Mode = policy.Mode
 		}
@@ -284,7 +286,31 @@ func Merge(user *domain.UserConfig, project *domain.ProjectConfig, policy *domai
 	}
 
 	merged.PersonalAdapters, merged.PersonalComponents = personalEntries(merged, project, policy)
+	usePlainLineEndings(merged)
 	return merged
+}
+
+// usePlainLineEndings makes the texts of the setup equal to the files that hold
+// them, which fileutil.ReadText reads.
+func usePlainLineEndings(cfg *domain.MergedConfig) {
+	plain := func(texts ...*string) {
+		for _, text := range texts {
+			*text = fileutil.PlainSource(*text)
+		}
+	}
+	plain(&cfg.Rules.TeamStandards, &cfg.Copilot.CustomContent)
+	for name, def := range cfg.Agents {
+		plain(&def.Description, &def.Prompt)
+		cfg.Agents[name] = def
+	}
+	for name, def := range cfg.Skills {
+		plain(&def.Description, &def.Content)
+		cfg.Skills[name] = def
+	}
+	for name, def := range cfg.Commands {
+		plain(&def.Description, &def.Template)
+		cfg.Commands[name] = def
+	}
 }
 
 // personalEntries returns the adapters and components that neither the project

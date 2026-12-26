@@ -73,7 +73,7 @@ func writeProjectConfig(t *testing.T, project string, cfg *domain.ProjectConfig)
 	if err := os.MkdirAll(filepath.Join(project, config.ProjectConfigDir), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), cfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), cfg); err != nil {
 		t.Fatal(err)
 	}
 }

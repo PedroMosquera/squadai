@@ -26,10 +26,32 @@ jobs:
           go-version-file: go.mod
 
       - name: Run tests
-        run: go test -race ./...
+        run: make test-race-packages
 
       - name: Run vet
         run: go vet ./...
+
+  test-cli:
+    name: Command line tests (${{ matrix.os }}, ${{ matrix.part }} of 6)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+        part: [1, 2, 3, 4, 5, 6]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run tests
+        run: ./scripts/test-cli.sh -race
+        env:
+          PART: ${{ matrix.part }}
+          PARTS: 6
 
   lint:
     name: Lint
@@ -92,7 +114,7 @@ jobs:
 
   smoke-test:
     name: Smoke Test (${{ matrix.os }})
-    needs: test
+    needs: [test, test-cli]
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:

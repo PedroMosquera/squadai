@@ -64,14 +64,26 @@ func TestCheckAgentTeams_DesiredOnButMissing_Warn(t *testing.T) {
 func TestCheckAgentTeams_DesiredOffButPresent_Warn(t *testing.T) {
 	dir := t.TempDir()
 	writeProjectConfigWithAgentTeams(t, dir, false)
-	writeClaudeSettings(t, dir, map[string]any{
-		"env": map[string]any{claude.AgentTeamsEnvVar: "1"},
-	})
+	if _, err := claude.SetAgentTeamsEnv(dir, true); err != nil {
+		t.Fatal(err)
+	}
 
 	d := &Doctor{projectDir: dir}
 	r := d.checkAgentTeams()
 	if r.Status != CheckWarn {
 		t.Errorf("status = %v (msg=%q), want CheckWarn", r.Status, r.Message)
+	}
+}
+
+func TestCheckAgentTeams_DesiredOffButSetByTheUser_Pass(t *testing.T) {
+	dir := t.TempDir()
+	writeProjectConfigWithAgentTeams(t, dir, false)
+	writeClaudeSettings(t, dir, map[string]any{
+		"env": map[string]any{claude.AgentTeamsEnvVar: "1"},
+	})
+
+	if r := (&Doctor{projectDir: dir}).checkAgentTeams(); r.Status != CheckPass {
+		t.Errorf("status = %v (msg=%q), want CheckPass: apply leaves the user's value", r.Status, r.Message)
 	}
 }
 

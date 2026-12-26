@@ -2,12 +2,12 @@ package doctor
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/marker"
 )
@@ -57,7 +57,7 @@ func (d *Doctor) checkDriftFile(relFile string) CheckResult {
 	}
 
 	// Read managed keys to find which sections we own.
-	managedKeys, err := managed.ReadManagedKeys(d.projectDir, relFile)
+	managedKeys, err := managed.ReadKeysInUse(d.projectDir, relFile)
 	if err != nil {
 		return warn(catDrift, name,
 			fmt.Sprintf("%s — could not read managed keys: %v", relFile, err), relFile, "")
@@ -79,8 +79,8 @@ func isJSONFile(relFile string) bool {
 // level of the parsed JSON object. A missing key indicates the user removed
 // (or never re-applied) a managed section.
 func checkDriftJSON(relFile, name string, data []byte, managedKeys []string) CheckResult {
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(data, &obj); err != nil {
+	obj, err := fileutil.DecodeJSONObject(data)
+	if obj == nil {
 		return fail(catDrift, name,
 			fmt.Sprintf("%s — invalid JSON: %v", relFile, err),
 			relFile,
@@ -123,12 +123,9 @@ func checkDriftJSON(relFile, name string, data []byte, managedKeys []string) Che
 // markers are present in a non-JSON file (markdown, text, etc.).
 func checkDriftMarkers(relFile, name, content string, managedKeys []string) CheckResult {
 	missingMarkers := []string{}
+	present := marker.SectionIDs(content)
 	for _, sectionID := range managedKeys {
-		open := marker.OpenTag(sectionID)
-		close := marker.CloseTag(sectionID)
-		hasOpen := strings.Contains(content, open)
-		hasClose := strings.Contains(content, close)
-		if !hasOpen || !hasClose {
+		if !contains(present, sectionID) {
 			missingMarkers = append(missingMarkers, sectionID)
 		}
 	}
@@ -173,35 +170,8 @@ func detectUserContent(content string, managedKeys []string) bool {
 		return strings.TrimSpace(content) != ""
 	}
 
-	lines := strings.Split(content, "\n")
-	inManaged := false
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
-			continue
-		}
-		// Check if we're entering or leaving a managed block.
-		isOpen := false
-		isClose := false
-		for _, sectionID := range managedKeys {
-			if strings.Contains(line, marker.OpenTag(sectionID)) {
-				isOpen = true
-			}
-			if strings.Contains(line, marker.CloseTag(sectionID)) {
-				isClose = true
-			}
-		}
-		if isOpen {
-			inManaged = true
-			continue
-		}
-		if isClose {
-			inManaged = false
-			continue
-		}
-		if !inManaged {
-			return true
-		}
+	for _, id := range managedKeys {
+		content = marker.InjectSection(content, id, "")
 	}
-	return false
+	return strings.TrimSpace(content) != ""
 }

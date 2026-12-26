@@ -210,6 +210,18 @@ func TestFit_SummarySkipActionUpgradedToUpdate(t *testing.T) {
 	}
 }
 
+func TestFit_SummaryLeavesAFileKeptForTheUser(t *testing.T) {
+	action := contentAction(domain.ComponentMemory, writeFile(t, t.TempDir(), "memory.md", 800))
+	action.Action, action.Mode = domain.ActionSkip, domain.ModeKeptForUser
+	res, err := Fit([]domain.PlannedAction{action}, Options{MaxTokens: 100})
+	if err != nil {
+		t.Fatalf("Fit: %v", err)
+	}
+	if len(res.Actions) != 1 || res.Actions[0].Action != domain.ActionSkip || res.Actions[0].Mode != domain.ModeKeptForUser {
+		t.Errorf("actions = %+v, want the skipped one as it was", res.Actions)
+	}
+}
+
 func TestFit_NonSummarizableGoesStraightToOmit(t *testing.T) {
 	dir := t.TempDir()
 	a1 := writeFile(t, dir, "cmds.md", 800) // 200
@@ -279,8 +291,30 @@ func TestComponentPriority_EfficiencyDropsNearlyLast(t *testing.T) {
 	if effRank >= priorityRank(domain.ComponentBrand) {
 		t.Error("efficiency must rank below brand (drop before brand)")
 	}
-	if effRank >= priorityRank(domain.ComponentPermissions) {
-		t.Error("efficiency must rank below permissions")
+}
+
+func TestFit_WhatTheModelNeverReadsStaysAndDoesNotCount(t *testing.T) {
+	var actions []domain.PlannedAction
+	tokens := map[domain.ComponentID]int{domain.ComponentMCP: 50}
+	unread := []domain.ComponentID{domain.ComponentSettings, domain.ComponentPermissions, domain.ComponentHooks, domain.ComponentAgentTeams, domain.ComponentCleanup}
+	for _, c := range unread {
+		tokens[c] = 400
+	}
+	for _, c := range append(unread, domain.ComponentMCP) {
+		actions = append(actions, domain.PlannedAction{ID: string(c), Component: c, Action: domain.ActionUpdate})
+	}
+	workflow := domain.PlannedAction{ID: "w", Component: domain.ComponentWorkflows, Action: domain.ActionUpdate}
+	if res, err := Fit([]domain.PlannedAction{workflow}, Options{MaxTokens: 1, ComponentTokens: map[domain.ComponentID]int{domain.ComponentWorkflows: 9}}); err != nil || res.TotalTokens != 9 {
+		t.Errorf("a workflow, which the model reads: %+v, %v, want 9 tokens", res, err)
+	}
+	for _, tt := range []struct{ limit, want int }{{100, 6}, {1, 5}} {
+		res, err := Fit(actions, Options{MaxTokens: tt.limit, ComponentTokens: tokens})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Actions) != tt.want || !res.FitAchieved {
+			t.Errorf("cap %d: actions = %+v, fits = %v, want %d actions that fit", tt.limit, res.Actions, res.FitAchieved, tt.want)
+		}
 	}
 }
 

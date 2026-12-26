@@ -3,10 +3,8 @@ package fileutil
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"slices"
 )
 
@@ -15,14 +13,20 @@ import (
 type KeyOrder struct {
 	keys     []string
 	children map[string]*KeyOrder
+	mark     string // the byte order mark of the file, on its top level only
 }
 
 // ReadKeyOrder returns the key order of the JSON object in data, or an empty
 // order when data does not hold one.
 func ReadKeyOrder(data []byte) *KeyOrder {
-	o, err := readKeyOrder(json.NewDecoder(bytes.NewReader(data)))
+	rest, marked := bytes.CutPrefix(data, []byte(byteOrderMark))
+	rest, _ = blankNonJSON(rest)
+	o, err := readKeyOrder(json.NewDecoder(bytes.NewReader(rest)))
 	if err != nil {
-		return &KeyOrder{}
+		o = &KeyOrder{}
+	}
+	if marked {
+		o.mark = byteOrderMark
 	}
 	return o
 }
@@ -59,14 +63,19 @@ func readKeyOrder(dec *json.Decoder) (*KeyOrder, error) {
 	return o, err
 }
 
-// ReadFileKeyOrder is ReadKeyOrder for the file at path. A missing file has an
-// empty order.
-func ReadFileKeyOrder(path string) (*KeyOrder, error) {
-	data, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+// ReadFileKeyOrder is ReadKeyOrder for what ReadTarget returns. A missing file has
+// an empty order. A file that must not be written back is a *JSONProblem, which
+// comes with the order to look at.
+func ReadFileKeyOrder(projectDir, path string) (*KeyOrder, error) {
+	data, err := ReadTarget(projectDir, path)
+	if err != nil {
 		return nil, fmt.Errorf("read key order: %w", err)
 	}
-	return ReadKeyOrder(data), nil
+	order := ReadKeyOrder(data)
+	if _, err := DecodeJSONObject(data); err != nil {
+		return order, fmt.Errorf("read key order: %w", err)
+	}
+	return order, nil
 }
 
 // Keys returns the keys in order.
@@ -94,6 +103,7 @@ func (o *KeyOrder) Insert(i int, keys ...string) {
 // order; the ones o does not list follow, sorted.
 func (o *KeyOrder) Marshal(doc map[string]any) ([]byte, error) {
 	var compact, out bytes.Buffer
+	out.WriteString(o.mark)
 	if err := o.write(&compact, doc); err != nil {
 		return nil, fmt.Errorf("marshal JSON: %w", err)
 	}
@@ -107,9 +117,7 @@ func (o *KeyOrder) Marshal(doc map[string]any) ([]byte, error) {
 func (o *KeyOrder) write(buf *bytes.Buffer, value any) error {
 	obj, ok := value.(map[string]any)
 	if !ok || obj == nil {
-		data, err := json.Marshal(value)
-		buf.Write(data)
-		return err
+		return writeCompact(buf, value)
 	}
 	keys := make([]string, 0, len(obj))
 	listed := make(map[string]bool, len(o.keys))
@@ -129,11 +137,9 @@ func (o *KeyOrder) write(buf *bytes.Buffer, value any) error {
 		if i > 0 {
 			buf.WriteByte(',')
 		}
-		name, err := json.Marshal(k)
-		if err != nil {
+		if err := writeCompact(buf, k); err != nil {
 			return err
 		}
-		buf.Write(name)
 		buf.WriteByte(':')
 		if err := o.Child(k).write(buf, obj[k]); err != nil {
 			return err
@@ -143,10 +149,18 @@ func (o *KeyOrder) write(buf *bytes.Buffer, value any) error {
 	return nil
 }
 
+// writeCompact leaves <, > and & as they are: json.Marshal would escape them
+// in text that the user typed.
+func writeCompact(buf *bytes.Buffer, value any) error {
+	enc := json.NewEncoder(buf)
+	enc.SetEscapeHTML(false)
+	return enc.Encode(value)
+}
+
 // MarshalForFile renders doc for the JSON file at path, keeping the key order
 // the file has now.
-func MarshalForFile(path string, doc map[string]any) ([]byte, error) {
-	order, err := ReadFileKeyOrder(path)
+func MarshalForFile(projectDir, path string, doc map[string]any) ([]byte, error) {
+	order, err := ReadFileKeyOrder(projectDir, path)
 	if err != nil {
 		return nil, err
 	}

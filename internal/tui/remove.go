@@ -47,7 +47,7 @@ func planRemove() (removePlan, error) {
 }
 
 func (m Model) nothingToRemove() bool {
-	return m.removeErr == nil && len(m.removePlan.Deleted)+len(m.removePlan.Stripped) == 0
+	return m.removeErr == nil && len(m.removePlan.Deleted)+len(m.removePlan.Stripped)+len(m.removePlan.Kept) == 0
 }
 
 func (m Model) handleRemoveKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -106,7 +106,7 @@ func (m Model) removePage() page {
 		p.add(wrap(count(len(cleaned), "file stays, without its marked SquadAI section.", "files stay, without their marked SquadAI sections."), width)...)
 	}
 	if n := len(m.removePlan.Kept); n > 0 {
-		p.add(wrap(count(n, "file stays as it is: you changed it, or SquadAI cannot read it.", "files stay as they are: you changed them, or SquadAI cannot read them."), width)...)
+		p.add(wrap(count(n, "file stays as it is: you changed it, SquadAI cannot tell its part from yours, or a link leads out of the project to it.", "files stay as they are: you changed them, SquadAI cannot tell its part from yours, or a link leads out of the project to them."), width)...)
 	}
 	if n := len(m.removePlan.Instructions); n > 0 {
 		p.add(wrap(count(n, "file holds", "files hold")+" project instructions from /squadai-init. They go too.", width)...)

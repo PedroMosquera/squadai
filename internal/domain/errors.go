@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 var (
@@ -51,7 +52,7 @@ func (e *ConflictError) Error() string {
 	for _, c := range e.Conflicts {
 		keys = append(keys, c.Key)
 	}
-	return fmt.Sprintf("merge conflict at %s: user owns %d key(s) SquadAI would overwrite: %v",
+	return fmt.Sprintf("merge conflict at %s: user owns %d key(s) SquadAI would overwrite: %v. To choose for each, run 'squadai apply' in a terminal without --no-review. To take the values of the setup, add --overwrite-unmanaged",
 		e.TargetPath, len(e.Conflicts), keys)
 }
 
@@ -82,7 +83,7 @@ type ValidationError struct {
 }
 
 func (e *ValidationError) Error() string {
-	return fmt.Sprintf("validation failed for %s: %d issue(s)", e.Source, len(e.Issues))
+	return fmt.Sprintf("validation failed for %s: %s", e.Source, strings.Join(e.Issues, "; "))
 }
 
 func (e *ValidationError) Unwrap() error {

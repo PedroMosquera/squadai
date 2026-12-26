@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -99,8 +100,7 @@ func New(agentDefs map[string]domain.AgentDef, cfg *domain.MergedConfig, project
 	for name, def := range agentDefs {
 		// Resolve prompt content from file if needed.
 		if def.Prompt == "" && def.PromptFile != "" && projectDir != "" {
-			filePath := filepath.Join(projectDir, ".squadai", def.PromptFile)
-			data, err := os.ReadFile(filePath)
+			data, err := fileutil.ReadInside(projectDir, filepath.Join(".squadai", def.PromptFile))
 			if err == nil {
 				def.Prompt = string(data)
 			}
@@ -161,7 +161,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 		}
 		actionID := fmt.Sprintf("%s-agent-%s", adapter.ID(), name)
 
-		existing, err := fileutil.ReadFileOrEmpty(targetPath)
+		existing, err := fileutil.ReadTarget(projectDir, targetPath)
 		if err != nil {
 			return nil, fmt.Errorf("read agent %s: %w", name, err)
 		}
@@ -236,7 +236,7 @@ func (i *Installer) planNativeAgents(adapter domain.Adapter, homeDir, projectDir
 				adapter.ID(), i.modelCatalog(homeDir, projectDir)))
 	}
 
-	a, err := i.planNativeAgentFile(adapter, agentsDir, "orchestrator", orchestratorContent)
+	a, err := i.planNativeAgentFile(adapter, projectDir, agentsDir, "orchestrator", orchestratorContent)
 	if err != nil {
 		return nil, err
 	}
@@ -272,7 +272,7 @@ func (i *Installer) planNativeAgents(adapter domain.Adapter, homeDir, projectDir
 					adapter.ID(), i.modelCatalog(homeDir, projectDir)))
 		}
 
-		a, err := i.planNativeAgentFile(adapter, agentsDir, roleName, rendered)
+		a, err := i.planNativeAgentFile(adapter, projectDir, agentsDir, roleName, rendered)
 		if err != nil {
 			return nil, err
 		}
@@ -283,7 +283,7 @@ func (i *Installer) planNativeAgents(adapter domain.Adapter, homeDir, projectDir
 }
 
 // planNativeAgentFile produces a single PlannedAction for a native agent file.
-func (i *Installer) planNativeAgentFile(adapter domain.Adapter, agentsDir, roleName, content string) (domain.PlannedAction, error) {
+func (i *Installer) planNativeAgentFile(adapter domain.Adapter, projectDir, agentsDir, roleName, content string) (domain.PlannedAction, error) {
 	translated, err := i.maybeTranslateContent(adapter.ID(), roleName, content)
 	if err != nil {
 		return domain.PlannedAction{}, fmt.Errorf("translate frontmatter for %s: %w", roleName, err)
@@ -294,7 +294,7 @@ func (i *Installer) planNativeAgentFile(adapter domain.Adapter, agentsDir, roleN
 	actionID := fmt.Sprintf("%s-team-%s", adapter.ID(), roleName)
 	description := fmt.Sprintf("team:native:%s", roleName)
 
-	existing, err := fileutil.ReadFileOrEmpty(targetPath)
+	existing, err := fileutil.ReadTarget(projectDir, targetPath)
 	if err != nil {
 		return domain.PlannedAction{}, fmt.Errorf("read team agent %s: %w", roleName, err)
 	}
@@ -357,7 +357,7 @@ func (i *Installer) planPromptDelegation(adapter domain.Adapter, homeDir, projec
 		return nil, fmt.Errorf("render prompt orchestrator template: %w", err)
 	}
 
-	existing, err := fileutil.ReadFileOrEmpty(targetPath)
+	existing, err := fileutil.ReadTarget(projectDir, targetPath)
 	if err != nil {
 		return nil, fmt.Errorf("read rules file: %w", err)
 	}
@@ -410,7 +410,7 @@ func (i *Installer) planSoloAgent(adapter domain.Adapter, homeDir, projectDir st
 		return nil, fmt.Errorf("render solo orchestrator template: %w", err)
 	}
 
-	existing, err := fileutil.ReadFileOrEmpty(targetPath)
+	existing, err := fileutil.ReadTarget(projectDir, targetPath)
 	if err != nil {
 		return nil, fmt.Errorf("read rules file: %w", err)
 	}
@@ -451,7 +451,7 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 	}
 
 	if action.Action == domain.ActionDelete {
-		if err := os.Remove(action.TargetPath); err != nil && !os.IsNotExist(err) {
+		if err := fileutil.Remove(action.ProjectDir, action.TargetPath); err != nil {
 			return fmt.Errorf("delete agent: %w", err)
 		}
 		return nil
@@ -463,6 +463,12 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 	return i.applyContent(action)
 }
 
+// WritesPart reports whether action writes a part of a file that SquadAI shares
+// with the user, not a role file.
+func WritesPart(action domain.PlannedAction) bool {
+	return strings.HasPrefix(action.Description, "team:prompt:") || strings.HasPrefix(action.Description, "team:solo:") || action.Description == startAgentDescription
+}
+
 // applyContent writes what RenderContent shows for the action.
 func (i *Installer) applyContent(action domain.PlannedAction) error {
 	content, err := i.RenderContent(action)
@@ -472,7 +478,7 @@ func (i *Installer) applyContent(action domain.PlannedAction) error {
 	if err := os.MkdirAll(filepath.Dir(action.TargetPath), 0755); err != nil {
 		return fmt.Errorf("create folder for %s: %w", action.TargetPath, err)
 	}
-	if _, err := fileutil.WriteAtomic(action.TargetPath, []byte(content), 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, []byte(content), 0644); err != nil {
 		return fmt.Errorf("write %s: %w", action.TargetPath, err)
 	}
 	return nil
@@ -481,11 +487,23 @@ func (i *Installer) applyContent(action domain.PlannedAction) error {
 // keepRefinement carries what /squadai-init wrote into the file over to its
 // new content.
 func keepRefinement(content, existing string) string {
-	refinement := marker.ExtractSection(existing, refinementSectionID)
+	refinement := ProjectInstructions(existing)
 	if refinement == "" {
 		refinement = refinementPlaceholder
 	}
 	return marker.InjectSection(content, refinementSectionID, refinement)
+}
+
+// ProjectInstructions returns what /squadai-init wrote into text, "" when it
+// wrote nothing yet.
+func ProjectInstructions(text string) string {
+	var written []string
+	for _, s := range marker.ExtractSections(fileutil.PlainText(text), refinementSectionID) {
+		if strings.TrimSpace(s) != "" && strings.TrimSpace(s) != refinementPlaceholder && !slices.Contains(written, s) {
+			written = append(written, s)
+		}
+	}
+	return strings.Join(written, "\n\n")
 }
 
 // Verify checks post-apply state for the agents component.
@@ -517,11 +535,12 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 
 	for _, name := range i.customAgentNames(adapter.ID()) {
 		targetPath := filepath.Join(agentsDir, name+".md")
-		data, err := os.ReadFile(targetPath)
+		data, err := fileutil.ReadText(targetPath)
 		if err != nil {
 			results = append(results, domain.VerifyResult{
 				Check:   fmt.Sprintf("agent-%s-exists", name),
 				Passed:  false,
+				Path:    domain.ProjectPath(projectDir, targetPath),
 				Message: fmt.Sprintf("agent file not found: %s", targetPath),
 			})
 			continue
@@ -540,6 +559,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 			results = append(results, domain.VerifyResult{
 				Check:   fmt.Sprintf("agent-%s-current", name),
 				Passed:  false,
+				Path:    domain.ProjectPath(projectDir, targetPath),
 				Message: fmt.Sprintf("agent %s content does not match expected", name),
 			})
 		}
@@ -578,7 +598,7 @@ func (i *Installer) verifyTeamAgents(adapter domain.Adapter, homeDir, projectDir
 		if err != nil {
 			return nil, fmt.Errorf("translate orchestrator for verify: %w", err)
 		}
-		results = append(results, verifyFileContent(
+		results = append(results, verifyFileContent(projectDir,
 			filepath.Join(agentsDir, "orchestrator.md"),
 			orchestratorContent, "team-orchestrator"))
 
@@ -605,7 +625,7 @@ func (i *Installer) verifyTeamAgents(adapter domain.Adapter, homeDir, projectDir
 			if transErr != nil {
 				return nil, fmt.Errorf("translate %s for verify: %w", roleName, transErr)
 			}
-			results = append(results, verifyFileContent(
+			results = append(results, verifyFileContent(projectDir,
 				filepath.Join(agentsDir, roleName+".md"),
 				translated, "team-"+roleName))
 		}
@@ -615,7 +635,7 @@ func (i *Installer) verifyTeamAgents(adapter domain.Adapter, homeDir, projectDir
 		if targetPath == "" {
 			return nil, nil
 		}
-		diskContent, err := os.ReadFile(targetPath)
+		diskContent, err := fileutil.ReadText(targetPath)
 		if err != nil {
 			results = append(results, domain.VerifyResult{
 				Check:   "team-orchestrator-file-exists",
@@ -645,12 +665,13 @@ func (i *Installer) verifyTeamAgents(adapter domain.Adapter, homeDir, projectDir
 // Squadai marker sections (e.g. the refinement block added by apply) are stripped
 // from the disk content before comparison so that /squadai-init output does not
 // cause a spurious "content does not match" failure.
-func verifyFileContent(path, expected, checkName string) domain.VerifyResult {
-	data, err := os.ReadFile(path)
+func verifyFileContent(projectDir, path, expected, checkName string) domain.VerifyResult {
+	data, err := fileutil.ReadText(path)
 	if err != nil {
 		return domain.VerifyResult{
 			Check:   fmt.Sprintf("%s-exists", checkName),
 			Passed:  false,
+			Path:    domain.ProjectPath(projectDir, path),
 			Message: fmt.Sprintf("file not found: %s", path),
 		}
 	}
@@ -671,6 +692,7 @@ func verifyFileContent(path, expected, checkName string) domain.VerifyResult {
 	return domain.VerifyResult{
 		Check:   fmt.Sprintf("%s-current", checkName),
 		Passed:  false,
+		Path:    domain.ProjectPath(projectDir, path),
 		Message: fmt.Sprintf("%s content does not match expected", checkName),
 	}
 }
@@ -717,7 +739,7 @@ func (i *Installer) RenderContent(action domain.PlannedAction) (string, error) {
 	case strings.HasPrefix(action.Description, "team:solo:"):
 		return i.renderMarkerInjectionContent(action, "solo")
 	case action.Description == startAgentDescription:
-		data, _, err := i.startAgentContent(action.TargetPath)
+		data, _, err := i.startAgentContent(action.ProjectDir, action.TargetPath)
 		return string(data), err
 	default:
 		return i.renderCustomAgentContent(action)
@@ -829,8 +851,7 @@ func (i *Installer) renderMarkerInjectionContent(action domain.PlannedAction, va
 
 // renderCustomAgentContent computes the content for a custom agent file.
 func (i *Installer) renderCustomAgentContent(action domain.PlannedAction) (string, error) {
-	name := strings.TrimSuffix(filepath.Base(action.TargetPath), ".md")
-	return i.customAgentContent(action.Agent, name)
+	return i.customAgentContent(action.Agent, strings.TrimPrefix(action.ID, string(action.Agent)+"-agent-"))
 }
 
 // customAgentNames lists the single-file agents this installer manages for

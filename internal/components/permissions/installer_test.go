@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/PedroMosquera/squadai/internal/adapters/claude"
@@ -14,6 +15,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/adapters/vscode"
 	"github.com/PedroMosquera/squadai/internal/adapters/windsurf"
 	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
 )
 
@@ -78,11 +80,8 @@ func TestPlan_SkipsWhenAlreadyApplied(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Pre-seed with marker present.
-	existing := map[string]interface{}{
-		"someUserKey": "value",
-		metaKey:       metaValue,
-	}
+	existing := overlayForAgent(domain.AgentClaudeCode)
+	existing["someUserKey"], existing[metaKey] = "value", metaValue
 	data, _ := json.MarshalIndent(existing, "", "  ")
 	if err := os.WriteFile(filepath.Join(settingsDir, "settings.json"), data, 0644); err != nil {
 		t.Fatal(err)
@@ -151,11 +150,11 @@ func TestApply_ClaudeMergesIntoExistingSettings(t *testing.T) {
 	if !ok {
 		t.Fatal("expected 'permissions' key with object value")
 	}
-	deny, _ := toStringSlice(perms["deny"])
+	deny, _ := perms["deny"].([]any)
 	if len(deny) == 0 {
 		t.Error("expected deny entries in permissions block")
 	}
-	ask, _ := toStringSlice(perms["ask"])
+	ask, _ := perms["ask"].([]any)
 	if len(ask) == 0 {
 		t.Error("expected ask entries in permissions block")
 	}
@@ -289,7 +288,7 @@ func TestApply_DoesNotOverwriteUserPermissions(t *testing.T) {
 		t.Fatal("expected permissions block")
 	}
 
-	deny, _ := toStringSlice(perms["deny"])
+	deny, _ := perms["deny"].([]any)
 	hasUser := false
 	for _, d := range deny {
 		if d == "Read(./custom-secret)" {
@@ -321,22 +320,24 @@ func TestVerify_DetectsManaged(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// File with marker present.
-	existing := map[string]interface{}{metaKey: metaValue}
-	data, _ := json.MarshalIndent(existing, "", "  ")
-	if err := os.WriteFile(filepath.Join(settingsDir, "settings.json"), data, 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	results, err := New().Verify(claude.New(), "", projectDir)
-	if err != nil {
-		t.Fatalf("Verify() error: %v", err)
-	}
-	if len(results) == 0 {
-		t.Fatal("expected verify results")
-	}
-	if !results[0].Passed {
-		t.Errorf("expected Passed=true, got false: %s", results[0].Message)
+	existing := overlayForAgent(domain.AgentClaudeCode)
+	existing[metaKey] = metaValue
+	for _, missing := range []string{"", "Read(**/secrets/**)"} {
+		if missing != "" {
+			rules := existing["permissions"].(map[string]any)
+			rules["deny"] = slices.DeleteFunc(rules["deny"].([]any), func(r any) bool { return r == missing })
+		}
+		data, _ := json.MarshalIndent(existing, "", "  ")
+		if err := os.WriteFile(filepath.Join(settingsDir, "settings.json"), data, 0644); err != nil {
+			t.Fatal(err)
+		}
+		results, err := New().Verify(claude.New(), "", projectDir)
+		if err != nil || len(results) != 1 {
+			t.Fatalf("Verify() = %+v, %v, want one result", results, err)
+		}
+		if r := results[0]; r.Passed != (missing == "") || !strings.Contains(r.Message, missing) {
+			t.Errorf("without rule %q: %+v", missing, r)
+		}
 	}
 }
 
@@ -398,7 +399,7 @@ func TestStrip_RemovesPermissionsBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := Strip(settingsFile, domain.AgentClaudeCode); err != nil {
+	if err := Strip("", settingsFile, domain.AgentClaudeCode); err != nil {
 		t.Fatalf("Strip() error: %v", err)
 	}
 
@@ -557,5 +558,59 @@ func TestApplyThenStrip_C_2_AC_4_OpenCodeUserRuleInOverlaySectionSurvives(t *tes
 	want := map[string]any{"permission": map[string]any{"bash": map[string]any{"rm -rf *": "deny"}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("strip after apply must keep the user's permission rules\n got: %v\nwant: %v", got, want)
+	}
+}
+
+func TestWeakens(t *testing.T) {
+	type rules = map[string]any
+	for name, tt := range map[string]struct {
+		section          string
+		rules, bash, own any
+		want             bool
+	}{
+		"allow after a deny of the user":          {"shell", rules{"git *": "allow"}, rules{"git *": "allow", "git push*": "deny"}, rules{"git *": "allow"}, true},
+		"ask after a deny of the user":            {"shell", rules{"git push --force*": "ask"}, rules{"git push*": "deny"}, nil, true},
+		"allow for everything":                    {"shell", "allow", rules{"git push*": "deny"}, nil, true},
+		"nothing in common":                       {"shell", rules{"ls *": "allow"}, rules{"git push*": "deny"}, nil, false},
+		"a deny that SquadAI set itself":          {"shell", rules{"git *": "allow"}, rules{"git push*": "deny"}, rules{"git push*": "deny"}, false},
+		"another tool":                            {"webfetch", "allow", rules{"git push*": "deny"}, nil, false},
+		"its own deny, which bash also has":       {"shell", rules{"git *": "allow", "rm *": "deny"}, rules{"git push*": "deny", "rm *": "deny", "rm x*": "allow"}, nil, true},
+		"its own deny, which bash would override": {"shell", rules{"git push -f*": "ask", "ls*": "deny"}, rules{"git push*": "deny", "ls*": "allow"}, rules{"ls*": "allow"}, false},
+	} {
+		if got := Weakens(tt.section, tt.rules, "bash", tt.bash, tt.own); got != tt.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+func TestLifts(t *testing.T) {
+	for name, tt := range map[string]struct {
+		before, after, own string
+		want               bool
+	}{
+		"weaker behind it":        {`{"bash":{"git *":"deny"}}`, `{"bash":{"git *":"deny","git log*":"allow"}}`, `{}`, true},
+		"weaker ahead of it":      {`{"bash":{"git *":"deny"}}`, `{"bash":{"git log*":"allow","git *":"deny"}}`, `{}`, false},
+		"under the other name":    {`{"bash":{"git *":"deny"}}`, `{"bash":{"git *":"deny"},"shell":"ask"}`, `{}`, true},
+		"a rule for every tool":   {`{"*":"ask"}`, `{"*":"ask","webfetch":"allow"}`, `{}`, true},
+		"another tool":            {`{"bash":"deny"}`, `{"bash":"deny","webfetch":"allow"}`, `{}`, false},
+		"other commands":          {`{"bash":{"git *":"deny"}}`, `{"bash":{"git *":"deny","ls":"allow"}}`, `{}`, false},
+		"a rule that is not mine": {`{"bash":{"git *":"deny"}}`, `{"bash":{"git *":"deny","git log*":"allow"}}`, `{"bash":{"git *":"deny"}}`, false},
+		"lost before":             {`{"bash":{"git *":"deny","git log*":"allow"}}`, `{"bash":{"git *":"deny","git log*":"allow","ls":"allow"}}`, `{}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			read := func(text string) (any, *fileutil.KeyOrder) {
+				doc, err := fileutil.DecodeJSONObject([]byte(text))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return doc, fileutil.ReadKeyOrder([]byte(text))
+			}
+			before, order := read(tt.before)
+			after, next := read(tt.after)
+			own, _ := read(tt.own)
+			if got := Lifts(before, order, after, next, []any{own}); got != tt.want {
+				t.Errorf("Lifts = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

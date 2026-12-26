@@ -90,7 +90,7 @@ func TestStaleCleanup_DisabledCodex_KeepsUserConfigTOMLAndStripsSquadAITables(t 
 	configPath := cx.SettingsPath(home)
 
 	userPart := "model = \"o3\"\napproval_policy = \"on-request\"\n\n[profiles.work]\nmodel = \"gpt-5\"\n"
-	squadBlock := "[mcp_servers.context7]\ncommand = \"npx\"\nargs = [\"-y\", \"@upstash/context7-mcp\"]"
+	squadBlock := "[mcp_servers.context7]\ncommand = \"npx\"\nargs = [\"-y\", \"@upstash/context7-mcp@4.3.0\"]"
 	writeFile(t, configPath, marker.InjectHashSection(userPart, "mcp", squadBlock))
 
 	actions := planAndApply(t, cleanupCfg(map[string]bool{"codex": false}), []domain.Adapter{cx}, home, project)

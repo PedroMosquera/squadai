@@ -34,6 +34,10 @@ import (
 // construction-time knobs.
 type Options struct {
 	SetClaudeDefaultAgent bool
+	// Servers, when not nil, replaces the servers that a profile left in the
+	// config, for the MCP files alone. EverySkill does the same for skills.
+	Servers    map[string]domain.MCPServerDef
+	EverySkill bool
 }
 
 // Set holds every component installer + copilot manager. Fields are nil when
@@ -120,9 +124,11 @@ func Build(cfg *domain.MergedConfig, projectDir string, opts Options) (*Set, err
 		// When a context profile declares an MCP filter (even an empty one),
 		// the installer must prune previously managed servers that were
 		// filtered out — including down to an empty set.
-		s.MCP = mcp.New(cfg.MCP, mcp.Options{
-			PruneWhenEmpty: profile != nil && profile.MCPServers != nil,
-		})
+		servers, filtered := cfg.MCP, profile != nil && profile.MCPServers != nil
+		if opts.Servers != nil {
+			servers, filtered = opts.Servers, false
+		}
+		s.MCP = mcp.New(servers, mcp.Options{PruneWhenEmpty: filtered})
 	}
 
 	if agentsCfg, ok := cfg.Components[string(domain.ComponentAgents)]; ok && agentsCfg.Enabled {
@@ -132,7 +138,7 @@ func Build(cfg *domain.MergedConfig, projectDir string, opts Options) (*Set, err
 
 	if skillsCfg, ok := cfg.Components[string(domain.ComponentSkills)]; ok && skillsCfg.Enabled {
 		skillOpts := skills.Options{}
-		if profile != nil {
+		if profile != nil && !opts.EverySkill {
 			skillOpts.Scopes = profile.SkillScopes
 		}
 		s.Skills = skills.New(cfg.Skills, cfg, projectDir, skillOpts)

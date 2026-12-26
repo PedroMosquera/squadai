@@ -1,0 +1,688 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/PedroMosquera/squadai/internal/components/permissions"
+	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/fileutil"
+)
+
+func setClaudeAdapter(t *testing.T, project, field string, value any) {
+	t.Helper()
+	editProjectConfig(t, project, func(cfg map[string]any) {
+		cfg["components"].(map[string]any)["settings"] = map[string]any{"enabled": true}
+		cfg["adapters"].(map[string]any)["claude-code"].(map[string]any)[field] = value
+	})
+}
+
+func claudeDoc(t *testing.T, project string) map[string]any {
+	t.Helper()
+	doc, _ := readExact(t, filepath.Join(project, ".claude", "settings.json")).(map[string]any)
+	return doc
+}
+
+func editClaudeDoc(t *testing.T, project string, edit func(doc map[string]any)) {
+	t.Helper()
+	doc := claudeDoc(t, project)
+	edit(doc)
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeUserFile(t, filepath.Join(project, ".claude", "settings.json"), string(data))
+}
+
+func TestSettings_ShareAKeyWithOtherComponents(t *testing.T) {
+	declare := func(env, allow string) map[string]any {
+		return map[string]any{"env": map[string]any{env: "1"}, "permissions": map[string]any{"allow": []any{allow}}}
+	}
+	for name, first := range map[string]func(t *testing.T, project string){
+		"together": func(*testing.T, string) {},
+		"settings last": func(t *testing.T, project string) {
+			setAgentTeams(t, project, true)
+			mustRun(t, runApply, "--no-review")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := setupHooksProject(t, nil)
+			first(t, project)
+			settled := func(env, allow string, teams bool) {
+				t.Helper()
+				setAgentTeams(t, project, teams)
+				setClaudeAdapter(t, project, "settings", declare(env, allow))
+				mustRun(t, runApply, "--no-review")
+				mustRun(t, runVerify)
+				for _, a := range planActions(t) {
+					if a.Action != domain.ActionSkip && strings.HasSuffix(a.TargetPath, "settings.json") {
+						t.Errorf("%s, %s, teams %v: still planned after apply: %s %s", env, allow, teams, a.Component, a.Action)
+					}
+				}
+				doc := claudeDoc(t, project)
+				want := map[string]any{env: "1"}
+				if teams {
+					want[agentTeamsVar] = "1"
+				}
+				if !reflect.DeepEqual(doc["env"], any(want)) {
+					t.Errorf("env = %v, want %v", doc["env"], want)
+				}
+				permissions, _ := doc["permissions"].(map[string]any)
+				deny, _ := permissions["deny"].([]any)
+				if !reflect.DeepEqual(permissions["allow"], []any{allow}) || len(deny) == 0 {
+					t.Errorf("permissions = %v, want %q allowed and SquadAI's deny rules", permissions, allow)
+				}
+			}
+			settled("FOO", "Read(a)", true)
+			settled("BAR", "Read(b)", true)
+			settled("BAR", "Read(b)", false)
+			settled("BAR", "Read(b)", true)
+
+			mustRun(t, runRemove, "--force")
+			if data, err := os.ReadFile(filepath.Join(project, ".claude", "settings.json")); !os.IsNotExist(err) {
+				t.Errorf("remove left %s, %v", data, err)
+			}
+		})
+	}
+}
+
+func TestSettings_RecordOfAnOlderVersionStaysWholeWithAgentTeams(t *testing.T) {
+	project := setupHooksProject(t, map[string]string{filepath.Join(".claude", "settings.json"): `{"env":{"FOO":"1"}}`})
+	writeUserFile(t, filepath.Join(project, ".squadai", "managed.json"), `{"managed_files":{".claude/settings.json":{"managed_keys":["env"]}}}`)
+	setAgentTeams(t, project, true)
+	for _, name := range []string{"FOO", "BAR"} {
+		setClaudeAdapter(t, project, "settings", map[string]any{"env": map[string]any{name: "1"}})
+		mustRun(t, runApply, "--no-review")
+		mustRun(t, runVerify)
+		if got, want := claudeDoc(t, project)["env"], any(map[string]any{name: "1", agentTeamsVar: "1"}); !reflect.DeepEqual(got, want) {
+			t.Errorf("env = %v, want %v", got, want)
+		}
+	}
+}
+
+func TestSettings_ValueReplacedWithConsentFollowsTheSetup(t *testing.T) {
+	project := setupHooksProject(t, map[string]string{filepath.Join(".claude", "settings.json"): `{"env":{"MY":"x","FOO":"mine"},"model":"m"}`})
+	setAgentTeams(t, project, true)
+	mustRun(t, runApply, "--no-review")
+	setClaudeAdapter(t, project, "settings", map[string]any{"env": map[string]any{"FOO": "1"}})
+	mustRun(t, runApply, "--no-review")
+	if got := claudeDoc(t, project)["env"].(map[string]any)["FOO"]; got != "mine" {
+		t.Errorf("without consent, FOO = %v", got)
+	}
+	if said := mustRun(t, runApply, "--no-review", "--overwrite-unmanaged"); strings.Contains(said, "keeps your own") {
+		t.Errorf("says that it kept what it replaced:\n%s", said)
+	}
+	if got := claudeDoc(t, project)["env"].(map[string]any)["FOO"]; got != "1" {
+		t.Errorf("with consent, FOO = %v", got)
+	}
+	setClaudeAdapter(t, project, "settings", map[string]any{"env": map[string]any{"BAR": "1"}})
+	mustRun(t, runApply, "--no-review")
+	mustRun(t, runVerify)
+	if got, want := claudeDoc(t, project)["env"], any(map[string]any{"MY": "x", "BAR": "1", agentTeamsVar: "1"}); !reflect.DeepEqual(got, want) {
+		t.Errorf("env = %v, want %v", got, want)
+	}
+	mustRun(t, runRemove, "--force")
+	if got, want := claudeDoc(t, project), (map[string]any{"model": "m", "env": map[string]any{"MY": "x"}}); !reflect.DeepEqual(got, want) {
+		t.Errorf("after remove the file holds %v, want %v", got, want)
+	}
+}
+
+func TestAgentTeamsEnv_ValueTheUserChangedLaterStays(t *testing.T) {
+	setups := map[string]func(t *testing.T, project string){
+		"agent teams alone": func(*testing.T, string) {},
+		"settings declare env too": func(t *testing.T, project string) {
+			setClaudeAdapter(t, project, "settings", map[string]any{"env": map[string]any{"FOO": "1"}})
+		},
+	}
+	ways := map[string]func(t *testing.T, project string){
+		"remove": func(t *testing.T, _ string) { mustRun(t, runRemove, "--force") },
+		"Claude Code switched off": func(t *testing.T, project string) {
+			setClaudeAdapter(t, project, "enabled", false)
+			mustRun(t, runApply, "--no-review")
+		},
+		"agent teams switched off": func(t *testing.T, project string) {
+			setAgentTeams(t, project, false)
+			mustRun(t, runApply, "--no-review")
+		},
+		"another apply": func(t *testing.T, _ string) { mustRun(t, runApply, "--no-review"); mustRun(t, runVerify) },
+	}
+	for setup, prepare := range setups {
+		for way, out := range ways {
+			t.Run(setup+", "+way, func(t *testing.T) {
+				project := setupHooksProject(t, nil)
+				prepare(t, project)
+				setAgentTeams(t, project, true)
+				mustRun(t, runApply, "--no-review")
+				editClaudeDoc(t, project, func(doc map[string]any) { doc["env"].(map[string]any)[agentTeamsVar] = "0" })
+
+				out(t, project)
+				env, _ := claudeDoc(t, project)["env"].(map[string]any)
+				if env[agentTeamsVar] != "0" {
+					t.Errorf("env = %v, want the user's 0", env)
+				}
+				if _, declared := env["FOO"]; declared && (way == "remove" || way == "Claude Code switched off") {
+					t.Errorf("env = %v still has what the setup declared", env)
+				}
+			})
+		}
+	}
+}
+
+func TestPermissions_OfAnotherShapeStayAndAreNamed(t *testing.T) {
+	for value, reason := range map[string]string{
+		`{"deny":"Bash(rm *)"}`:                   `"deny" under "permissions" is not a list`,
+		`{"deny":{"Bash":"rm *"},"allow":["x"]}`:  `"deny" under "permissions" is not a list`,
+		`{"deny":["Read(mine)"],"ask":"Bash(x)"}`: `"ask" under "permissions" is not a list`,
+		`["Bash(rm *)"]`:                          `"permissions" is not an object`,
+	} {
+		t.Run(value, func(t *testing.T) {
+			rel := filepath.Join(".claude", "settings.json")
+			user := `{"permissions":` + value + `}`
+			project := setupHooksProject(t, map[string]string{rel: user})
+			setAgentTeams(t, project, true)
+			want := parseExactJSON(t, value)
+			for _, when := range []string{"after apply", "after a second apply"} {
+				said := mustRun(t, runApply, "--no-review")
+				if note := "Note: left " + filepath.Join(project, rel) + " as it is: " + reason; strings.Count(said, note) != 1 {
+					t.Errorf("%s: want one line with %q:\n%s", when, note, said)
+				}
+				doc := claudeDoc(t, project)
+				if !reflect.DeepEqual(doc["permissions"], want) {
+					t.Errorf("%s: permissions = %v, want %v", when, doc["permissions"], want)
+				}
+				if env, _ := doc["env"].(map[string]any); env[agentTeamsVar] != "1" {
+					t.Errorf("%s: the rest of the file was not set up: %v", when, doc)
+				}
+			}
+			mustRun(t, runVerify)
+			mustRun(t, runRemove, "--force")
+			if now := claudeDoc(t, project); !reflect.DeepEqual(any(now), parseExactJSON(t, user)) {
+				t.Errorf("after remove the file holds %v, was %s", now, user)
+			}
+		})
+	}
+}
+
+func TestSettings_DeclaredStartAgentReplacesTheOneOfSquadAI(t *testing.T) {
+	project := setupHooksProject(t, nil)
+	editProjectConfig(t, project, func(cfg map[string]any) {
+		cfg["claude"] = map[string]any{"start_with_orchestrator": true}
+	})
+	mustRun(t, runApply, "--no-review")
+	if got := claudeDoc(t, project)["agent"]; got != "orchestrator" {
+		t.Fatalf("precondition: agent = %v", got)
+	}
+	setClaudeAdapter(t, project, "settings", map[string]any{"agent": "mine"})
+	mustRun(t, runApply, "--no-review")
+	if got := claudeDoc(t, project)["agent"]; got != "mine" {
+		t.Errorf("agent = %v, want the declared one", got)
+	}
+}
+
+func TestPermissions_OwnAskGivesWayToADeclaredDenyAndComesBack(t *testing.T) {
+	project := setUpTDD(t)
+	declare := func(permission map[string]any) {
+		editProjectConfig(t, project, func(cfg map[string]any) {
+			object(cfg, "components")["settings"] = map[string]any{"enabled": true}
+			object(object(cfg, "adapters"), "opencode")["settings"] = map[string]any{"permission": permission}
+		})
+		mustRun(t, runApply, "--no-review")
+	}
+	rules := func() any {
+		return object(jsonObject(t, filepath.Join(project, "opencode.json")), "permission")["bash"]
+	}
+	for name, declared := range map[string]map[string]any{
+		"word":    {"bash": "deny", "webfetch": "ask"},
+		"section": {"bash": map[string]any{"*": "deny", "ls": "allow"}},
+		"command": {"bash": map[string]any{"sudo *": "deny"}},
+		"all":     {"*": "deny"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			declare(declared)
+			if bash, _ := rules().(map[string]any); bash["sudo rm*"] != nil {
+				t.Errorf("the ask of SquadAI weakens the declared deny: %v", bash)
+			}
+			passesEveryVerify(t)
+			declare(map[string]any{"webfetch": "ask"})
+			if bash, _ := rules().(map[string]any); bash["sudo rm*"] != "ask" {
+				t.Errorf("the rules of SquadAI are not back: %v", rules())
+			}
+			passesEveryVerify(t)
+		})
+	}
+	for name, declared := range map[string]map[string]any{
+		"allow":                     {"bash": "allow"},
+		"deny with a section apart": {"*": "deny", "bash": map[string]any{"*": "ask"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			declare(declared)
+			if bash, _ := rules().(map[string]any); bash["*"] == nil || bash["sudo rm*"] != "ask" {
+				t.Errorf("the ask of SquadAI must stay: %v", rules())
+			}
+			passesEveryVerify(t)
+		})
+	}
+}
+
+func TestPermissions_ADeclaredDenyCountsTheSameInAnOldAndANewProject(t *testing.T) {
+	for name, declared := range map[string]map[string]any{
+		"part of a command":        {"bash": map[string]any{"*prod*": "deny"}},
+		"middle of a command":      {"bash": map[string]any{"git * origin*": "deny", "git status": "allow"}},
+		"after an allow":           {"bash": map[string]any{"*": "allow", "*prod*": "deny"}},
+		"in every section":         {"*": map[string]any{"*prod*": "deny"}},
+		"under the new name bash":  {"shell": "deny"},
+		"both names, one a word":   {"bash": map[string]any{"git *": "ask", "rm *": "deny", "git push *": "ask"}, "shell": "allow"},
+		"the new name, a section":  {"shell": map[string]any{"git * origin*": "deny"}},
+		"an allow for one command": {"bash": map[string]any{"sudo rm x*": "allow"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rules := func(existing bool) string {
+				newMachineWithEveryTool(t)
+				project := t.TempDir()
+				t.Chdir(project)
+				if err := RunInit([]string{"--methodology=tdd", everyTool, "--json"}, &bytes.Buffer{}); err != nil {
+					t.Fatal(err)
+				}
+				if existing {
+					mustRun(t, runApply, "--no-review")
+				}
+				editProjectConfig(t, project, func(cfg map[string]any) {
+					object(cfg, "components")["settings"] = map[string]any{"enabled": true}
+					object(object(cfg, "adapters"), "opencode")["settings"] = map[string]any{"permission": declared}
+				})
+				mustRun(t, runApply, "--no-review")
+				passesEveryVerify(t)
+				path := filepath.Join(project, "opencode.json")
+				settled := readFile(t, path)
+				if mustRun(t, runApply, "--no-review"); readFile(t, path) != settled {
+					t.Errorf("a second apply changes\n%s\nto\n%s", settled, readFile(t, path))
+				}
+				return openCodeEffects(t, path)
+			}
+			first, later := rules(false), rules(true)
+			if first != later || !strings.Contains(later, "deny") && !strings.Contains(later, "sudo rm x: allow") {
+				t.Errorf("a new project:\n%s\none that SquadAI set up before:\n%s", first, later)
+			}
+		})
+	}
+}
+
+// openCodeEffects lists what the rules at path say to some commands. OpenCode
+// applies the last match, and version 2 reads bash as shell.
+func openCodeEffects(t *testing.T, path string) string {
+	t.Helper()
+	order, rules := fileutil.ReadKeyOrder([]byte(readFile(t, path))).Child("permission"), object(jsonObject(t, path), "permission")
+	var out strings.Builder
+	for _, tool := range []string{"bash", "shell"} {
+		for _, command := range []string{"ls", "ls prod", "sudo rm prod", "sudo rm x", "git push -f origin", "git push --force prod", "dd if=x", "rm x"} {
+			effect := "none"
+			for _, name := range order.Keys() {
+				if name != "*" && name != tool && (tool != "shell" || name != "bash") {
+					continue
+				}
+				if word, isWord := rules[name].(string); isWord {
+					effect = word
+				}
+				for _, glob := range order.Child(name).Keys() {
+					if permissions.Covers(glob, command) {
+						effect = fmt.Sprint(object(rules, name)[glob])
+					}
+				}
+			}
+			fmt.Fprintf(&out, "%s %s: %s\n", tool, command, effect)
+		}
+	}
+	return out.String()
+}
+
+func TestPermissions_AnAskOfTheUserStaysAfterOneOfSquadAIGaveWay(t *testing.T) {
+	project := setUpTDD(t)
+	editProjectConfig(t, project, func(cfg map[string]any) {
+		object(cfg, "components")["settings"] = map[string]any{"enabled": true}
+		object(object(cfg, "adapters"), "opencode")["settings"] = map[string]any{"permission": map[string]any{"bash": map[string]any{"*": "deny"}}}
+	})
+	mustRun(t, runApply, "--no-review")
+	path := filepath.Join(project, "opencode.json")
+	writeUserFile(t, path, strings.Replace(readFile(t, path), `"*": "deny"`, `"*": "deny", "sudo rm*": "ask"`, 1))
+	mustRun(t, runApply, "--no-review")
+	if bash := object(jsonObject(t, path), "permission")["bash"].(map[string]any); bash["sudo rm*"] != "ask" {
+		t.Errorf("the rule of the user is gone: %v", bash)
+	}
+	passesEveryVerify(t)
+}
+
+func declareForOpenCode(t *testing.T, project string, permission map[string]any) {
+	t.Helper()
+	editProjectConfig(t, project, func(cfg map[string]any) {
+		object(cfg, "components")["settings"] = map[string]any{"enabled": true}
+		object(object(cfg, "adapters"), "opencode")["settings"] = map[string]any{"permission": permission}
+	})
+}
+
+func TestPermissions_EveryDeclaredDenyCountsInAProjectOfAnOlderVersion(t *testing.T) {
+	for _, version := range olderProjects {
+		t.Run(version, func(t *testing.T) {
+			newMachineWithEveryTool(t)
+			project := projectFrom(t, version)
+			t.Chdir(project)
+			path := filepath.Join(project, "opencode.json")
+			for _, glob := range []string{"git * origin*", "sudo *", "git * origin*", "sudo *"} {
+				declareForOpenCode(t, project, map[string]any{"bash": map[string]any{glob: "deny"}})
+				mustRun(t, runApply, "--no-review")
+				passesEveryVerify(t)
+				if effects := openCodeEffects(t, path); strings.Contains(effects, "sudo rm x: deny") != (glob == "sudo *") {
+					t.Errorf("with a deny for %q:\n%s", glob, effects)
+				}
+			}
+			mustRun(t, runRemove, "--force")
+			if body, err := os.ReadFile(path); err == nil && strings.Contains(string(body), "permission") {
+				t.Errorf("remove left rules of SquadAI:\n%s", body)
+			}
+		})
+	}
+}
+
+func TestPermissions_SwitchedOff_ADeclaredDenyKeepsTheOtherAsks(t *testing.T) {
+	project := setUpTDD(t)
+	editProjectConfig(t, project, func(cfg map[string]any) {
+		object(cfg, "components")["permissions"] = map[string]any{"enabled": false}
+	})
+	declareForOpenCode(t, project, map[string]any{"bash": map[string]any{"*prod*": "deny"}})
+	mustRun(t, runApply, "--no-review")
+	effects := openCodeEffects(t, filepath.Join(project, "opencode.json"))
+	for _, want := range []string{"bash sudo rm x: ask", "bash sudo rm prod: deny"} {
+		if !strings.Contains(effects, want) {
+			t.Errorf("want %q in\n%s", want, effects)
+		}
+	}
+}
+
+func TestRemove_WithADeclaredDenyThatWasNeverApplied_LeavesNoRule(t *testing.T) {
+	for _, flags := range [][]string{{"--force"}, {"--force", "--agent=opencode"}} {
+		t.Run(strings.Join(flags, " "), func(t *testing.T) {
+			project := setUpTDD(t)
+			declareForOpenCode(t, project, map[string]any{"bash": map[string]any{"*prod*": "deny", "dd *": "deny"}})
+			mustRun(t, runRemove, flags...)
+			if body, err := os.ReadFile(filepath.Join(project, "opencode.json")); err == nil && strings.Contains(string(body), "permission") {
+				t.Errorf("remove left rules of SquadAI:\n%s", body)
+			}
+		})
+	}
+}
+
+func TestPermissions_ADenyOfTheUserStaysWhenTheSetupAddsTheOtherName(t *testing.T) {
+	for name, declared := range map[string][2]map[string]any{
+		"a rule": {{"bash": map[string]any{"git *": "allow"}}, {"bash": map[string]any{"git *": "allow"}, "shell": map[string]any{"git *": "allow"}}},
+		"a word": {{"bash": "allow"}, {"bash": "allow", "shell": "allow"}},
+		"the same deny under both": {
+			{"bash": map[string]any{"git *": "allow", "*prod*": "deny"}},
+			{"bash": map[string]any{"git *": "allow", "*prod*": "deny"}, "shell": map[string]any{"git *": "allow", "*prod*": "deny"}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := setUpTDD(t)
+			path := filepath.Join(project, "opencode.json")
+			declareForOpenCode(t, project, declared[0])
+			mustRun(t, runApply, "--no-review")
+			editJSONRules(t, path, "git push*", "deny")
+			declareForOpenCode(t, project, declared[1])
+			mustRun(t, runApply, "--no-review")
+			effects := openCodeEffects(t, path)
+			for _, want := range []string{"bash git push -f origin: deny", "shell git push -f origin: deny", "shell sudo rm x: ask"} {
+				if !strings.Contains(effects, want) {
+					t.Errorf("want %q in\n%s", want, effects)
+				}
+			}
+			passesEveryVerify(t)
+		})
+	}
+}
+
+func TestPermissions_ADeclaredDenyCountsAfterABroadAllowOfTheUser(t *testing.T) {
+	project := setUpTDD(t)
+	path := filepath.Join(project, "opencode.json")
+	declareForOpenCode(t, project, map[string]any{"bash": map[string]any{"zip *": "ask"}})
+	mustRun(t, runApply, "--no-review")
+	editJSONRules(t, path, "sudo *", "allow")
+	declareForOpenCode(t, project, map[string]any{"bash": map[string]any{"zip *": "ask", "*prod*": "deny"}})
+	mustRun(t, runApply, "--no-review")
+	if effects := openCodeEffects(t, path); !strings.Contains(effects, "bash sudo rm prod: deny") {
+		t.Errorf("the declared deny does not count:\n%s", effects)
+	}
+	passesEveryVerify(t)
+}
+
+func TestPermissions_AFirstDeclaredRuleForAnotherToolIsNoConflict(t *testing.T) {
+	for name, tt := range map[string]struct {
+		mine, declared map[string]any
+		conflict       bool
+	}{
+		"another tool":          {map[string]any{"bash": map[string]any{"make *": "deny"}}, map[string]any{"webfetch": "ask"}, false},
+		"every tool of mine":    {map[string]any{"*": "deny"}, map[string]any{"webfetch": "ask"}, true},
+		"every tool of theirs":  {map[string]any{"bash": map[string]any{"make *": "deny"}}, map[string]any{"*": "allow"}, true},
+		"the other name for it": {map[string]any{"bash": map[string]any{"make *": "deny"}}, map[string]any{"shell": "allow"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := setUpTDD(t)
+			path := filepath.Join(project, "opencode.json")
+			addRules(t, path, tt.mine)
+			declareForOpenCode(t, project, tt.declared)
+			err := runApply([]string{"--no-review"}, &bytes.Buffer{})
+			if tt.conflict {
+				if err == nil {
+					t.Error("apply did not ask about the rules of the user")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			rules := object(jsonObject(t, path), "permission")
+			if rules["webfetch"] != "ask" || object(rules, "bash")["make *"] != "deny" {
+				t.Errorf("rules = %v", rules)
+			}
+			passesEveryVerify(t)
+		})
+	}
+}
+
+func TestPermissions_ARuleForOneToolIsNoConsentForAnother(t *testing.T) {
+	type rules = map[string]any
+	for name, before := range map[string]func(t *testing.T, project, path string){
+		"a rule of the user": func(t *testing.T, _, path string) { addRules(t, path, rules{"bash": rules{"ls*": "ask"}}) },
+		"a dropped rule after an upgrade": func(t *testing.T, project, _ string) {
+			declareForOpenCode(t, project, rules{"bash": rules{"ls*": "ask"}})
+			mustRun(t, runApply, "--no-review")
+			asRecordedBy0_11(t, project, "opencode.json")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := setUpTDD(t)
+			path := filepath.Join(project, "opencode.json")
+			mustRun(t, runApply, "--no-review")
+			before(t, project, path)
+			declareForOpenCode(t, project, rules{"webfetch": "ask"})
+			mustRun(t, runApply, "--no-review")
+			declareForOpenCode(t, project, rules{"webfetch": "ask", "bash": rules{"*": "deny"}})
+			if err := runApply([]string{"--no-review"}, &bytes.Buffer{}); err == nil {
+				t.Errorf("apply did not say that an ask stands against the new deny:\n%s", openCodeEffects(t, path))
+			}
+		})
+	}
+}
+
+func TestPermissions_AConsentLeavesNoAskOut(t *testing.T) {
+	project := setUpTDD(t)
+	path := filepath.Join(project, "opencode.json")
+	writeUserFile(t, path, `{"permission": {"bash": {"git *": "deny"}}}`)
+	mustRun(t, runApply, "--no-review")
+	declareForOpenCode(t, project, map[string]any{"bash": map[string]any{"git *": "allow"}})
+	mustRun(t, runApply, "--no-review", "--overwrite-unmanaged")
+	if effects := openCodeEffects(t, path); !strings.Contains(effects, "bash git push -f origin: ask") {
+		t.Errorf("the asks of SquadAI are missing:\n%s", effects)
+	}
+	passesEveryVerify(t)
+}
+
+func TestPermissions_ALaterAllowDoesNotLiftAnAskOfTheUser(t *testing.T) {
+	type rules = map[string]any
+	project := setUpTDD(t)
+	path := filepath.Join(project, "opencode.json")
+	writeUserFile(t, path, `{"permission": {"bash": {"*": "allow", "ls*": "ask", "cat *": "allow"}}}`)
+	declareForOpenCode(t, project, rules{"bash": rules{"*": "allow", "cat *": "allow"}})
+	mustRun(t, runApply, "--no-review")
+	declareForOpenCode(t, project, rules{"bash": rules{"*": "allow", "cat *": "allow", "ls prod*": "allow"}})
+	mustRun(t, runApply, "--no-review", "--overwrite-unmanaged")
+	if effects := openCodeEffects(t, path); !strings.Contains(effects, "bash ls prod: ask") {
+		t.Errorf("the ask of the user is lifted:\n%s", effects)
+	}
+	passesEveryVerify(t)
+}
+
+func TestPermissions_AsksWhenASectionThatGrowsLiftsADenyOfTheUser(t *testing.T) {
+	type rules = map[string]any
+	for _, effect := range []string{"allow", "ask"} {
+		t.Run(effect, func(t *testing.T) {
+			project := setUpTDD(t)
+			path := filepath.Join(project, "opencode.json")
+			declareForOpenCode(t, project, rules{"bash": rules{"git *": "allow"}, "shell": rules{"ls *": "allow"}})
+			mustRun(t, runApply, "--no-review")
+			editJSONRules(t, path, "zip*", "deny")
+			mustRun(t, runApply, "--no-review")
+			before := readFile(t, path)
+			declareForOpenCode(t, project, rules{"bash": rules{"git *": "allow"}, "shell": rules{"ls *": "allow", "zip *": effect}})
+			if err := runApply([]string{"--no-review"}, &bytes.Buffer{}); err == nil || readFile(t, path) != before {
+				t.Errorf("err = %v, want a stop because the deny of the user would lose:\n%s", err, readFile(t, path))
+			}
+			mustRun(t, runApply, "--no-review", "--overwrite-unmanaged")
+			mustRun(t, runApply, "--no-review")
+			passesEveryVerify(t)
+			if got := object(jsonObject(t, path), "permission"); object(got, "bash")["zip*"] != "deny" || object(got, "shell")["zip *"] != effect {
+				t.Errorf("after the consent the rules are %v", got)
+			}
+		})
+	}
+}
+
+func TestPermissions_AsksWhenARoleWouldLoseADenyOfTheUser(t *testing.T) {
+	type rules = map[string]any
+	project := setUpTDD(t)
+	path := filepath.Join(project, "opencode.json")
+	declare := func(shell rules) {
+		editProjectConfig(t, project, func(cfg map[string]any) {
+			object(cfg, "components")["settings"] = rules{"enabled": true}
+			object(object(cfg, "adapters"), "opencode")["settings"] = rules{"agent": rules{"build": rules{"permission": rules{"bash": rules{"git *": "allow"}, "shell": shell}}}}
+		})
+	}
+	declare(rules{"ls *": "allow"})
+	mustRun(t, runApply, "--no-review")
+	writeUserFile(t, path, strings.Replace(readFile(t, path), `"git *": "allow"`, `"git *": "allow", "zip*": "deny"`, 1))
+	mustRun(t, runApply, "--no-review")
+	before := readFile(t, path)
+	declare(rules{"ls *": "allow", "zip *": "allow"})
+	if err := runApply([]string{"--no-review"}, &bytes.Buffer{}); err == nil || readFile(t, path) != before {
+		t.Errorf("err = %v, want a stop because the deny of the user would lose:\n%s", err, readFile(t, path))
+	}
+	mustRun(t, runApply, "--no-review", "--overwrite-unmanaged")
+	mustRun(t, runApply, "--no-review")
+	passesEveryVerify(t)
+}
+
+func TestPermissions_ASectionThatWouldLoseAnAskIsNotPutFirst(t *testing.T) {
+	type rules = map[string]any
+	project := setUpTDD(t)
+	path := filepath.Join(project, "opencode.json")
+	declareForOpenCode(t, project, rules{"bash": rules{"ls*": "allow"}})
+	mustRun(t, runApply, "--no-review")
+	editJSONRules(t, path, "zip*", "deny")
+	declareForOpenCode(t, project, rules{"bash": rules{"ls*": "allow"}, "shell": "ask"})
+	if err := runApply([]string{"--no-review"}, &bytes.Buffer{}); err == nil {
+		t.Errorf("apply did not ask, although no order keeps both the declared ask and the deny of the user:\n%s", openCodeEffects(t, path))
+	}
+	mustRun(t, runApply, "--no-review", "--overwrite-unmanaged")
+	if effects := openCodeEffects(t, path); !strings.Contains(effects, "shell ls: ask") {
+		t.Errorf("the declared ask does not count:\n%s", effects)
+	}
+	passesEveryVerify(t)
+}
+
+// addRules adds rules to the OpenCode file at path. Sections and rules sort by name.
+func addRules(t *testing.T, path string, rules map[string]any) {
+	t.Helper()
+	doc := jsonObject(t, path)
+	for section, rule := range rules {
+		if globs, isMap := rule.(map[string]any); isMap {
+			maps.Copy(object(object(doc, "permission"), section), globs)
+		} else {
+			object(doc, "permission")[section] = rule
+		}
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeUserFile(t, path, string(data))
+}
+
+func TestPermissions_RulesDeclaredOneAfterTheOtherCountAsInANewProject(t *testing.T) {
+	type rules = map[string]any
+	for name, tt := range map[string]struct {
+		mine  rules
+		steps []rules
+	}{
+		"a deny after an allow":  {nil, []rules{{"bash": rules{"ls*": "allow"}}, {"bash": rules{"ls*": "allow", "*prod*": "deny"}}}},
+		"both names after shell": {nil, []rules{{"shell": "ask"}, {"bash": rules{"*prod*": "ask", "sudo *": "deny", "*": "allow"}, "shell": "deny"}}},
+		"an ask after its deny": {rules{"bash": rules{"zip *": "allow", "* origin": "allow"}}, []rules{
+			{"bash": rules{"git push *": "ask"}},
+			{"bash": rules{"git push *": "deny", "*prod*": "deny", "git *": "ask"}},
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			effects := func(steps ...rules) string {
+				project := setUpTDD(t)
+				path := filepath.Join(project, "opencode.json")
+				for i, declared := range steps {
+					declareForOpenCode(t, project, declared)
+					mustRun(t, runApply, "--no-review")
+					if i == 0 && len(steps) > 1 && tt.mine != nil {
+						addRules(t, path, tt.mine)
+					}
+				}
+				passesEveryVerify(t)
+				return openCodeEffects(t, path)
+			}
+			first, later := effects(tt.steps[len(tt.steps)-1]), effects(tt.steps...)
+			if tt.mine != nil {
+				for _, want := range []string{"bash git push -f origin: deny", "shell git push --force prod: deny"} {
+					if !strings.Contains(later, want) {
+						t.Errorf("want %q in\n%s", want, later)
+					}
+				}
+			} else if first != later {
+				t.Errorf("a new project:\n%s\none that had other rules before:\n%s", first, later)
+			}
+		})
+	}
+}
+
+// editJSONRules adds a rule for bash behind the others in the OpenCode file at path.
+func editJSONRules(t *testing.T, path, glob, effect string) {
+	t.Helper()
+	order, doc := fileutil.ReadKeyOrder([]byte(readFile(t, path))), jsonObject(t, path)
+	bash := object(object(doc, "permission"), "bash")
+	bash[glob] = effect
+	at := order.Child("permission").Child("bash")
+	at.Insert(len(at.Keys()), glob)
+	text, err := order.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeUserFile(t, path, string(text))
+}

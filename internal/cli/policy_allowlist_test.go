@@ -21,7 +21,7 @@ func writePolicyFile(t *testing.T, project string, pol *domain.PolicyConfig) {
 	if err := os.MkdirAll(filepath.Join(project, config.ProjectConfigDir), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := config.WriteJSON(config.PolicyConfigPath(project), pol); err != nil {
+	if err := config.WriteJSON(project, config.PolicyConfigPath(project), pol); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -31,7 +31,7 @@ func writeProjectFile(t *testing.T, project string, proj *domain.ProjectConfig) 
 	if err := os.MkdirAll(filepath.Join(project, config.ProjectConfigDir), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), proj); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), proj); err != nil {
 		t.Fatal(err)
 	}
 }

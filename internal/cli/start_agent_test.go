@@ -48,8 +48,8 @@ func TestStartAgent_IsSavedAppliedAndTakenAwayAgain(t *testing.T) {
 	if got := ClaudeStartAgent(dir); got != "orchestrator" {
 		t.Fatalf("start agent = %q after apply", got)
 	}
-	if pending, _, err := PendingFiles(os.Getenv("HOME"), dir); err != nil || len(pending) > 0 {
-		t.Errorf("a second apply still wants to write %v (%v)", pending, err)
+	if files, err := PlanFiles(os.Getenv("HOME"), dir); err != nil || len(files.Pending) > 0 {
+		t.Errorf("a second apply still wants to write %v (%v)", files.Pending, err)
 	}
 
 	runOK(t, removeCmd, "--force")

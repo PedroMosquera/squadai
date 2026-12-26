@@ -1,14 +1,18 @@
 package pipeline
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/PedroMosquera/squadai/internal/backup"
 	"github.com/PedroMosquera/squadai/internal/cleanup"
+	"github.com/PedroMosquera/squadai/internal/codexconfig"
 	"github.com/PedroMosquera/squadai/internal/components/copilot"
 	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
 )
 
@@ -21,6 +25,7 @@ type Executor struct {
 	backupStore    *backup.Store // nil = no backup/rollback
 	sink           EventSink     // progress event sink; defaults to NopSink
 	policy         domain.ApplyPolicy
+	ctx            context.Context
 }
 
 // New returns an Executor configured with component installers and copilot manager.
@@ -39,6 +44,7 @@ func New(
 		copilotCfg:     copilotCfg,
 		backupStore:    backupStore,
 		sink:           NopSink{},
+		ctx:            context.Background(),
 	}
 }
 
@@ -65,14 +71,15 @@ func (e *Executor) WithPolicy(p domain.ApplyPolicy) *Executor {
 //
 // When a backup store is configured:
 //   - All target files are snapshotted before any mutations.
-//   - On first failure, remaining actions are marked as rolled_back and
-//     all files are restored from the snapshot.
+//   - On first failure, or when the context is canceled, remaining actions
+//     are marked as rolled_back and all files are restored from the snapshot.
 //   - Returns an error only if backup creation or rollback itself fails.
 //
 // When no backup store is configured (legacy behavior):
 //   - All actions are attempted regardless of failures.
 //   - Individual failures are recorded in the report.
 func (e *Executor) Execute(plan []domain.PlannedAction) (*domain.ApplyReport, error) {
+	plan = cleanup.LeaveLinks(e.projectDir, plan)
 	report := &domain.ApplyReport{
 		Steps:   make([]domain.StepResult, 0, len(plan)),
 		Success: true,
@@ -91,10 +98,12 @@ func (e *Executor) Execute(plan []domain.PlannedAction) (*domain.ApplyReport, er
 	}
 
 	// Create backup if store is configured.
+	var newDirs []string
 	if e.backupStore != nil {
 		paths := e.collectTargetPaths(plan)
+		newDirs = missingDirs(paths)
 		if len(paths) > 0 {
-			manifest, err := e.backupStore.SnapshotFiles(paths, "apply")
+			manifest, err := e.backupStore.SnapshotFiles(e.projectDir, paths, "apply")
 			if err != nil {
 				e.sink.Send(Event{Type: EventPipelineDone, Total: total})
 				return nil, fmt.Errorf("%w: %v", domain.ErrBackupFailed, err)
@@ -117,7 +126,10 @@ loop:
 		ev.Type = EventStepStart
 		e.sink.Send(ev)
 
-		result := e.executeOne(action)
+		result := domain.StepResult{Action: action, Status: domain.StepFailed, Error: "interrupted before this step"}
+		if e.ctx.Err() == nil {
+			result = e.executeOne(action)
+		}
 		report.Steps = append(report.Steps, result)
 
 		switch {
@@ -145,6 +157,10 @@ loop:
 						e.sink.Send(Event{Type: EventPipelineDone, Total: total})
 						return report, fmt.Errorf("%w: %v", domain.ErrRollbackFailed, err)
 					}
+				}
+				for _, dir := range newDirs {
+					// Only an empty folder goes, so what somebody else put there stays.
+					_ = os.Remove(dir)
 				}
 
 				// Clean up managed sidecar entries for files tracked during
@@ -191,7 +207,7 @@ loop:
 func settled(steps []domain.StepResult) []domain.PlannedAction {
 	var actions []domain.PlannedAction
 	for _, step := range steps {
-		if step.Status == domain.StepSuccess && step.Action.Action != domain.ActionDelete && step.Action.Component != domain.ComponentCleanup {
+		if step.Status == domain.StepSuccess && step.Action.Action != domain.ActionDelete && step.Action.Component != domain.ComponentCleanup && step.Action.Mode != domain.ModeLeftAlone {
 			actions = append(actions, step.Action)
 		}
 	}
@@ -200,6 +216,11 @@ func settled(steps []domain.StepResult) []domain.PlannedAction {
 
 func (e *Executor) executeOne(action domain.PlannedAction) domain.StepResult {
 	if action.Action == domain.ActionSkip {
+		if recorder, ok := e.installers[action.Component].(domain.SkipRecorder); ok {
+			if err := recorder.RecordSkipped(action); err != nil {
+				return domain.StepResult{Action: action, Status: domain.StepFailed, Error: err.Error()}
+			}
+		}
 		return domain.StepResult{
 			Action: action,
 			Status: domain.StepSuccess,
@@ -223,11 +244,11 @@ func (e *Executor) executeOne(action domain.PlannedAction) domain.StepResult {
 	// Handle delete actions: remove the target file if it exists.
 	// Idempotent — non-existent files are treated as already deleted.
 	if action.Action == domain.ActionDelete {
-		if err := deleteFile(action.TargetPath); err != nil {
+		if err := fileutil.Remove(action.ProjectDir, action.TargetPath); err != nil {
 			return domain.StepResult{
 				Action: action,
 				Status: domain.StepFailed,
-				Error:  err.Error(),
+				Error:  fmt.Sprintf("remove %s: %v", action.TargetPath, err),
 			}
 		}
 		// A skill is a folder; leaving it empty would leave a skill dir with no SKILL.md.
@@ -288,21 +309,10 @@ func (e *Executor) executeOne(action domain.PlannedAction) domain.StepResult {
 	}
 }
 
-// deleteFile removes path from disk. It is idempotent: if the file does not
-// exist, the call succeeds without error.
-func deleteFile(path string) error {
-	err := os.Remove(path)
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("remove %s: %w", path, err)
-	}
-	return nil
-}
-
 // collectTargetPaths extracts unique target paths from non-skip actions and
-// appends the managed-keys sidecar path when a projectDir is configured.
-// Including the sidecar ensures rollback restores the (file, sidecar) pair
-// as a single unit — otherwise a partial-failure rollback would leave the
-// sidecar claiming keys the restored file no longer contains.
+// appends the records of what SquadAI wrote. Including them ensures rollback
+// restores a file and its record as a single unit: otherwise a partial-failure
+// rollback would leave a record of keys the restored file no longer contains.
 func (e *Executor) collectTargetPaths(plan []domain.PlannedAction) []string {
 	seen := make(map[string]bool)
 	var paths []string
@@ -313,6 +323,10 @@ func (e *Executor) collectTargetPaths(plan []domain.PlannedAction) []string {
 		if action.TargetPath != "" && !seen[action.TargetPath] {
 			seen[action.TargetPath] = true
 			paths = append(paths, action.TargetPath)
+			if record, err := managed.RecordPath(e.projectDir, action.TargetPath); err == nil && e.projectDir != "" && !seen[record] {
+				seen[record] = true
+				paths = append(paths, record)
+			}
 		}
 	}
 	if e.projectDir != "" {
@@ -321,5 +335,30 @@ func (e *Executor) collectTargetPaths(plan []domain.PlannedAction) []string {
 			paths = append(paths, sidecar)
 		}
 	}
+	if record, err := codexconfig.RecordPath(); err == nil && slices.ContainsFunc(paths, codexconfig.IsConfig) {
+		paths = append(paths, record)
+	}
 	return paths
+}
+
+// missingDirs returns the folders above paths that do not exist, deepest first.
+func missingDirs(paths []string) []string {
+	var dirs []string
+	for _, path := range paths {
+		for dir := filepath.Dir(path); !slices.Contains(dirs, dir); dir = filepath.Dir(dir) {
+			if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+				break
+			}
+			dirs = append(dirs, dir)
+		}
+	}
+	slices.SortFunc(dirs, func(a, b string) int { return len(b) - len(a) })
+	return dirs
+}
+
+// WithContext makes a canceled ctx stop Execute before the next step, as if
+// that step had failed. Returns e to allow method chaining.
+func (e *Executor) WithContext(ctx context.Context) *Executor {
+	e.ctx = ctx
+	return e
 }

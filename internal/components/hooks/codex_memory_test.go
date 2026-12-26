@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/PedroMosquera/squadai/internal/adapters/claude"
 	"github.com/PedroMosquera/squadai/internal/adapters/codex"
 	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/managed"
 )
 
 const codexMemoryCommand = "squadai memory-hook --harness codex --event Stop"
@@ -23,6 +23,11 @@ func applyCodex(t *testing.T, dir string, inst *Installer) {
 	for _, a := range actions {
 		if err := inst.Apply(a); err != nil {
 			t.Fatal(err)
+		}
+		if a.Action == domain.ActionCreate {
+			if err := managed.TrackCreatedFile(dir, filepath.Join(".codex", "hooks.json")); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 }
@@ -40,7 +45,7 @@ func readCodexHooks(t *testing.T, dir string) (string, map[string][]domain.HookM
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatalf("%v\n%s", err, data)
 	}
-	return string(data), claude.DecodeHooksMap(doc["hooks"])
+	return string(data), decodeHooks(t, doc["hooks"])
 }
 
 func TestCodexMemoryHooks_StopEntryOnlyWhenCaptureOnStop(t *testing.T) {

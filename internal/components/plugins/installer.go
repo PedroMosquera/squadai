@@ -42,9 +42,10 @@ type Installer struct {
 // fileMerge is a settings file before and after SquadAI's entries are merged
 // in. For each conflict doc holds the user's value.
 type fileMerge struct {
-	existing  map[string]any
-	doc       map[string]any
-	conflicts []fileutil.MergeConflict
+	existing   map[string]any
+	doc        map[string]any
+	conflicts  []fileutil.MergeConflict
+	unwritable error // why doc must not be written, see managed.Unwritable
 }
 
 // New returns a plugin installer. cfg may be nil for backward compatibility.
@@ -153,7 +154,7 @@ func (i *Installer) planSkillFile(adapter domain.Adapter, name string, _ domain.
 
 	content := pluginSkillContentFor(name)
 
-	existing, err := fileutil.ReadFileOrEmpty(targetPath)
+	existing, err := fileutil.ReadTarget(projectDir, targetPath)
 	if err != nil {
 		return domain.PlannedAction{}, fmt.Errorf("read skill for plugin %s: %w", name, err)
 	}
@@ -212,7 +213,7 @@ func (i *Installer) applySkillFile(action domain.PlannedAction) error {
 		return fmt.Errorf("create skill dir: %w", err)
 	}
 
-	if _, err := fileutil.WriteAtomic(action.TargetPath, []byte(content), 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, []byte(content), 0644); err != nil {
 		return fmt.Errorf("write plugin skill: %w", err)
 	}
 
@@ -264,11 +265,12 @@ func (i *Installer) verifySkillFile(adapter domain.Adapter, name string, project
 	targetPath := filepath.Join(skillsDir, name, "SKILL.md")
 	expected := pluginSkillContentFor(name)
 
-	data, err := os.ReadFile(targetPath)
+	data, err := fileutil.ReadText(targetPath)
 	if err != nil {
 		return domain.VerifyResult{
 			Check:     checkName,
 			Passed:    false,
+			Path:      domain.ProjectPath(projectDir, targetPath),
 			Severity:  domain.SeverityError,
 			Component: "plugins",
 			Message:   fmt.Sprintf("skill file not found: %s", targetPath),
@@ -287,6 +289,7 @@ func (i *Installer) verifySkillFile(adapter domain.Adapter, name string, project
 	return domain.VerifyResult{
 		Check:     checkName,
 		Passed:    false,
+		Path:      domain.ProjectPath(projectDir, targetPath),
 		Severity:  domain.SeverityError,
 		Component: "plugins",
 		Message:   fmt.Sprintf("plugin skill %s content does not match expected", name),
@@ -302,7 +305,7 @@ func (i *Installer) RenderContent(action domain.PlannedAction) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		return fileutil.MarshalForFile(action.TargetPath, m.doc)
+		return fileutil.MarshalForFile(action.ProjectDir, action.TargetPath, m.doc)
 	case strings.HasPrefix(action.Description, "plugin:skill:"):
 		name := strings.TrimPrefix(action.Description, "plugin:skill:")
 		return []byte(pluginSkillContentFor(name)), nil

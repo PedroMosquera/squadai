@@ -48,7 +48,7 @@ func RunInit(args []string, stdout io.Writer) error {
 	modelTierExplicit := false
 	var agentSelections []string
 	var presetValue string
-	for _, arg := range args {
+	for _, arg := range joinFlagValues(withoutEmpty(args), "--methodology", "--mcp", "--plugins", "--model-tier", "--agents", "--preset") {
 		if strings.HasPrefix(arg, "--methodology=") {
 			methodology = strings.TrimPrefix(arg, "--methodology=")
 			methodologyExplicit = true
@@ -172,6 +172,8 @@ func RunInit(args []string, stdout io.Writer) error {
 			fmt.Fprintln(stdout, "  squadai init --merge")
 			fmt.Fprintln(stdout, "  squadai init --json")
 			return nil
+		default:
+			return fmt.Errorf("unknown flag %q for init", arg)
 		}
 	}
 
@@ -299,7 +301,7 @@ func RunInit(args []string, stdout io.Writer) error {
 		if startWithOrchestrator {
 			proj.Claude.StartWithOrchestrator = &startWithOrchestrator
 		}
-		if err := config.WriteJSON(projectPath, proj); err != nil {
+		if err := config.WriteJSON(projectDir, projectPath, proj); err != nil {
 			return fmt.Errorf("write project config: %w", err)
 		}
 		fmt.Fprintf(humanOut, "  merged  %s\n", relPath(projectDir, projectPath))
@@ -307,7 +309,7 @@ func RunInit(args []string, stdout io.Writer) error {
 		// New or force: build fresh config.
 		proj = buildSmartProjectConfig(meta, selectedAdapters, meth, mcpSelections, pluginSelections, modelTier)
 		withFlags(proj)
-		if err := config.WriteJSON(projectPath, proj); err != nil {
+		if err := config.WriteJSON(projectDir, projectPath, proj); err != nil {
 			return fmt.Errorf("write project config: %w", err)
 		}
 		if projectExists == nil && force {
@@ -331,7 +333,7 @@ func RunInit(args []string, stdout io.Writer) error {
 			fmt.Fprintf(humanOut, "  exists  %s\n", relPath(projectDir, policyPath))
 		} else {
 			pol := domain.DefaultPolicyConfig()
-			if err := config.WriteJSON(policyPath, pol); err != nil {
+			if err := config.WriteJSON(projectDir, policyPath, pol); err != nil {
 				return fmt.Errorf("write policy config: %w", err)
 			}
 			fmt.Fprintf(humanOut, "  created %s\n", relPath(projectDir, policyPath))
@@ -344,7 +346,7 @@ func RunInit(args []string, stdout io.Writer) error {
 		userPath := config.UserConfigPath(homeDir)
 		if _, statErr := os.Stat(userPath); statErr != nil {
 			userCfg := domain.DefaultUserConfig()
-			if writeErr := config.WriteJSON(userPath, userCfg); writeErr == nil {
+			if writeErr := config.WriteJSON("", userPath, userCfg); writeErr == nil {
 				fmt.Fprintf(humanOut, "  created %s\n", userPath)
 			}
 		}

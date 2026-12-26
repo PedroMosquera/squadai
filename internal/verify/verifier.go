@@ -5,13 +5,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/PedroMosquera/squadai/internal/adapters/codex"
+	"github.com/PedroMosquera/squadai/internal/cleanup"
 	"github.com/PedroMosquera/squadai/internal/components/bundle"
 	"github.com/PedroMosquera/squadai/internal/config"
 	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/modelcatalog"
+	"github.com/PedroMosquera/squadai/internal/planner"
 )
 
 // Verifier runs post-apply compliance checks across all components and adapters.
@@ -160,10 +164,30 @@ func (v *Verifier) VerifyWithSet(set *bundle.Set, cfg *domain.MergedConfig, adap
 			collectResults(report, results)
 		}
 
+		if permCfg, ok := cfg.Components[string(domain.ComponentPermissions)]; ok && permCfg.Enabled && set.Permissions != nil {
+			results, err := set.Permissions.Verify(adapter, homeDir, projectDir)
+			if err != nil {
+				return nil, err
+			}
+			tagResults(results, "permissions")
+			collectResults(report, results)
+		}
+
 		if adapter.ID() == domain.AgentCodex {
 			collectResults(report, checkCodexProjectDocSize(adapter, homeDir, projectDir))
 		}
 	}
+
+	actions, err := planner.New().Plan(cfg, adapters, homeDir, projectDir)
+	if err != nil {
+		collectResults(report, []domain.VerifyResult{{
+			Check: "plan", Severity: domain.SeverityError, Component: "files",
+			Message: fmt.Sprintf("'squadai apply' cannot run here: %v", err),
+		}})
+	}
+	passUserFiles(report, projectDir, actions)
+	collectResults(report, managed.LeftAsIsResults(projectDir, actions, false))
+	collectResults(report, LinkResults(actions))
 
 	// Verify copilot instructions.
 	if cfg.Copilot.InstructionsTemplate != "" && set.Copilot != nil {
@@ -177,10 +201,51 @@ func (v *Verifier) VerifyWithSet(set *bundle.Set, cfg *domain.MergedConfig, adap
 	collectResults(report, healthResults)
 
 	report.Results = append(report.Results, PolicyResults(cfg)...)
+	collectResults(report, LeftOutResults(cfg))
 	cat, _ := modelcatalog.Load(homeDir, projectDir)
 	collectResults(report, AllowListResults(cfg, adapters, cat))
 
 	return report, nil
+}
+
+// passUserFiles makes the checks pass on files that apply leaves to the user, and
+// drops the failed ones on files behind a link: LinkResults reports the link once.
+func passUserFiles(report *domain.VerifyReport, projectDir string, actions []domain.PlannedAction) {
+	kept := map[string]domain.PlannedAction{}
+	for _, a := range actions {
+		if a.Mode == domain.ModeLeftAlone || a.Mode == domain.ModeKeptForUser && a.Component != domain.ComponentCleanup {
+			kept[domain.ProjectPath(projectDir, a.TargetPath)] = a
+		}
+	}
+	report.AllPass = true
+	report.Results = slices.DeleteFunc(report.Results, func(r domain.VerifyResult) bool {
+		return !r.Passed && kept[r.Path].Mode == domain.ModeLeftAlone
+	})
+	for i, r := range report.Results {
+		if r.Passed {
+			continue
+		}
+		if a, ok := kept[r.Path]; ok {
+			report.Results[i].Passed, report.Results[i].Severity, report.Results[i].Message = true, domain.SeverityInfo, a.Description
+		} else {
+			report.AllPass = false
+		}
+	}
+}
+
+// LinkResults reports each symbolic link that keeps apply from writing what the
+// setup asks for. Apply cannot fix it, so the message says what the user can do.
+func LinkResults(actions []domain.PlannedAction) []domain.VerifyResult {
+	var results []domain.VerifyResult
+	for _, line := range cleanup.LeftAlone(actions) {
+		results = append(results, domain.VerifyResult{
+			Check:     "links",
+			Severity:  domain.SeverityError,
+			Component: "files",
+			Message:   "squadai has to " + line + ". Replace the link, or switch off what writes there",
+		})
+	}
+	return results
 }
 
 // PolicyResults reports each policy override as a passing warning: the policy
@@ -194,6 +259,22 @@ func PolicyResults(cfg *domain.MergedConfig) []domain.VerifyResult {
 			Severity:  domain.SeverityWarning,
 			Component: "policy",
 			Message:   violation,
+		})
+	}
+	return results
+}
+
+// LeftOutResults reports each item of the setup that SquadAI cannot use as it
+// is. Applying again does not help, the config itself has to change.
+func LeftOutResults(cfg *domain.MergedConfig) []domain.VerifyResult {
+	var results []domain.VerifyResult
+	for _, item := range cfg.LeftOut {
+		results = append(results, domain.VerifyResult{
+			Check:     "setup-item-left-out",
+			Passed:    false,
+			Severity:  domain.SeverityError,
+			Component: string(item.Component),
+			Message:   item.Why,
 		})
 	}
 	return results
@@ -246,8 +327,8 @@ func checkCodexProjectDocSize(adapter domain.Adapter, homeDir, projectDir string
 	}}
 }
 
-// checkAgentHealth verifies that configured adapters are detected and reports
-// any detected-but-unconfigured agents as informational warnings.
+// checkAgentHealth warns about agents that are configured but not detected and
+// about agents that are detected but not configured. Neither fails verify.
 func (v *Verifier) checkAgentHealth(cfg *domain.MergedConfig, adapters []domain.Adapter, homeDir string) []domain.VerifyResult {
 	var results []domain.VerifyResult
 
@@ -276,8 +357,8 @@ func (v *Verifier) checkAgentHealth(cfg *domain.MergedConfig, adapters []domain.
 		} else {
 			results = append(results, domain.VerifyResult{
 				Check:     fmt.Sprintf("agent-%s-detected", id),
-				Passed:    false,
-				Severity:  domain.SeverityError,
+				Passed:    true, // a teammate may use it
+				Severity:  domain.SeverityWarning,
 				Component: "health",
 				Message:   fmt.Sprintf("agent %s is configured but not detected on this system", id),
 			})

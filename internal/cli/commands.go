@@ -86,17 +86,14 @@ func loadAndMerge(homeDir, projectDir string) (*domain.MergedConfig, error) {
 		return nil, fmt.Errorf("load user config: %w", err)
 	}
 
-	project, err := config.LoadProject(projectDir)
-	if err != nil && !errors.Is(err, domain.ErrConfigNotFound) {
-		return nil, fmt.Errorf("load project config: %w", err)
+	project, policy, err := config.LoadForMerge(projectDir)
+	if err != nil {
+		return nil, err
 	}
 
-	policy, err := config.LoadPolicy(projectDir)
-	if err != nil && !errors.Is(err, domain.ErrConfigNotFound) {
-		return nil, fmt.Errorf("load policy: %w", err)
-	}
-
-	return config.Merge(user, project, policy), nil
+	merged := config.Merge(user, project, policy)
+	config.LeaveOut(merged, projectDir)
+	return merged, nil
 }
 
 // timeNowUTC returns the current UTC time. Extracted for testability.

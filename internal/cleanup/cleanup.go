@@ -4,15 +4,12 @@
 package cleanup
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 
 	"github.com/PedroMosquera/squadai/internal/components/agents"
 	"github.com/PedroMosquera/squadai/internal/components/hooks"
@@ -35,18 +32,22 @@ const (
 	// Keep means that SquadAI wrote the file, but it holds something of the
 	// user's.
 	Keep
-	// Unsure means that SquadAI created the file, but an older version did not
-	// record its content.
+	// Unsure means that the record does not say whether the user changed the
+	// file: an older version left out its content.
 	Unsure
 )
 
-// Why a file stays although SquadAI wrote it.
+// Why a file stays as it is.
 const (
 	Changed      = "you changed it after SquadAI wrote it"
 	Instructions = "it holds project instructions from /squadai-init"
 	NoRecord     = "an older version did not record its content, so it may hold changes of yours"
-	NotPlainJSON = "it is not plain JSON, so SquadAI cannot take its entries out"
+	NotPlainTOML = "SquadAI cannot take its MCP servers out of it: "
 	Unreadable   = "it cannot be read"
+	NotWritten   = "SquadAI did not write it"
+	ThereBefore  = "it was there before SquadAI used it"
+	NoOrigin     = "nothing on record says that SquadAI created it"
+	Outside      = "a link leads out of the project"
 )
 
 // Removal is the outcome for one file. Content is what is left without
@@ -66,7 +67,7 @@ func Inspect(projectDir, path string, parts ...string) (Removal, error) {
 
 // InspectAll is Inspect for a user who wants to be rid of SquadAI. It also
 // takes out project instructions and files that an older version left no record
-// of.
+// of, which the caller must check for changes by the user.
 func InspectAll(projectDir, path string) (Removal, error) {
 	return inspect(projectDir, path, true, nil)
 }
@@ -76,13 +77,18 @@ func inspect(projectDir, path string, all bool, parts []string) (Removal, error)
 	if err != nil || info.IsDir() {
 		return Removal{}, nil
 	}
-	data, err := os.ReadFile(path)
+	data, err := fileutil.ReadText(path)
 	if err != nil {
 		return Removal{Kind: Keep, Why: Unreadable}, nil
 	}
-	if LeadsOutside(projectDir, path) {
-		return Removal{}, nil
+	removal, err := inspectData(projectDir, path, data, all, parts)
+	if err == nil && removal.Kind != None && fileutil.LeadsOutside(projectDir, path) {
+		return Removal{Kind: Keep, Why: Outside}, nil
 	}
+	return removal, err
+}
+
+func inspectData(projectDir, path string, data []byte, all bool, parts []string) (Removal, error) {
 	if component := WholeFileComponent(projectDir, path); component != "" && len(parts) == 0 {
 		return inspectWhole(projectDir, path, component, data, all)
 	}
@@ -99,12 +105,15 @@ func inspect(projectDir, path string, all bool, parts []string) (Removal, error)
 		return Removal{}, err
 	}
 	if stale.Unreadable {
-		return Removal{Kind: Keep, Why: NotPlainJSON}, nil
+		if isJSON {
+			return notWritable(data), nil
+		}
+		return Removal{Kind: Keep, Why: NotPlainTOML + stale.Problem.Error()}, nil
 	}
 	content, found, empty := stale.Stripped, stale.Found, stale.OnlySquadAI
 	if len(parts) == 0 && isJSON {
 		if hidesHooks(data) {
-			return Removal{Kind: Keep, Why: NotPlainJSON}, nil
+			return notWritable(data), nil
 		}
 		if content, found, empty, err = stripHooks(data, stale); err != nil {
 			return Removal{}, fmt.Errorf("read %s: %w", path, err)
@@ -122,8 +131,8 @@ func inspect(projectDir, path string, all bool, parts []string) (Removal, error)
 // stripHooks also takes out SquadAI's hooks, which are not on record: their
 // command tells them apart.
 func stripHooks(data []byte, stale managed.StaleContent) (content []byte, found, empty bool, err error) {
-	var doc map[string]any
-	if json.Unmarshal(stale.Stripped, &doc) != nil || doc == nil || !hooks.StripOwned(doc) {
+	doc, decodeErr := fileutil.DecodeJSONObject(stale.Stripped)
+	if decodeErr != nil || !hooks.StripOwned(doc) {
 		return stale.Stripped, stale.Found, stale.OnlySquadAI, nil
 	}
 	content, err = fileutil.ReadKeyOrder(data).Marshal(doc)
@@ -131,10 +140,15 @@ func stripHooks(data []byte, stale managed.StaleContent) (content []byte, found,
 }
 
 // hidesHooks reports whether data holds hooks of SquadAI's that cannot be taken
-// out, because it is not a plain JSON object.
+// out, because it cannot be written back without damage.
 func hidesHooks(data []byte) bool {
-	var doc map[string]any
-	return hooks.MentionsOwned(data) && json.Unmarshal(data, &doc) != nil
+	_, err := fileutil.DecodeJSONObject(data)
+	return err != nil && hooks.MentionsOwned(data)
+}
+
+func notWritable(data []byte) Removal {
+	_, err := fileutil.DecodeJSONObject(data)
+	return Removal{Kind: Keep, Why: fmt.Sprintf("%v, so SquadAI cannot take its entries out", err)}
 }
 
 func inspectWhole(projectDir, path string, component domain.ComponentID, data []byte, all bool) (Removal, error) {
@@ -147,6 +161,8 @@ func inspectWhole(projectDir, path string, component domain.ComponentID, data []
 		return Removal{Kind: Keep, Why: Changed}, nil
 	case !record.Same && !record.Created:
 		return Removal{}, nil
+	case !record.Created:
+		return Removal{Kind: Keep, Why: ThereBefore}, nil
 	case all:
 		return Removal{Kind: Delete}, nil
 	case component == domain.ComponentAgents && HasInstructions(string(data)):
@@ -160,20 +176,19 @@ func inspectWhole(projectDir, path string, component domain.ComponentID, data []
 // Lookup returns what is on record about a file that SquadAI writes as a
 // whole, whose present content is data.
 func Lookup(projectDir, path string, data []byte) (managed.ContentRecord, error) {
-	return managed.CompareContent(projectDir, path, squadAIText(WholeFileComponent(projectDir, path), data))
+	return managed.CompareContent(projectDir, path, SquadAIText(WholeFileComponent(projectDir, path), data))
 }
 
 // HasInstructions reports whether /squadai-init wrote project instructions
 // into text. They exist nowhere else.
 func HasInstructions(text string) bool {
-	written := strings.TrimSpace(marker.ExtractSection(text, agents.RefinementSectionID))
-	return written != "" && written != agents.RefinementPlaceholder
+	return agents.ProjectInstructions(text) != ""
 }
 
-// squadAIText returns data without the project instructions of a role file,
+// SquadAIText returns data without the project instructions of a role file,
 // which change without SquadAI and are not an edit by the user either.
-func squadAIText(component domain.ComponentID, data []byte) []byte {
-	if component != domain.ComponentAgents || !marker.HasSection(string(data), agents.RefinementSectionID) {
+func SquadAIText(component domain.ComponentID, data []byte) []byte {
+	if component != domain.ComponentAgents || !slices.Contains(marker.SectionIDs(string(data)), agents.RefinementSectionID) {
 		return data
 	}
 	return []byte(marker.InjectSection(string(data), agents.RefinementSectionID, agents.RefinementPlaceholder))
@@ -188,7 +203,7 @@ func Apply(projectDir string, action domain.PlannedAction) error {
 		return err
 	}
 	if removal.Kind == Unsure && action.Digest != "" {
-		data, err := os.ReadFile(path)
+		data, err := fileutil.ReadText(path)
 		if err != nil {
 			return fmt.Errorf("read %s: %w", path, err)
 		}
@@ -198,7 +213,7 @@ func Apply(projectDir string, action domain.PlannedAction) error {
 	}
 	switch removal.Kind {
 	case Delete:
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		if err := fileutil.Remove(projectDir, path); err != nil {
 			return fmt.Errorf("remove %s: %w", path, err)
 		}
 		PruneEmptyParents(path, projectDir)
@@ -207,7 +222,7 @@ func Apply(projectDir string, action domain.PlannedAction) error {
 		if err != nil {
 			return fmt.Errorf("stat %s: %w", path, err)
 		}
-		if _, err := fileutil.WriteAtomic(path, removal.Content, info.Mode().Perm()); err != nil {
+		if _, err := fileutil.WriteAtomic(projectDir, path, removal.Content, info.Mode().Perm()); err != nil {
 			return fmt.Errorf("strip %s: %w", path, err)
 		}
 		if len(parts) > 0 && strings.EqualFold(filepath.Ext(path), ".json") {
@@ -224,32 +239,25 @@ func Apply(projectDir string, action domain.PlannedAction) error {
 
 // Record remembers the files among the targets of actions that SquadAI writes
 // as a whole, as they are now, and forgets older names of theirs. Call it right
-// after the actions. A file that was right already and is not on record may be
-// the user's, so it stays off the record.
+// after the actions. A file that was right already counts too: unrecorded, it
+// would look like the user's once the setup changes. One that the plan keeps for
+// the user stays off the record.
 func Record(projectDir string, actions []domain.PlannedAction) error {
-	recorded, err := managed.ListRecordedFiles(projectDir)
-	if err != nil {
-		return err
-	}
-	onRecord := make(map[string]bool)
-	for _, rel := range recorded {
-		onRecord[filepath.Join(projectDir, rel)] = true
-	}
 	contents := make(map[string][]byte)
 	for _, a := range actions {
 		path := a.TargetPath
 		component := WholeFileComponent(projectDir, path)
-		if component == "" || a.Action == domain.ActionSkip && !onRecord[path] {
+		if component == "" || a.Stays() {
 			continue
 		}
-		data, err := os.ReadFile(path)
+		data, err := fileutil.ReadText(path)
 		if os.IsNotExist(err) {
 			continue
 		}
 		if err != nil {
 			return fmt.Errorf("read %s: %w", path, err)
 		}
-		contents[path] = squadAIText(component, data)
+		contents[path] = SquadAIText(component, data)
 	}
 	if err := managed.RecordContents(projectDir, contents); err != nil {
 		return err
@@ -258,26 +266,41 @@ func Record(projectDir string, actions []domain.PlannedAction) error {
 }
 
 // forgetOtherNames drops what is on record under any other name that leads to
-// one of the files at paths. It describes a content that is gone.
+// one of the files at paths. It describes a content that is gone, but who
+// created the file still counts.
 func forgetOtherNames(projectDir string, paths []string) error {
 	recorded, err := managed.ListRecordedFiles(projectDir)
 	if err != nil {
 		return err
 	}
-	var written []Entry
+	created, err := managed.ListCreatedFiles(projectDir)
+	if err != nil {
+		return err
+	}
+	written := map[string]Entry{}
 	for _, path := range paths {
 		if e, ok := EntryOf(path); ok {
-			written = append(written, e)
+			written[path] = e
 		}
 	}
 	for _, rel := range recorded {
 		path := filepath.Join(projectDir, rel)
 		e, ok := EntryOf(path)
-		if !ok || slices.Contains(paths, path) || !slices.ContainsFunc(written, e.Same) {
+		if !ok || slices.Contains(paths, path) {
 			continue
 		}
-		if err := managed.ForgetFile(projectDir, path); err != nil {
-			return err
+		for name, now := range written {
+			if !e.Same(now) {
+				continue
+			}
+			if slices.Contains(created, rel) {
+				if err := managed.TrackCreatedFile(projectDir, name); err != nil {
+					return err
+				}
+			}
+			if err := managed.ForgetFile(projectDir, path); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -319,22 +342,42 @@ func PruneEmptyParents(path, projectDir string) {
 	}
 }
 
-// LeadsOutside reports whether path names an existing file of the project that
-// is really somewhere else, through a symbolic link. The record of what SquadAI
-// wrote comes with the repository, so it must not decide about such a file.
+// LeadsOutside reports whether path names a file of the project that is really
+// somewhere else, through a symbolic link. The record of what SquadAI wrote
+// comes with the repository, so it must not decide about such a file.
 func LeadsOutside(projectDir, path string) bool {
-	if projectDir == "" || !inside(projectDir, path) {
-		return false
+	return fileutil.LeadsOutside(projectDir, path)
+}
+
+// LeaveLinks skips each action whose target a symbolic link forbids to change,
+// and gives the others the project that fileutil checks each write against.
+func LeaveLinks(projectDir string, actions []domain.PlannedAction) []domain.PlannedAction {
+	out := slices.Clone(actions)
+	for i, a := range out {
+		out[i].ProjectDir = projectDir
+		if a.TargetPath == "" {
+			continue
+		}
+		link, why := fileutil.LinkProblem(projectDir, a.TargetPath)
+		if link == "" && a.Action != domain.ActionSkip {
+			link, why = fileutil.ReadOnlyLink(a.TargetPath)
+		}
+		if link != "" {
+			out[i].Action, out[i].Mode = domain.ActionSkip, domain.ModeLeftAlone
+			out[i].Description = fmt.Sprintf("leave %s alone: %s", link, why)
+		}
 	}
-	root, err := filepath.EvalSymlinks(projectDir)
-	if err != nil {
-		return true
+	return out
+}
+
+// LeftAlone returns why SquadAI leaves files alone, one line for each link.
+func LeftAlone(actions []domain.PlannedAction) (lines []string) {
+	for _, a := range actions {
+		if a.Mode == domain.ModeLeftAlone && !slices.Contains(lines, a.Description) {
+			lines = append(lines, a.Description)
+		}
 	}
-	target, err := filepath.EvalSymlinks(path)
-	if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
-		return false
-	}
-	return err != nil || !inside(root, target)
+	return lines
 }
 
 // inside reports whether path is below dir.

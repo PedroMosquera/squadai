@@ -13,6 +13,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/PedroMosquera/squadai/internal/cli"
+	"github.com/PedroMosquera/squadai/internal/components/mcp"
 	"github.com/PedroMosquera/squadai/internal/doctor"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/governance"
@@ -125,17 +126,21 @@ func joinByProgram(findings []finding) []finding {
 func joinByFile(findings []finding, changed []governance.DriftResult, pending, kept []string) []finding {
 	var out []finding
 	for _, path := range kept {
-		out = append(out, finding{status: doctor.CheckWarn, text: path + ": keeps a setting of yours", fix: "Fine if you want it so. For SquadAI's value, open Apply, go to it with ] and press o."})
+		out = append(out, finding{status: doctor.CheckWarn, text: path + ": keeps something of yours", fix: "Fine if you want it so. For SquadAI's value of a setting, open Apply, go to it with ] and press o. For SquadAI's version of a role, skill, command or workflow, delete the file and apply again."})
 	}
 	for _, f := range changed {
 		out = append(out, finding{status: doctor.CheckFail, text: f.Path + ": " + f.Detail, fix: applyFix})
 	}
 	for _, f := range findings {
+		isKept := slices.ContainsFunc(kept, func(path string) bool { return namesFile(f.text, path) })
+		if isKept && strings.Contains(f.text, mcp.CheckDiffers) {
+			continue
+		}
 		if f.status == doctor.CheckFail {
 			if slices.ContainsFunc(changed, func(c governance.DriftResult) bool { return namesFile(f.text, c.Path) }) {
 				continue
 			}
-			if slices.ContainsFunc(kept, func(path string) bool { return namesFile(f.text, path) }) {
+			if isKept {
 				continue
 			}
 			if slices.ContainsFunc(pending, func(path string) bool { return namesFile(f.text, path) }) {

@@ -322,13 +322,13 @@ func TestCheckDrift_MarkerIntact(t *testing.T) {
 	dir := t.TempDir()
 
 	// Create a managed file with intact markers.
-	content := marker.OpenTag("rules") + "\nsome managed content\n" + marker.CloseTag("rules") + "\n"
+	content := marker.OpenTag("team-standards") + "\nsome managed content\n" + marker.CloseTag("team-standards") + "\n"
 	filePath := filepath.Join(dir, "AGENTS.md")
 	if err := os.WriteFile(filePath, []byte(content), 0644); err != nil {
 		t.Fatal(err)
 	}
 	// Register in sidecar.
-	if err := managed.WriteManagedKeys(dir, "AGENTS.md", []string{"rules"}); err != nil {
+	if err := managed.WriteManagedKeys(dir, "AGENTS.md", []string{"team-standards"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -347,7 +347,7 @@ func TestCheckDrift_MarkersMissing(t *testing.T) {
 	if err := os.WriteFile(filePath, []byte("manually edited content\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := managed.WriteManagedKeys(dir, "AGENTS.md", []string{"rules"}); err != nil {
+	if err := managed.WriteManagedKeys(dir, "AGENTS.md", []string{"team-standards"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -362,7 +362,7 @@ func TestCheckDrift_FileDeleted(t *testing.T) {
 	dir := t.TempDir()
 
 	// Register a file but don't create it.
-	if err := managed.WriteManagedKeys(dir, "AGENTS.md", []string{"rules"}); err != nil {
+	if err := managed.WriteManagedKeys(dir, "AGENTS.md", []string{"team-standards"}); err != nil {
 		t.Fatal(err)
 	}
 

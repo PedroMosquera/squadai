@@ -2,13 +2,12 @@ package mcp
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
-	"github.com/PedroMosquera/squadai/internal/marker"
+	"github.com/PedroMosquera/squadai/internal/managed"
 )
 
 // agentMCPConfig caches adapter-declared MCP schema for use during Apply,
@@ -67,10 +66,6 @@ func (i *Installer) ensureAgentConfig(adapter domain.Adapter, homeDir, projectDi
 		return
 	}
 	mcpPath := adapter.MCPConfigPath(projectDir)
-	var tomlPath string
-	if tc, ok := adapter.(tomlMCPConfigurer); ok {
-		tomlPath = tc.MCPTOMLConfigPath(homeDir)
-	}
 	var legacyPath, legacyRootKey string
 	if lc, ok := adapter.(legacyMCPConfigurer); ok && mcpPath != "" {
 		legacyPath, legacyRootKey = lc.LegacyMCPConfig(projectDir)
@@ -85,7 +80,7 @@ func (i *Installer) ensureAgentConfig(adapter domain.Adapter, homeDir, projectDi
 		commandStyle:  adapter.MCPCommandStyle(),
 		typeFieldFn:   adapter.MCPTypeField,
 		isConfigFile:  mcpPath != "",
-		tomlPath:      tomlPath,
+		tomlPath:      UserConfigPath(adapter, homeDir),
 		configPath:    mcpPath,
 		projectDir:    projectDir,
 		legacyPath:    legacyPath,
@@ -117,7 +112,19 @@ type Installer struct {
 
 	// opts carries construction-time options (e.g. profile-driven pruning).
 	opts Options
+
+	// notes are what the user should know after an apply.
+	notes []string
+	// blocked is the file that cannot be changed because it cannot be read.
+	blocked []string
 }
+
+// Notes returns what the user should know after an apply about servers that
+// SquadAI left as they are.
+func (i *Installer) Notes() []string { return i.notes }
+
+// Blocked returns the files that the last plan could not change.
+func (i *Installer) Blocked() []string { return i.blocked }
 
 // Options controls optional MCP installer behavior.
 type Options struct {
@@ -179,16 +186,18 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	// (which only receive an AgentID) can resolve schema without the live adapter.
 	i.ensureAgentConfig(adapter, homeDir, projectDir)
 
-	// Strategy 0: TOMLConfigFile — adapter declares a marker-managed TOML config.
 	if cfg := i.agentConfigs[adapter.ID()]; cfg.tomlPath != "" {
 		return i.planTOMLConfigFile(adapter, cfg.tomlPath)
 	}
 
 	// Strategy 1: MCPConfigFile — adapter declares a separate MCP config path.
 	if i.agentConfigs[adapter.ID()].isConfigFile {
-		actions, err := i.planMCPConfigFile(adapter, adapter.MCPConfigPath(projectDir))
+		actions, err := i.planServers(adapter, adapter.MCPConfigPath(projectDir), projectDir, "mcp:configfile:", "create MCP config with mcpServers")
 		if err != nil {
 			return nil, err
+		}
+		if slices.ContainsFunc(actions, func(a domain.PlannedAction) bool { return a.Mode == domain.ModeLeftAsIs }) {
+			return actions, nil // the servers have no other place to move to
 		}
 		// Order matters: the legacy action runs after the new file is written
 		// and refuses to run if it is not.
@@ -200,69 +209,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	}
 
 	// Strategy 2: MergeIntoSettings — adapter merges into its project config file.
-	return i.planMergedConfig(adapter, projectDir)
-}
-
-// planMergedConfig plans actions for the MergeIntoSettings strategy.
-// All servers are merged into the adapter's project config file under the "mcp" key.
-func (i *Installer) planMergedConfig(adapter domain.Adapter, projectDir string) ([]domain.PlannedAction, error) {
-	targetPath := adapter.ProjectConfigFile(projectDir)
-	if targetPath == "" {
-		return nil, nil
-	}
-
-	actionID := fmt.Sprintf("%s-mcp", adapter.ID())
-
-	existing, err := fileutil.ReadJSONFile(targetPath)
-	if err != nil {
-		return nil, fmt.Errorf("read config file: %w", err)
-	}
-
-	// Nothing to install and nothing on disk to prune.
-	if len(i.servers) == 0 && (existing == nil || existing[i.rootKeyForAgent(adapter.ID())] == nil) {
-		return nil, nil
-	}
-
-	if existing == nil {
-		return []domain.PlannedAction{
-			{
-				ID:          actionID,
-				Agent:       adapter.ID(),
-				Component:   domain.ComponentMCP,
-				Action:      domain.ActionCreate,
-				TargetPath:  targetPath,
-				Description: "create config file with MCP servers",
-			},
-		}, nil
-	}
-
-	current, err := i.serversCurrent(adapter.ID(), targetPath, projectDir)
-	if err != nil {
-		return nil, err
-	}
-	if current {
-		return []domain.PlannedAction{
-			{
-				ID:          actionID,
-				Agent:       adapter.ID(),
-				Component:   domain.ComponentMCP,
-				Action:      domain.ActionSkip,
-				TargetPath:  targetPath,
-				Description: "MCP server configuration already up to date",
-			},
-		}, nil
-	}
-
-	return []domain.PlannedAction{
-		{
-			ID:          actionID,
-			Agent:       adapter.ID(),
-			Component:   domain.ComponentMCP,
-			Action:      domain.ActionUpdate,
-			TargetPath:  targetPath,
-			Description: "update MCP server configuration",
-		},
-	}, nil
+	return i.planServers(adapter, adapter.ProjectConfigFile(projectDir), projectDir, "", "create config file with MCP servers")
 }
 
 // Apply executes a single planned action.
@@ -275,8 +222,7 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 		return nil
 	}
 
-	// TOMLConfigFile actions have a "mcp:toml:" prefix.
-	if strings.HasPrefix(action.Description, "mcp:toml:") {
+	if strings.HasPrefix(action.Description, tomlPrefix) {
 		return i.applyTOMLConfigFile(action)
 	}
 
@@ -287,215 +233,31 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 	return i.applyServers(action)
 }
 
-// planMCPConfigFile plans actions for the MCPConfigFile strategy.
-// All servers are merged into a dedicated MCP config file under the adapter's root key.
-func (i *Installer) planMCPConfigFile(adapter domain.Adapter, targetPath string) ([]domain.PlannedAction, error) {
-	if targetPath == "" {
-		return nil, nil
-	}
+// CheckDiffers is the check for a server that is not as in the setup because
+// the user has it another way.
+const CheckDiffers = "mcp-server-differs"
 
-	actionID := fmt.Sprintf("%s-mcp", adapter.ID())
-
-	existing, err := fileutil.ReadJSONFile(targetPath)
-	if err != nil {
-		return nil, fmt.Errorf("read MCP config file: %w", err)
-	}
-
-	// Nothing to install and nothing on disk to prune.
-	if len(i.servers) == 0 && (existing == nil || existing[i.rootKeyForAgent(adapter.ID())] == nil) {
-		return nil, nil
-	}
-
-	if existing == nil {
-		return []domain.PlannedAction{
-			{
-				ID:          actionID,
-				Agent:       adapter.ID(),
-				Component:   domain.ComponentMCP,
-				Action:      domain.ActionCreate,
-				TargetPath:  targetPath,
-				Description: "mcp:configfile:create MCP config with mcpServers",
-			},
-		}, nil
-	}
-
-	current, err := i.serversCurrent(adapter.ID(), targetPath, i.agentConfigs[adapter.ID()].projectDir)
-	if err != nil {
-		return nil, err
-	}
-	if current {
-		return []domain.PlannedAction{
-			{
-				ID:          actionID,
-				Agent:       adapter.ID(),
-				Component:   domain.ComponentMCP,
-				Action:      domain.ActionSkip,
-				TargetPath:  targetPath,
-				Description: "mcp:configfile:MCP server configuration already up to date",
-			},
-		}, nil
-	}
-
-	return []domain.PlannedAction{
-		{
-			ID:          actionID,
-			Agent:       adapter.ID(),
-			Component:   domain.ComponentMCP,
-			Action:      domain.ActionUpdate,
-			TargetPath:  targetPath,
-			Description: "mcp:configfile:update MCP server configuration",
-		},
-	}, nil
+// KeepsYours says that the file at path has something of the user's in place of
+// what the setup asks for, an entry of PlannedAction.Unmet.
+func KeepsYours(path, unmet string) string {
+	return fmt.Sprintf("%s keeps yours, so this is not as in the setup: %s", path, unmet)
 }
 
-// tomlSectionID is the hash-marker section ID for the managed TOML MCP block:
-// "# squadai:mcp:start" / "# squadai:mcp:end".
-const tomlSectionID = "mcp"
-
-// planTOMLConfigFile plans actions for the TOMLConfigFile strategy. All
-// servers are rendered as TOML tables inside a hash-marker managed block;
-// user content outside the markers is never touched.
-func (i *Installer) planTOMLConfigFile(adapter domain.Adapter, targetPath string) ([]domain.PlannedAction, error) {
-	if targetPath == "" {
-		return nil, nil
+// Differs tells the user about a server in the file at path that is not what the
+// setup asks for, which only verify --ci fails on.
+func Differs(path, unmet string) domain.VerifyResult {
+	return domain.VerifyResult{
+		Check: CheckDiffers, Passed: true, Severity: domain.SeverityWarning, Component: "mcp",
+		Message: KeepsYours(path, unmet),
 	}
-
-	actionID := fmt.Sprintf("%s-mcp", adapter.ID())
-
-	existing, err := fileutil.ReadFileOrEmpty(targetPath)
-	if err != nil {
-		return nil, fmt.Errorf("read MCP TOML config: %w", err)
-	}
-
-	desired := i.renderTOMLBlock(adapter.ID())
-
-	// Nothing to install and no managed block on disk to prune.
-	if len(i.servers) == 0 && !marker.HasHashSection(string(existing), tomlSectionID) {
-		return nil, nil
-	}
-
-	base := domain.PlannedAction{
-		ID:         actionID,
-		Agent:      adapter.ID(),
-		Component:  domain.ComponentMCP,
-		TargetPath: targetPath,
-	}
-
-	if marker.HasHashSection(string(existing), tomlSectionID) {
-		if marker.ExtractHashSection(string(existing), tomlSectionID) == desired {
-			base.Action = domain.ActionSkip
-			base.Description = "mcp:toml:MCP server configuration already up to date"
-			return []domain.PlannedAction{base}, nil
-		}
-		base.Action = domain.ActionUpdate
-		base.Description = "mcp:toml:update MCP server block"
-		return []domain.PlannedAction{base}, nil
-	}
-
-	base.Action = domain.ActionCreate
-	if len(existing) > 0 {
-		base.Action = domain.ActionUpdate
-	}
-	base.Description = "mcp:toml:inject MCP server block"
-	return []domain.PlannedAction{base}, nil
 }
 
-// applyTOMLConfigFile injects the rendered TOML server block between hash
-// markers in the target file, preserving user content outside the markers.
-// An empty desired server set (profile pruning) removes the managed block.
-func (i *Installer) applyTOMLConfigFile(action domain.PlannedAction) error {
-	rendered, err := i.renderTOMLConfigContent(action)
-	if err != nil {
-		return err
+func differenceResults(path string, m serverMerge) []domain.VerifyResult {
+	var out []domain.VerifyResult
+	for _, server := range m.unmet() {
+		out = append(out, Differs(path, server))
 	}
-
-	dir := filepath.Dir(action.TargetPath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return fmt.Errorf("create config dir: %w", err)
-	}
-
-	if _, err := fileutil.WriteAtomic(action.TargetPath, rendered, 0644); err != nil {
-		return fmt.Errorf("write MCP TOML config: %w", err)
-	}
-	return nil
-}
-
-// renderTOMLConfigContent computes what applyTOMLConfigFile would write.
-func (i *Installer) renderTOMLConfigContent(action domain.PlannedAction) ([]byte, error) {
-	existing, err := fileutil.ReadFileOrEmpty(action.TargetPath)
-	if err != nil {
-		return nil, fmt.Errorf("read MCP TOML config: %w", err)
-	}
-	block := i.renderTOMLBlock(action.Agent)
-	updated := marker.InjectHashSection(string(existing), tomlSectionID, block)
-	return []byte(updated), nil
-}
-
-// renderTOMLBlock renders the desired server set as the managed TOML block
-// body for the given agent. Returns "" when no servers are configured (which
-// removes the managed block on inject).
-func (i *Installer) renderTOMLBlock(agent domain.AgentID) string {
-	if len(i.servers) == 0 {
-		return ""
-	}
-	return renderTOMLServers(i.rootKeyForAgent(agent), i.servers)
-}
-
-// verifyTOMLConfigFile checks the TOMLConfigFile strategy result.
-func (i *Installer) verifyTOMLConfigFile(adapter domain.Adapter, targetPath string) ([]domain.VerifyResult, error) {
-	if targetPath == "" {
-		return nil, nil
-	}
-
-	var results []domain.VerifyResult
-
-	existing, err := fileutil.ReadFileOrEmpty(targetPath)
-	if err != nil {
-		return nil, fmt.Errorf("read MCP TOML config: %w", err)
-	}
-
-	// A pruned-to-empty profile with no managed block on disk is a clean state.
-	if len(i.servers) == 0 && !marker.HasHashSection(string(existing), tomlSectionID) {
-		return nil, nil
-	}
-
-	if _, statErr := os.Stat(targetPath); statErr != nil {
-		results = append(results, domain.VerifyResult{
-			Check:     "mcp-toml-exists",
-			Passed:    false,
-			Severity:  domain.SeverityError,
-			Component: "mcp",
-			Message:   fmt.Sprintf("MCP TOML config not found: %s", targetPath),
-		})
-		return results, nil
-	}
-	results = append(results, domain.VerifyResult{
-		Check:     "mcp-toml-exists",
-		Passed:    true,
-		Severity:  domain.SeverityInfo,
-		Component: "mcp",
-	})
-
-	desired := i.renderTOMLBlock(adapter.ID())
-	if marker.ExtractHashSection(string(existing), tomlSectionID) == desired &&
-		(desired == "" || marker.HasHashSection(string(existing), tomlSectionID)) {
-		results = append(results, domain.VerifyResult{
-			Check:     "mcp-toml-servers-current",
-			Passed:    true,
-			Severity:  domain.SeverityInfo,
-			Component: "mcp",
-		})
-	} else {
-		results = append(results, domain.VerifyResult{
-			Check:     "mcp-toml-servers-current",
-			Passed:    false,
-			Severity:  domain.SeverityError,
-			Component: "mcp",
-			Message:   "MCP server block does not match expected state: " + targetPath,
-		})
-	}
-
-	return results, nil
+	return out
 }
 
 // conflictsToDomain adapts fileutil-level merge conflicts into the
@@ -521,7 +283,13 @@ func (i *Installer) verifyMCPConfigFile(adapter domain.Adapter, projectDir strin
 
 	var results []domain.VerifyResult
 
-	existing, err := fileutil.ReadJSONFile(targetPath)
+	existing, err := fileutil.ReadJSONTarget(projectDir, targetPath)
+	if err == nil {
+		err = fileutil.CheckObject(existing, i.rootKeyForAgent(adapter.ID()))
+	}
+	if managed.Unwritable(err) {
+		return nil, nil
+	}
 	// A pruned-to-empty profile with nothing on disk is a clean state.
 	if len(i.servers) == 0 && (err != nil || existing == nil || existing[i.rootKeyForAgent(adapter.ID())] == nil) {
 		return nil, nil
@@ -547,17 +315,18 @@ func (i *Installer) verifyMCPConfigFile(adapter domain.Adapter, projectDir strin
 		Component: "mcp",
 	})
 
-	current, err := i.serversCurrent(adapter.ID(), targetPath, projectDir)
+	m, err := i.mergeServers(adapter.ID(), targetPath, projectDir, nil)
 	if err != nil {
 		return nil, err
 	}
-	if current {
+	if !m.changed() {
 		results = append(results, domain.VerifyResult{
 			Check:     "mcp-configfile-servers-current",
 			Passed:    true,
 			Severity:  domain.SeverityInfo,
 			Component: "mcp",
 		})
+		results = append(results, differenceResults(targetPath, m)...)
 	} else {
 		results = append(results, domain.VerifyResult{
 			Check:     "mcp-configfile-servers-current",
@@ -613,7 +382,13 @@ func (i *Installer) verifyMergedConfig(adapter domain.Adapter, projectDir string
 
 	var results []domain.VerifyResult
 
-	existing, err := fileutil.ReadJSONFile(targetPath)
+	existing, err := fileutil.ReadJSONTarget(projectDir, targetPath)
+	if err == nil {
+		err = fileutil.CheckObject(existing, i.rootKeyForAgent(adapter.ID()))
+	}
+	if managed.Unwritable(err) {
+		return nil, nil
+	}
 	// A pruned-to-empty profile with nothing on disk is a clean state.
 	if len(i.servers) == 0 && (err != nil || existing == nil || existing[i.rootKeyForAgent(adapter.ID())] == nil) {
 		return nil, nil
@@ -635,15 +410,16 @@ func (i *Installer) verifyMergedConfig(adapter domain.Adapter, projectDir string
 		Passed: true,
 	})
 
-	current, err := i.serversCurrent(adapter.ID(), targetPath, projectDir)
+	m, err := i.mergeServers(adapter.ID(), targetPath, projectDir, nil)
 	if err != nil {
 		return nil, err
 	}
-	if current {
+	if !m.changed() {
 		results = append(results, domain.VerifyResult{
 			Check:  "mcp-servers-current",
 			Passed: true,
 		})
+		results = append(results, differenceResults(targetPath, m)...)
 	} else {
 		results = append(results, domain.VerifyResult{
 			Check:   "mcp-servers-current",
@@ -658,8 +434,9 @@ func (i *Installer) verifyMergedConfig(adapter domain.Adapter, projectDir string
 // RenderContent returns the content that Apply would write for the given action,
 // without performing the write. Used by the diff renderer.
 func (i *Installer) RenderContent(action domain.PlannedAction) ([]byte, error) {
-	if strings.HasPrefix(action.Description, "mcp:toml:") {
-		return i.renderTOMLConfigContent(action)
+	if strings.HasPrefix(action.Description, tomlPrefix) {
+		p, _, err := i.tomlPlan(action.Agent, action.TargetPath)
+		return []byte(p.Next), err
 	}
 	if strings.HasPrefix(action.Description, legacyPrefix) {
 		doc, err := i.legacyRemainder(action.Agent)
@@ -670,7 +447,7 @@ func (i *Installer) RenderContent(action domain.PlannedAction) ([]byte, error) {
 		if err != nil || remove {
 			return nil, err
 		}
-		return fileutil.MarshalForFile(action.TargetPath, doc)
+		return fileutil.MarshalForFile(action.ProjectDir, action.TargetPath, doc)
 	}
 	return i.renderServersContent(action)
 }

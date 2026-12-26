@@ -130,7 +130,7 @@ func Save(projectDir string, s *State) error {
 	data = append(data, '\n')
 
 	path := FilePath(projectDir)
-	if _, err := fileutil.WriteAtomic(path, data, 0o644); err != nil {
+	if _, err := fileutil.WriteAtomic(projectDir, path, data, 0o644); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil
@@ -138,9 +138,9 @@ func Save(projectDir string, s *State) error {
 
 // HashContent returns the SHA-256 of content as a "sha256:<hex>" string.
 // Used for both signal hashes and file marker-block hashes so they
-// share one representation.
+// share one representation. Line endings do not count: they depend on the checkout.
 func HashContent(content []byte) string {
-	sum := sha256.Sum256(content)
+	sum := sha256.Sum256([]byte(fileutil.PlainText(string(content))))
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 

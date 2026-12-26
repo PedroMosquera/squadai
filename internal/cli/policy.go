@@ -23,7 +23,7 @@ type validatePolicyResult struct {
 // RunValidatePolicy validates .squadai/policy.json in the current directory.
 func RunValidatePolicy(args []string, stdout io.Writer) error {
 	jsonOut := false
-	for _, arg := range args {
+	for _, arg := range withoutEmpty(args) {
 		switch arg {
 		case "--json":
 			jsonOut = true
@@ -45,6 +45,8 @@ func RunValidatePolicy(args []string, stdout io.Writer) error {
 			fmt.Fprintln(stdout, "  squadai validate-policy")
 			fmt.Fprintln(stdout, "  squadai validate-policy --json")
 			return nil
+		default:
+			return fmt.Errorf("unknown flag %q for validate-policy", arg)
 		}
 	}
 

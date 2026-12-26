@@ -40,13 +40,13 @@ func TestFullRoundTrip_PlanApplyVerify(t *testing.T) {
 
 	// Set up user config.
 	userCfg := domain.DefaultUserConfig()
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatalf("write user config: %v", err)
 	}
 
 	// Set up project config.
 	projCfg := domain.DefaultProjectConfig()
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -135,11 +135,11 @@ func TestIdempotent_SecondApplyProducesAllSkips(t *testing.T) {
 	project := t.TempDir()
 
 	userCfg := domain.DefaultUserConfig()
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatal(err)
 	}
 	projCfg := domain.DefaultProjectConfig()
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -188,18 +188,18 @@ func TestPolicyLockedFields_Enforced(t *testing.T) {
 	// User tries to disable opencode.
 	userCfg := domain.DefaultUserConfig()
 	userCfg.Adapters["opencode"] = domain.AdapterConfig{Enabled: false}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatal(err)
 	}
 
 	projCfg := domain.DefaultProjectConfig()
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatal(err)
 	}
 
 	// Policy locks opencode enabled.
 	policyCfg := domain.DefaultPolicyConfig()
-	if err := config.WriteJSON(config.PolicyConfigPath(project), policyCfg); err != nil {
+	if err := config.WriteJSON(project, config.PolicyConfigPath(project), policyCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -267,11 +267,11 @@ func TestUserContent_Preserved(t *testing.T) {
 	}
 
 	userCfg := domain.DefaultUserConfig()
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatal(err)
 	}
 	projCfg := domain.DefaultProjectConfig()
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -344,11 +344,11 @@ func TestApplyThenVerify_UpdatedContent(t *testing.T) {
 	}
 
 	userCfg := domain.DefaultUserConfig()
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatal(err)
 	}
 	projCfg := domain.DefaultProjectConfig()
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -430,11 +430,11 @@ func TestBackup_RollbackOnFailure(t *testing.T) {
 
 	// Set up config.
 	userCfg := domain.DefaultUserConfig()
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatal(err)
 	}
 	projCfg := domain.DefaultProjectConfig()
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -523,11 +523,11 @@ func TestBackup_SuccessfulApplyKeepsBackup(t *testing.T) {
 	adapter := opencode.New()
 
 	userCfg := domain.DefaultUserConfig()
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatal(err)
 	}
 	projCfg := domain.DefaultProjectConfig()
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -603,19 +603,19 @@ func TestPersonalLane_TeamModeUnaffected(t *testing.T) {
 	// Create user config with personal adapters enabled.
 	userCfg := domain.DefaultUserConfig()
 	userCfg.Adapters[string(domain.AgentClaudeCode)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatalf("write user config: %v", err)
 	}
 
 	// Create project config (standard team setup).
 	projCfg := domain.DefaultProjectConfig()
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
 	// Create team policy that locks opencode and memory.
 	policyCfg := domain.DefaultPolicyConfig()
-	if err := config.WriteJSON(config.PolicyConfigPath(project), policyCfg); err != nil {
+	if err := config.WriteJSON(project, config.PolicyConfigPath(project), policyCfg); err != nil {
 		t.Fatalf("write policy: %v", err)
 	}
 
@@ -753,19 +753,19 @@ func TestPersonalLane_PolicyCannotEnablePersonalAdapters(t *testing.T) {
 	// User config: personal adapters disabled.
 	userCfg := domain.DefaultUserConfig()
 	userCfg.Adapters[string(domain.AgentClaudeCode)] = domain.AdapterConfig{Enabled: false}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatal(err)
 	}
 
 	// Project config: standard.
 	projCfg := domain.DefaultProjectConfig()
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatal(err)
 	}
 
 	// Policy: standard (no locked fields for personal adapters).
 	policyCfg := domain.DefaultPolicyConfig()
-	if err := config.WriteJSON(config.PolicyConfigPath(project), policyCfg); err != nil {
+	if err := config.WriteJSON(project, config.PolicyConfigPath(project), policyCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -802,12 +802,12 @@ func TestPersonalLane_SecondApplyIdempotent(t *testing.T) {
 
 	userCfg := domain.DefaultUserConfig()
 	userCfg.Adapters[string(domain.AgentClaudeCode)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatal(err)
 	}
 
 	projCfg := domain.DefaultProjectConfig()
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -916,7 +916,7 @@ func buildTDDConfig(t *testing.T, home, project string) *domain.MergedConfig {
 	t.Helper()
 	userCfg := domain.DefaultUserConfig()
 	userCfg.Adapters[string(domain.AgentOpenCode)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatalf("write user config: %v", err)
 	}
 
@@ -936,7 +936,7 @@ func buildTDDConfig(t *testing.T, home, project string) *domain.MergedConfig {
 		Team:        domain.DefaultTeam(domain.MethodologyTDD),
 		MCP:         cli.DefaultMCPServers(),
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -958,7 +958,7 @@ func buildSDDClaudeConfig(t *testing.T, home, project string) *domain.MergedConf
 	// Disable opencode so verify doesn't fail on undetected opencode binary.
 	userCfg.Adapters[string(domain.AgentOpenCode)] = domain.AdapterConfig{Enabled: false}
 	userCfg.Adapters[string(domain.AgentClaudeCode)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatalf("write user config: %v", err)
 	}
 
@@ -976,7 +976,7 @@ func buildSDDClaudeConfig(t *testing.T, home, project string) *domain.MergedConf
 		Team:        domain.DefaultTeam(domain.MethodologySDD),
 		MCP:         cli.DefaultMCPServers(),
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -996,7 +996,7 @@ func buildConventionalConfig(t *testing.T, home, project string) *domain.MergedC
 	t.Helper()
 	userCfg := domain.DefaultUserConfig()
 	userCfg.Adapters[string(domain.AgentOpenCode)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatalf("write user config: %v", err)
 	}
 
@@ -1013,7 +1013,7 @@ func buildConventionalConfig(t *testing.T, home, project string) *domain.MergedC
 		Methodology: domain.MethodologyConventional,
 		Team:        domain.DefaultTeam(domain.MethodologyConventional),
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1301,7 +1301,7 @@ func TestMCPInstallation_VSCode_MCPConfigFile(t *testing.T) {
 
 	userCfg := domain.DefaultUserConfig()
 	userCfg.Adapters[string(domain.AgentVSCodeCopilot)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1317,7 +1317,7 @@ func TestMCPInstallation_VSCode_MCPConfigFile(t *testing.T) {
 		Copilot: domain.CopilotConfig{InstructionsTemplate: "standard"},
 		MCP:     cli.DefaultMCPServers(),
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1360,7 +1360,7 @@ func TestMCPInstallation_Cursor_MCPConfigFile(t *testing.T) {
 
 	userCfg := domain.DefaultUserConfig()
 	userCfg.Adapters[string(domain.AgentCursor)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1376,7 +1376,7 @@ func TestMCPInstallation_Cursor_MCPConfigFile(t *testing.T) {
 		Copilot: domain.CopilotConfig{InstructionsTemplate: "standard"},
 		MCP:     cli.DefaultMCPServers(),
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1409,7 +1409,7 @@ func TestMCPInstallation_Windsurf_MCPConfigFile(t *testing.T) {
 
 	userCfg := domain.DefaultUserConfig()
 	userCfg.Adapters[string(domain.AgentWindsurf)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1425,7 +1425,7 @@ func TestMCPInstallation_Windsurf_MCPConfigFile(t *testing.T) {
 		Copilot: domain.CopilotConfig{InstructionsTemplate: "standard"},
 		MCP:     cli.DefaultMCPServers(),
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1459,7 +1459,7 @@ func TestPluginInstallation_ClaudeCode_EnabledPlugins(t *testing.T) {
 
 	userCfg := domain.DefaultUserConfig()
 	userCfg.Adapters[string(domain.AgentClaudeCode)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1484,7 +1484,7 @@ func TestPluginInstallation_ClaudeCode_EnabledPlugins(t *testing.T) {
 			},
 		},
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1516,7 +1516,7 @@ func TestPluginInstallation_Superpowers_TDD_Excluded(t *testing.T) {
 
 	userCfg := domain.DefaultUserConfig()
 	userCfg.Adapters[string(domain.AgentClaudeCode)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1541,7 +1541,7 @@ func TestPluginInstallation_Superpowers_TDD_Excluded(t *testing.T) {
 			},
 		},
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1576,7 +1576,7 @@ func TestWorkflowInstallation_Windsurf_SDD(t *testing.T) {
 
 	userCfg := domain.DefaultUserConfig()
 	userCfg.Adapters[string(domain.AgentWindsurf)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1592,7 +1592,7 @@ func TestWorkflowInstallation_Windsurf_SDD(t *testing.T) {
 		Copilot:     domain.CopilotConfig{InstructionsTemplate: "standard"},
 		Methodology: domain.MethodologySDD,
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1631,7 +1631,7 @@ func TestWorkflowInstallation_NonWindsurf_NoActions(t *testing.T) {
 
 	userCfg := domain.DefaultUserConfig()
 	userCfg.Adapters[string(domain.AgentOpenCode)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1647,7 +1647,7 @@ func TestWorkflowInstallation_NonWindsurf_NoActions(t *testing.T) {
 		Copilot:     domain.CopilotConfig{InstructionsTemplate: "standard"},
 		Methodology: domain.MethodologyTDD,
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1704,7 +1704,7 @@ func TestTeamComposition_SDD_AllRolesPresent(t *testing.T) {
 
 	userCfg := domain.DefaultUserConfig()
 	userCfg.Adapters[string(domain.AgentOpenCode)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1721,7 +1721,7 @@ func TestTeamComposition_SDD_AllRolesPresent(t *testing.T) {
 		Methodology: domain.MethodologySDD,
 		Team:        domain.DefaultTeam(domain.MethodologySDD),
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1819,7 +1819,7 @@ func TestMultiAdapter_PlanCoversAll(t *testing.T) {
 	userCfg := domain.DefaultUserConfig()
 	userCfg.Adapters[string(domain.AgentOpenCode)] = domain.AdapterConfig{Enabled: true}
 	userCfg.Adapters[string(domain.AgentClaudeCode)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1837,7 +1837,7 @@ func TestMultiAdapter_PlanCoversAll(t *testing.T) {
 		Methodology: domain.MethodologyConventional,
 		MCP:         cli.DefaultMCPServers(),
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1906,7 +1906,7 @@ func TestFullPipeline_Cursor_Conventional(t *testing.T) {
 
 	userCfg := domain.DefaultUserConfig()
 	userCfg.Adapters[string(domain.AgentCursor)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatalf("write user config: %v", err)
 	}
 
@@ -1923,7 +1923,7 @@ func TestFullPipeline_Cursor_Conventional(t *testing.T) {
 		Methodology: domain.MethodologyConventional,
 		Team:        domain.DefaultTeam(domain.MethodologyConventional),
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1979,7 +1979,7 @@ func TestWorkflowInstallation_Windsurf_TDD(t *testing.T) {
 
 	userCfg := domain.DefaultUserConfig()
 	userCfg.Adapters[string(domain.AgentWindsurf)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1995,7 +1995,7 @@ func TestWorkflowInstallation_Windsurf_TDD(t *testing.T) {
 		Copilot:     domain.CopilotConfig{InstructionsTemplate: "standard"},
 		Methodology: domain.MethodologyTDD,
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatal(err)
 	}
 
@@ -2050,7 +2050,7 @@ func buildSDDPiConfig(t *testing.T, home, project string) *domain.MergedConfig {
 	// Disable opencode so verify doesn't fail on an undetected opencode binary.
 	userCfg.Adapters[string(domain.AgentOpenCode)] = domain.AdapterConfig{Enabled: false}
 	userCfg.Adapters[string(domain.AgentPi)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatalf("write user config: %v", err)
 	}
 
@@ -2069,7 +2069,7 @@ func buildSDDPiConfig(t *testing.T, home, project string) *domain.MergedConfig {
 		Team:        domain.DefaultTeam(domain.MethodologySDD),
 		MCP:         cli.DefaultMCPServers(),
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 

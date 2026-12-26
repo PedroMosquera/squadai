@@ -107,6 +107,7 @@ func TestTOMLString_Escaping(t *testing.T) {
 		{`back\slash`, `"back\\slash"`},
 		{"new\nline", `"new\nline"`},
 		{"tab\there", `"tab\there"`},
+		{"del\x7f", `"del\u007F"`},
 	}
 	for _, tt := range tests {
 		if got := tomlString(tt.in); got != tt.want {

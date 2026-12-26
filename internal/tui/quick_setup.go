@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -297,7 +298,11 @@ func (m Model) styleName() string {
 func (m Model) quickDonePage() page {
 	width := m.canvas().inner()
 	p := page{title: "Setup done", side: projectName(), scrolls: true, keys: []keyHint{{"enter", "menu"}}}
-	p.add(successStyle.Bold(true).Render("✓ You're all set"))
+	if m.blocked == 0 {
+		p.add(successStyle.Bold(true).Render("✓ You're all set"))
+	} else {
+		p.add(warnStyle.Bold(true).Render("! Set up, except for " + count(m.blocked, "file", "files")))
+	}
 	p.add(wrap("Open your AI tool in this folder and start working. SquadAI made "+count(m.writes, "change", "changes")+" and a backup.", width)...)
 	if done := m.applyBranches(); len(done) > 0 {
 		p.add("")
@@ -307,7 +312,25 @@ func (m Model) quickDonePage() page {
 		p.add("")
 		p.add(notes...)
 	}
+	if notes := m.applyNotes(); notes != "" {
+		p.add("", headingStyle.Render("Good to know"))
+		p.add(outputLines(notes, width)...)
+	}
 	return p
+}
+
+// applyNotes returns the notes in the output of the last apply, with short paths.
+func (m Model) applyNotes() string {
+	var notes []string
+	for _, l := range strings.Split(m.output, "\n") {
+		if note, starts := strings.CutPrefix(l, "Note: "); starts {
+			notes = append(notes, note)
+		} else if len(notes) > 0 && strings.HasPrefix(l, "  ") {
+			notes[len(notes)-1] += "\n" + l
+		}
+	}
+	short := strings.NewReplacer(workingDir()+string(filepath.Separator), "", m.homeDir+string(filepath.Separator), "~/")
+	return short.Replace(strings.Join(notes, "\n\n"))
 }
 
 // banner is the squad drawing for the first screen, or nil when the terminal

@@ -120,7 +120,7 @@ func TestWriteJSON_CreatesParentDirs(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "deep", "nested", "file.json")
 
-	err := WriteJSON(path, map[string]string{"key": "value"})
+	err := WriteJSON("", path, map[string]string{"key": "value"})
 	if err != nil {
 		t.Fatalf("WriteJSON failed: %v", err)
 	}
@@ -135,7 +135,7 @@ func TestWriteJSON_RoundTrip(t *testing.T) {
 	path := filepath.Join(dir, "test.json")
 
 	original := domain.DefaultUserConfig()
-	if err := WriteJSON(path, original); err != nil {
+	if err := WriteJSON("", path, original); err != nil {
 		t.Fatalf("WriteJSON: %v", err)
 	}
 
@@ -157,7 +157,7 @@ func TestWriteJSON_RoundTrip(t *testing.T) {
 
 func writeCfg(t *testing.T, path string, v interface{}) {
 	t.Helper()
-	if err := WriteJSON(path, v); err != nil {
+	if err := WriteJSON("", path, v); err != nil {
 		t.Fatalf("writeCfg: %v", err)
 	}
 }
@@ -245,5 +245,27 @@ func TestLoad_RefusesControlCharactersInNames_AC_3(t *testing.T) {
 	}
 	if _, err := LoadProject(dir); err != nil {
 		t.Errorf("a prompt with several lines: %v", err)
+	}
+}
+
+func TestLoad_SaysWhatIsWrongInTheFile(t *testing.T) {
+	for content, wrong := range map[string]string{
+		"{\n  \"version\": 1,\n<<<<<<< HEAD\n}\n": "line 3: invalid character '<'",
+		"{\n  \"version\": 1":                     "line 2: unexpected end",
+		"{\"adapters\": \"claude-code\"}":         `"adapters" is a string, which does not fit`,
+		"[]":                                      "no JSON object",
+	} {
+		project := t.TempDir()
+		path := ProjectConfigPath(project)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := LoadProject(project)
+		if err == nil || !strings.Contains(err.Error(), wrong) || !strings.Contains(err.Error(), path) {
+			t.Errorf("%s\nwant %q, got %v", content, wrong, err)
+		}
 	}
 }

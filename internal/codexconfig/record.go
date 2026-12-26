@@ -1,0 +1,517 @@
+package codexconfig
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/fileutil"
+)
+
+// record is what SquadAI knows about one Codex config. It has a file of its
+// own, because versions up to 0.11 drop what they do not know from the others.
+type record struct {
+	// Wrote are the tables of the servers that SquadAI has in the file.
+	Wrote map[string]string `json:"wrote"`
+	// Projects are the tables that each project asks for, by its folder. Codex
+	// has one server of a name for all of them.
+	Projects map[string]map[string]string `json:"projects,omitempty"`
+}
+
+// Plan is what SquadAI would make of one Codex config on behalf of one project.
+type Plan struct {
+	Path   string
+	Exists bool
+	// Now is the content of the file, and Next what it should be.
+	Now, Next string
+	// Kept are the servers left out because the user has one of that name.
+	Kept []string
+	// Shared says for a server that another project set up differently, and
+	// first, which project that is.
+	Shared map[string]string
+	// Replaced says the same for a server that SquadAI's own one now replaces.
+	Replaced map[string]string
+	// Problem says why the file has to stay as it is.
+	Problem error
+
+	records   map[string]record
+	project   string
+	was, next record
+	// known says whether there was a record, and mine is what it has for project.
+	known bool
+	mine  map[string]string
+	// written says that the file is as an earlier plan for the project left it,
+	// while the record is not.
+	written bool
+}
+
+// PlanFor returns the plan for the config at path when the project asks for
+// servers, each given as its complete table. It writes nothing.
+func PlanFor(path, project string, servers map[string]string) (Plan, error) {
+	return Plan{Path: path, project: realDir(project)}.fill(project, servers)
+}
+
+func (p Plan) fill(projectDir string, servers map[string]string) (Plan, error) {
+	path := p.Path
+	data, err := fileutil.ReadText(path)
+	if link, _ := fileutil.LinkProblem(projectDir, path); link != "" {
+		data, err = nil, os.ErrNotExist // it cannot be written either
+	}
+	if err != nil && !os.IsNotExist(err) {
+		return p, fmt.Errorf("read the Codex configuration: %w", err)
+	}
+	p.Exists, p.Now, p.Next = err == nil, string(data), string(data)
+
+	if p.records, err = readRecords(); err != nil {
+		p.Problem = err
+		return p, nil
+	}
+	p.was, p.known = p.records[path]
+	wrote := p.wrote(servers)
+	want := p.resolve(servers, wrote)
+
+	leftovers := map[string]string{}
+	for name := range maps.Keys(servers) {
+		leftovers[name] = ""
+	}
+	for _, s := range domain.DefaultMCPCatalog() {
+		leftovers[s.Name] = ""
+	}
+	maps.Copy(leftovers, wrote)
+
+	res, err := Set(p.Now, want, leftovers)
+	if err != nil {
+		p.Problem = err
+		return p, nil
+	}
+	p.Next = res.Content
+	for _, name := range res.Kept {
+		if _, mine := servers[name]; mine {
+			p.Kept = append(p.Kept, name)
+		}
+		delete(want, name)
+		delete(p.Shared, name)
+		delete(p.Replaced, name)
+	}
+	p.next.Wrote = want
+	return p, nil
+}
+
+// resolve returns the servers that Codex should have, over all projects. The
+// first definition of a name stays while another project asks for it, so that
+// projects neither take turns nor change each other's servers. Only the one that
+// SquadAI itself offers beats it.
+func (p *Plan) resolve(servers, wrote map[string]string) map[string]string {
+	p.next.Projects = map[string]map[string]string{}
+	for dir, tables := range p.was.Projects {
+		if sameDir(dir, p.project) {
+			p.mine = tables
+		} else if tables := stillAsked(dir, tables); len(tables) > 0 {
+			p.next.Projects[dir] = tables
+		}
+	}
+	dirs := slices.Sorted(maps.Keys(p.next.Projects))
+	holder := func(name, table string) string {
+		for _, dir := range dirs {
+			if t := p.next.Projects[dir][name]; t != "" && t == table {
+				return dir
+			}
+		}
+		return ""
+	}
+
+	want := map[string]string{}
+	p.Shared, p.Replaced = map[string]string{}, map[string]string{}
+	for name, table := range servers {
+		want[name] = table
+		now := wrote[name]
+		dir := holder(name, now)
+		switch {
+		case now == table || dir == "":
+		case isOffer(name, table):
+			p.Replaced[name] = dir
+		default:
+			want[name], p.Shared[name] = now, dir
+		}
+	}
+	for _, dir := range dirs {
+		for name, table := range p.next.Projects[dir] {
+			if want[name] != "" {
+				continue
+			}
+			if holder(name, wrote[name]) != "" {
+				table = wrote[name]
+			}
+			want[name] = table
+		}
+	}
+	if len(servers) > 0 {
+		p.next.Projects[p.project] = maps.Clone(servers)
+	}
+	return want
+}
+
+// UserFields names what the user added to or changed in the servers of SquadAI
+// that Next leaves out, by server.
+func (p Plan) UserFields() map[string][]string {
+	now, err := split(p.Now)
+	if err != nil {
+		return nil
+	}
+	next, err := split(p.Next)
+	if err != nil {
+		return nil
+	}
+	mainOf := func(f *file, name string) *table {
+		if i := slices.IndexFunc(f.tables, func(t table) bool { return t.server() == name && len(t.path) == 2 }); i >= 0 {
+			return &f.tables[i]
+		}
+		return nil
+	}
+	fields := map[string][]string{}
+	for name, table := range p.wrote(nil) {
+		if mainOf(now, name) == nil || mainOf(next, name) != nil {
+			continue
+		}
+		was := serverIn(table)
+		for key, value := range serverIn(now.serverText(name, mainOf(now, name))) {
+			if key == "tools" || reflect.DeepEqual(value, was[key]) {
+				continue // Codex adds tools when the user approves one
+			}
+			parts, _ := value.(map[string]any)
+			had, _ := was[key].(map[string]any)
+			for part, v := range parts {
+				if !reflect.DeepEqual(v, had[part]) {
+					fields[name] = append(fields[name], key+"."+part)
+				}
+			}
+			if len(parts) == 0 {
+				fields[name] = append(fields[name], key)
+			}
+		}
+		slices.Sort(fields[name])
+	}
+	return fields
+}
+
+// Current reports whether the file has the servers that this project asks for, and
+// none that only it asked for before. What others left does not count. A server of
+// SquadAI's that somebody replaced in the block does, until apply says so.
+func (p Plan) Current() bool {
+	if p.Next == p.Now {
+		return true
+	}
+	now, err := read(p.Now)
+	if err != nil || !p.known {
+		return false
+	}
+	if f, err := split(p.Now); err != nil || slices.ContainsFunc(f.tables, func(t table) bool { return t.inBlock && slices.Contains(p.Kept, t.server()) }) {
+		return false
+	}
+	next, _ := read(p.Next)
+	has, _ := now[RootKey].(map[string]any)
+	want, _ := next[RootKey].(map[string]any)
+	for _, names := range []map[string]string{p.mine, p.next.Projects[p.project]} {
+		for name := range names {
+			if !reflect.DeepEqual(has[name], want[name]) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// OnRecord reports whether the record already has what this plan would change.
+func (p Plan) OnRecord() bool {
+	return maps.Equal(p.was.Wrote, p.next.Wrote) && maps.Equal(p.mine, p.next.Projects[p.project])
+}
+
+// Record writes down what the plan leaves in the file. Call it after writing Next.
+func (p Plan) Record() error {
+	if p.Problem != nil {
+		return p.Problem
+	}
+	path, err := RecordPath()
+	if err != nil {
+		return err
+	}
+	if !p.known && len(p.next.Wrote)+len(p.next.Projects) == 0 {
+		return nil
+	}
+	if p.records == nil {
+		p.records = map[string]record{}
+	}
+	p.records[p.Path] = p.next
+	data, err := json.MarshalIndent(p.records, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if _, err := fileutil.WriteAtomic("", path, append(data, '\n'), 0o600); err != nil {
+		return err
+	}
+	// A server's table may hold a secret.
+	return os.Chmod(path, 0o600)
+}
+
+// Release records that project asks for no server any more. It leaves the file at
+// path as it is, and what SquadAI still has there on record.
+func Release(path, project string) error {
+	p, err := Plan{Path: path, project: realDir(project), written: true}.fill(project, nil)
+	if err != nil || p.Problem != nil {
+		return err
+	}
+	if p.Next != p.Now {
+		p.next.Wrote = p.was.Wrote
+	}
+	return p.Record()
+}
+
+// IsConfig reports whether path is a file that the records are about. A backup
+// holds both or neither, because a record without its file is wrong.
+func IsConfig(path string) bool { return strings.EqualFold(filepath.Ext(path), ".toml") }
+
+// RecordPath returns the file that holds the records.
+func RecordPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve home directory: %w", err)
+	}
+	return filepath.Join(home, ".squadai", "codex-servers.json"), nil
+}
+
+func readRecords() (map[string]record, error) {
+	path, err := RecordPath()
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	var out map[string]record
+	if err == nil {
+		err = json.Unmarshal(data, &out)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s, where SquadAI records its servers, cannot be read (%w), delete it to start a new one", path, err)
+	}
+	return out, nil
+}
+
+// stillAsked returns those of tables that the setup in dir still asks for. A
+// project that is gone asks for nothing. What the setup does not mention can
+// come from the settings of the user, so it counts.
+func stillAsked(dir string, tables map[string]string) map[string]string {
+	data, err := os.ReadFile(filepath.Join(dir, ".squadai", "project.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	type part map[string]struct{ Enabled bool }
+	var setup struct{ Adapters, Components, MCP part }
+	if err != nil || json.Unmarshal(data, &setup) != nil {
+		return tables
+	}
+	off := func(p part, name string) bool { v, ok := p[name]; return ok && !v.Enabled }
+	if off(setup.Adapters, string(domain.AgentCodex)) || off(setup.Components, string(domain.ComponentMCP)) {
+		return nil
+	}
+	tables = maps.Clone(tables)
+	maps.DeleteFunc(tables, func(name, _ string) bool { return off(setup.MCP, name) })
+	return tables
+}
+
+// wrote returns the servers that SquadAI has in the file. Besides what is on record
+// these are the ones in the block that are just as a project asks for them. An older
+// version, which kept no record, may have written the block, so without one these
+// count as well: what the project asks for in another version, and what SquadAI offers
+// when it names its version, as SquadAI does and people rarely do. Only SquadAI wrote
+// a server that is there twice, because Codex does not start with such a file.
+func (p *Plan) wrote(servers map[string]string) map[string]string {
+	out := map[string]string{}
+	maps.Copy(out, p.was.Wrote)
+	f, err := split(p.Now)
+	if err != nil {
+		return out
+	}
+	for _, t := range f.tables {
+		name := t.server()
+		if !t.inBlock || len(t.path) != 2 {
+			continue
+		}
+		in := serverIn(f.text(t))
+		if sameStart(in, serverIn(out[name])) {
+			continue
+		}
+		// The user can have added settings to what an earlier plan put there. Next
+		// to a record that knows better, a server with more is the user's own.
+		mayHaveMore := !p.known || p.written
+		is := serverIn(f.serverText(name, &t))
+		asked := []map[string]any{serverIn(servers[name])}
+		for _, dir := range slices.Sorted(maps.Keys(p.was.Projects)) {
+			asked = append(asked, serverIn(p.was.Projects[dir][name]))
+		}
+		if i := slices.IndexFunc(asked, func(s map[string]any) bool { return sameStart(in, s) && (mayHaveMore || !more(is, s)) }); i >= 0 {
+			out[name] = f.common(t, asked[i])
+			continue
+		}
+		start := StartOf(in)
+		same := func(other []string) bool { return slices.Equal(AnyVersion(other), AnyVersion(start)) }
+		twice := slices.ContainsFunc(f.tables, func(o table) bool { return !o.inBlock && len(o.path) == 2 && o.server() == name })
+		named := name == "squadai" || !slices.Equal(AnyVersion(start), start)
+		offered := named && (same(offer(name)) || name == "github" && same(oldGitHub))
+		if twice || !p.known && (same(StartOf(asked[0])) || offered) {
+			out[name] = f.common(t, asked[0])
+		}
+	}
+	if !f.hasBlock() {
+		for name := range out {
+			if !p.asked(name) {
+				out[name] = ""
+			}
+		}
+	}
+	return out
+}
+
+// asked reports whether a project had this server the last time it applied, and
+// still asks for it unless it is the one of this plan.
+func (p *Plan) asked(name string) bool {
+	for dir, tables := range p.was.Projects {
+		if tables[name] != "" && (sameDir(dir, p.project) || stillAsked(dir, tables)[name] != "") {
+			return true
+		}
+	}
+	return false
+}
+
+// more reports whether server has a setting, apart from the approvals of tools
+// that Codex adds, for which other has none.
+func more(server, other map[string]any) bool {
+	for key, value := range server {
+		if slices.Contains(startKeys, key) || key == "tools" {
+			continue
+		}
+		parts, _ := value.(map[string]any)
+		has, _ := other[key].(map[string]any)
+		if other[key] == nil || slices.ContainsFunc(slices.Collect(maps.Keys(parts)), func(part string) bool { return has[part] == nil }) {
+			return true
+		}
+	}
+	return false
+}
+
+// common returns t with what starts the server, and of its other values the parts
+// that server has too, whatever their value: without a record nobody can say who
+// changed one, and older versions replaced it at every apply.
+func (f *file) common(t table, server map[string]any) string {
+	out := f.lines[t.header]
+	in := serverIn(f.text(t))
+	for _, key := range slices.Sorted(maps.Keys(in)) {
+		value := in[key]
+		if parts, ok := value.(map[string]any); ok {
+			has, _ := server[key].(map[string]any)
+			maps.DeleteFunc(parts, func(part string, _ any) bool { return has[part] == nil })
+		} else if _, ok := value.([]any); ok && !slices.Contains(startKeys, key) {
+			value = server[key]
+		}
+		if value == nil || !slices.Contains(startKeys, key) && server[key] == nil {
+			continue
+		}
+		line, err := keyLine(key, value)
+		if err != nil {
+			continue
+		}
+		out += line
+	}
+	return out
+}
+
+// oldGitHub is how versions before 0.10 started the github server.
+var oldGitHub = []string{"npx", "-y", "@modelcontextprotocol/server-github"}
+
+// offer returns how SquadAI starts the server name, or nil.
+func offer(name string) []string {
+	for _, s := range domain.DefaultMCPCatalog() {
+		if s.Name == name {
+			return append([]string{s.Command}, s.Args...)
+		}
+	}
+	return nil
+}
+
+// isOffer reports whether table is the server name just as SquadAI offers it.
+func isOffer(name, table string) bool {
+	server := serverIn(table)
+	for _, s := range domain.DefaultMCPCatalog() {
+		if s.Name != name {
+			continue
+		}
+		var forward []string
+		list, _ := server["env_vars"].([]any)
+		for _, v := range list {
+			forward = append(forward, fmt.Sprint(v))
+		}
+		extra := slices.ContainsFunc(slices.Collect(maps.Keys(server)), func(key string) bool {
+			return !slices.Contains(startKeys, key) && key != "env_vars"
+		})
+		return !extra && slices.Equal(offer(name), StartOf(server)) && slices.Equal(forward, s.RequiredEnvVars)
+	}
+	return false
+}
+
+// StartOf returns what says which program or address server is. A command can be
+// one text or, as in OpenCode, the list with its arguments.
+func StartOf(server map[string]any) []string {
+	var out []string
+	for _, key := range []string{"url", "command", "args"} {
+		switch v := server[key].(type) {
+		case string:
+			out = append(out, v)
+		case []any:
+			for _, a := range v {
+				out = append(out, fmt.Sprint(a))
+			}
+		}
+	}
+	return out
+}
+
+var packageVersion = regexp.MustCompile(`(.)([@:]v?\d[\w.+-]*|@latest)$`)
+
+// AnyVersion returns start without the versions of the packages in it.
+func AnyVersion(start []string) []string {
+	out := slices.Clone(start)
+	for i, s := range out {
+		if i > 0 {
+			out[i] = packageVersion.ReplaceAllString(s, "$1")
+		}
+	}
+	return out
+}
+
+func realDir(dir string) string {
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		return real
+	}
+	return filepath.Clean(dir)
+}
+
+func sameDir(a, b string) bool {
+	if a == b {
+		return true
+	}
+	x, errX := os.Stat(a)
+	y, errY := os.Stat(b)
+	return errX == nil && errY == nil && os.SameFile(x, y)
+}

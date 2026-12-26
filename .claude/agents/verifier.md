@@ -28,7 +28,7 @@ Read `.claude/skills/sdd-verify/SKILL.md` before you start and follow it.
 
 ## Stack
 
-Use Go conventions. Run `go test ./...` to verify changes. Run
+Use Go conventions. Run `make test` to verify changes. Run
 `go build ./...` to ensure compilation.
 Run linting with: `go vet ./...`
 

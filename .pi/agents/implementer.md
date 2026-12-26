@@ -31,7 +31,7 @@ Read `.agents/skills/sdd-apply/SKILL.md` before you start and follow it.
 
 ## Stack
 
-Use Go conventions. Run `go test ./...` to verify changes. Run
+Use Go conventions. Run `make test` to verify changes. Run
 `go build ./...` to ensure compilation.
 
 <!-- squadai:refinement -->

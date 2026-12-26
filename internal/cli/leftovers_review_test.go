@@ -334,7 +334,7 @@ func TestApplyAndRemove_NameAJSONFileTheyCannotClean(t *testing.T) {
 			if got := readFile(t, filepath.Join(project, file)); got != body {
 				t.Errorf("%s changed:\n%s", file, got)
 			}
-			if !strings.Contains(out, file) || !strings.Contains(out, "not plain JSON") {
+			if !strings.Contains(out, file) || !strings.Contains(out, "line 1 has a comment") {
 				t.Errorf("the output does not say why %s stays:\n%s", file, out)
 			}
 		})
@@ -547,7 +547,7 @@ func TestApplyAndRemove_NameAHooksFileTheyCannotClean(t *testing.T) {
 			if got := readFile(t, file); got != body {
 				t.Errorf("hooks.json changed:\n%s", got)
 			}
-			if !strings.Contains(out, file) || !strings.Contains(out, "not plain JSON") {
+			if !strings.Contains(out, file) || !strings.Contains(out, "line 1 has a comment") {
 				t.Errorf("the output does not say why hooks.json stays:\n%s", out)
 			}
 		})
@@ -571,9 +571,17 @@ func TestApply_C_2_DoesNotTakeOverAFileThatWasAlreadyRight(t *testing.T) {
 		t.Fatalf("precondition: the skill is right already\n%s", out)
 	}
 	editProject(t, project, drop("skills", "deploy"))
-	applyOutput(t)
+	for range 2 {
+		if out := applyOutput(t); !strings.Contains(out, "it was there before SquadAI used it") {
+			t.Errorf("apply does not say why the skill stays:\n%s", out)
+		}
+		if got, err := os.ReadFile(mine); err != nil || string(got) != body {
+			t.Errorf("the user's skill holds %q (%v)", got, err)
+		}
+	}
+	removeOutput(t, "--force")
 	if got, err := os.ReadFile(mine); err != nil || string(got) != body {
-		t.Errorf("the user's skill holds %q (%v)", got, err)
+		t.Errorf("after remove, the user's skill holds %q (%v)", got, err)
 	}
 }
 

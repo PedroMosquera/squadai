@@ -54,6 +54,8 @@ type Options struct {
 	// SummaryTokens holds real token counts for each component's summary
 	// render, computed by the caller. Missing entries fall back to tokens/2.
 	SummaryTokens map[domain.ComponentID]int
+	// Required components stay in full, also when the rest does not fit then.
+	Required map[domain.ComponentID]bool
 }
 
 // summarizableComponents can degrade to a condensed render (ModeSummary)
@@ -74,12 +76,10 @@ var componentPriority = []domain.ComponentID{
 	domain.ComponentSkills,
 	domain.ComponentMemory,
 	domain.ComponentRules,
-	domain.ComponentSettings,
 	domain.ComponentMCP,
 	domain.ComponentAgents,
 	domain.ComponentEfficiency,
 	domain.ComponentBrand,
-	domain.ComponentPermissions,
 }
 
 // budgetFileName is the persisted budget sidecar under .squadai/.
@@ -92,7 +92,8 @@ func budgetPath(projectDir string) string {
 
 // isContentComponent reports whether c is a content component subject to budget
 // truncation. Components not in the priority list (cleanup, hooks, agent_teams,
-// workflows) are operational and always kept in ModeFull.
+// workflows, settings, permissions) are always kept in ModeFull. Permissions
+// protect files, so no cap may leave them out.
 func isContentComponent(c domain.ComponentID) bool {
 	for _, p := range componentPriority {
 		if p == c {
@@ -101,6 +102,9 @@ func isContentComponent(c domain.ComponentID) bool {
 	}
 	return false
 }
+
+// CanDrop reports whether a token cap may shorten or leave out c.
+func CanDrop(c domain.ComponentID) bool { return isContentComponent(c) }
 
 // priorityRank returns the drop-order rank of a content component (lower drops
 // first). Operational components sort after all content components.
@@ -127,11 +131,8 @@ func componentTokens(component domain.ComponentID, actions []domain.PlannedActio
 		if a.Action == domain.ActionDelete || a.TargetPath == "" {
 			continue
 		}
-		data, err := os.ReadFile(a.TargetPath)
+		data, err := fileutil.ReadTarget(a.ProjectDir, a.TargetPath)
 		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
 			return 0, fmt.Errorf("read %s: %w", a.TargetPath, err)
 		}
 		total += tokenprofile.ApproxTokens(data)
@@ -144,7 +145,7 @@ func componentTokens(component domain.ComponentID, actions []domain.PlannedActio
 // per-component token counts from the TargetPath files, then — when over cap —
 // walks the priority list (lowest first) trying ModeSummary before ModeOmit.
 // Operational components (cleanup, hooks, agent_teams, workflows) are always
-// kept in ModeFull. Missing target files count as 0 tokens and never error.
+// kept in ModeFull, and so are the required ones. Missing target files count as 0 tokens and never error.
 func Fit(actions []domain.PlannedAction, opts Options) (*FitResult, error) {
 	// Group actions by component, preserving first-seen order.
 	groups := make(map[domain.ComponentID][]domain.PlannedAction)
@@ -174,6 +175,9 @@ func Fit(actions []domain.PlannedAction, opts Options) (*FitResult, error) {
 
 	// effective returns the token contribution of a component under its mode.
 	effective := func(c domain.ComponentID) int {
+		if !isContentComponent(c) && c != domain.ComponentWorkflows {
+			return 0 // the model never reads it
+		}
 		switch modeByComp[c] {
 		case ModeOmit:
 			return 0
@@ -211,7 +215,7 @@ func Fit(actions []domain.PlannedAction, opts Options) (*FitResult, error) {
 			if _, ok := groups[c]; !ok {
 				continue
 			}
-			if !summarizableComponents[c] {
+			if !summarizableComponents[c] || opts.Required[c] {
 				continue
 			}
 			if modeByComp[c] != ModeFull {
@@ -229,7 +233,7 @@ func Fit(actions []domain.PlannedAction, opts Options) (*FitResult, error) {
 				if _, ok := groups[c]; !ok {
 					continue
 				}
-				if modeByComp[c] == ModeOmit {
+				if modeByComp[c] == ModeOmit || opts.Required[c] {
 					continue
 				}
 				modeByComp[c] = ModeOmit
@@ -244,10 +248,18 @@ func Fit(actions []domain.PlannedAction, opts Options) (*FitResult, error) {
 	// Build the filtered action list. Omitted components are dropped; summary
 	// components keep their actions tagged Mode="summary" so installers render
 	// the condensed variant. A summary action planned as Skip is upgraded to
-	// Update — the on-disk content is the full render, not the summary.
+	// Update: the on-disk content is the full render, not the summary.
 	finalActions := make([]domain.PlannedAction, 0, len(actions))
 	for _, a := range actions {
-		switch modeByComp[a.Component] {
+		if a.Mode == domain.ModeLeftAlone || a.Mode == domain.ModeLeftAsIs {
+			finalActions = append(finalActions, a)
+			continue
+		}
+		mode := modeByComp[a.Component]
+		if mode == ModeSummary && a.Mode == domain.ModeKeptForUser {
+			mode = ModeFull
+		}
+		switch mode {
 		case ModeOmit:
 			continue
 		case ModeSummary:
@@ -303,7 +315,7 @@ func Persist(projectDir string, result *FitResult) error {
 		return fmt.Errorf("marshal applied budget: %w", err)
 	}
 	data = append(data, '\n')
-	if _, err := fileutil.WriteAtomic(budgetPath(projectDir), data, 0o644); err != nil {
+	if _, err := fileutil.WriteAtomic(projectDir, budgetPath(projectDir), data, 0o644); err != nil {
 		return fmt.Errorf("write applied budget: %w", err)
 	}
 	return nil

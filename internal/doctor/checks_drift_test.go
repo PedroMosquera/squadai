@@ -130,7 +130,7 @@ func TestCheckDriftFile_JSON_InvalidJSON_Fail(t *testing.T) {
 func writeManagedJSON(t *testing.T, projectDir, relPath string, content []byte, managedKeys []string) {
 	t.Helper()
 	abs := filepath.Join(projectDir, relPath)
-	if _, err := fileutil.WriteAtomic(abs, content, 0o644); err != nil {
+	if _, err := fileutil.WriteAtomic("", abs, content, 0o644); err != nil {
 		t.Fatalf("write %s: %v", relPath, err)
 	}
 	if err := managed.WriteManagedKeys(projectDir, relPath, managedKeys); err != nil {

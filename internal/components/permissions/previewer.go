@@ -54,7 +54,7 @@ func (i *Installer) Preview(adapter domain.Adapter, homeDir, projectDir string) 
 
 // readFileOrEmpty reads a file, returning nil if it does not exist.
 func readFileOrEmpty(path string) ([]byte, error) {
-	data, err := os.ReadFile(path)
+	data, err := fileutil.ReadText(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil

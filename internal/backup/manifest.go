@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -16,6 +17,7 @@ type Manifest struct {
 	ID            string         `json:"id"`
 	Timestamp     time.Time      `json:"timestamp"`
 	Command       string         `json:"command"`
+	Project       string         `json:"project,omitempty"` // empty in backups of older versions
 	AffectedFiles []FileSnapshot `json:"affected_files"`
 	Status        string         `json:"status"` // "complete", "rolled_back", "restored"
 }
@@ -26,6 +28,28 @@ type FileSnapshot struct {
 	ChecksumBefore string `json:"checksum_before,omitempty"` // SHA-256 hex; empty if file didn't exist
 	ExistedBefore  bool   `json:"existed_before"`
 	BackupFile     string `json:"backup_file"` // relative path within backup dir (e.g., "files/0")
+	// Mode is 0 when unknown, as in backups of older versions.
+	Mode os.FileMode `json:"mode,omitempty"`
+	// Folder is where the folder of Path was, links followed, and Target where Path
+	// led when it was a link. Backups of older versions have neither.
+	Folder string `json:"folder,omitempty"`
+	Target string `json:"target,omitempty"`
+}
+
+// project returns the project whose files are in the backup. Older versions did
+// not name it, but most of their backups hold its settings or its record.
+func (m *Manifest) project() string {
+	if m.Project != "" {
+		return m.Project
+	}
+	for _, f := range m.AffectedFiles {
+		dir, name := filepath.Split(f.Path)
+		dir = filepath.Clean(dir)
+		if filepath.Base(dir) == ".squadai" && (name == "managed.json" || name == "project.json") {
+			return filepath.Dir(dir)
+		}
+	}
+	return ""
 }
 
 // GenerateID creates a unique backup ID based on timestamp + random suffix.

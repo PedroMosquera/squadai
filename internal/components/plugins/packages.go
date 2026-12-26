@@ -70,15 +70,16 @@ func packageIdentity(agent domain.AgentID, entry any) string {
 // but never writes.
 func (i *Installer) mergePackages(agent domain.AgentID, path, projectDir string, policy domain.ApplyPolicy) (packageMerge, error) {
 	key := domain.PackageSettingsKey(agent)
-	existing, err := fileutil.ReadJSONFile(path)
-	if err != nil {
-		return packageMerge{}, fmt.Errorf("read %s: %w", path, err)
+	existing, unwritable := fileutil.ReadJSONTarget(projectDir, path)
+	if unwritable != nil && !managed.Unwritable(unwritable) {
+		return packageMerge{}, fmt.Errorf("read %s: %w", path, unwritable)
 	}
-	m := packageMerge{key: key, fileMerge: fileMerge{existing: existing, doc: make(map[string]any, len(existing)+1)}}
+	m := packageMerge{key: key, fileMerge: fileMerge{existing: existing, unwritable: unwritable, doc: make(map[string]any, len(existing)+1)}}
 	for k, v := range existing {
 		m.doc[k] = v
 	}
 	var ownedBefore []string
+	var err error
 	if projectDir != "" {
 		ownedBefore, m.tracked, err = managed.ReadManagedEntries(projectDir, relToProject(projectDir, path), key)
 		if err != nil {
@@ -194,7 +195,21 @@ func (i *Installer) planPackages(adapter domain.Adapter, projectDir string) ([]d
 	default:
 		action.Action = domain.ActionUpdate
 	}
-	return []domain.PlannedAction{action}, nil
+	if m.unwritable != nil {
+		current, _ := m.existing[m.key].([]any)
+		for _, entry := range i.desiredPackages(adapter.ID()) {
+			if !slices.Contains(current, any(entry)) {
+				action.Unmet = append(action.Unmet, m.key+" "+entry)
+			}
+		}
+		after, _ := m.doc[m.key].([]any)
+		for _, entry := range current {
+			if name, isText := entry.(string); isText && !slices.Contains(after, entry) {
+				action.Unmet = append(action.Unmet, m.key+" "+name+managed.NoLongerSetUp)
+			}
+		}
+	}
+	return []domain.PlannedAction{managed.LeaveAsIs(action, m.unwritable)}, nil
 }
 
 func (i *Installer) applyPackages(action domain.PlannedAction) error {
@@ -205,14 +220,14 @@ func (i *Installer) applyPackages(action domain.PlannedAction) error {
 	if len(m.conflicts) > 0 && !i.policy.KeepUserValues {
 		return &domain.ConflictError{TargetPath: action.TargetPath, Conflicts: conflictsToDomain(m.conflicts)}
 	}
-	data, err := fileutil.MarshalForFile(action.TargetPath, m.doc)
+	data, err := fileutil.MarshalForFile(action.ProjectDir, action.TargetPath, m.doc)
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(action.TargetPath), 0755); err != nil {
 		return fmt.Errorf("create settings dir: %w", err)
 	}
-	if _, err := fileutil.WriteAtomic(action.TargetPath, data, 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, data, 0644); err != nil {
 		return fmt.Errorf("write settings: %w", err)
 	}
 	if i.projectDir == "" {
@@ -226,26 +241,10 @@ func (i *Installer) applyPackages(action domain.PlannedAction) error {
 		return nil
 	}
 	if m.tracked {
-		return forgetManagedKey(i.projectDir, rel, m.key)
-	}
-	return nil
-}
-
-// forgetManagedKey drops key from the file's sidecar record once SquadAI
-// owns nothing under it, so drift checks stop expecting the key.
-func forgetManagedKey(projectDir, rel, key string) error {
-	keys, err := managed.ReadManagedKeys(projectDir, rel)
-	if err != nil {
-		return fmt.Errorf("read managed keys: %w", err)
-	}
-	remaining := slices.DeleteFunc(keys, func(k string) bool { return k == key })
-	if len(remaining) == 0 {
-		err = managed.RemoveManagedFile(projectDir, rel)
-	} else {
-		err = managed.WriteManagedKeys(projectDir, rel, remaining)
-	}
-	if err != nil {
-		return fmt.Errorf("write managed keys: %w", err)
+		// Drift checks would go on expecting the key.
+		if err := managed.ForgetKeys(i.projectDir, rel, m.key); err != nil {
+			return fmt.Errorf("write managed keys: %w", err)
+		}
 	}
 	return nil
 }
@@ -257,7 +256,10 @@ func (i *Installer) verifyPackages(adapter domain.Adapter, projectDir string) []
 	if path == "" {
 		return nil
 	}
-	doc, _ := fileutil.ReadJSONFile(path)
+	doc, err := fileutil.ReadJSONFile(path)
+	if managed.Unwritable(err) {
+		return nil
+	}
 	list, _ := doc[key].([]any)
 
 	var results []domain.VerifyResult

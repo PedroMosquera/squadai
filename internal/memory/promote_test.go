@@ -58,3 +58,26 @@ func TestPromote(t *testing.T) {
 		t.Errorf("promoted path %q does not contain category", newRel)
 	}
 }
+
+func TestPromote_LeavesANoteOfTheSameNameAlone(t *testing.T) {
+	project := t.TempDir()
+	inbox, there := filepath.Join(project, "docs", "memory", "_inbox", "auth.md"), filepath.Join(project, "docs", "memory", "decisions", "auth.md")
+	for path, body := range map[string]string{inbox: "new\n", there: "old\n"} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, note := range []string{inbox, there} {
+		if _, err := Promote(project, note, "decisions"); err == nil {
+			t.Errorf("promote %s: want a refusal", note)
+		}
+	}
+	for path, want := range map[string]string{inbox: "new\n", there: "old\n"} {
+		if body, err := os.ReadFile(path); err != nil || string(body) != want {
+			t.Errorf("%s holds %q, %v", path, body, err)
+		}
+	}
+}

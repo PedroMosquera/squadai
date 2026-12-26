@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 
@@ -56,20 +55,30 @@ func (i *Installer) planLegacyMigration(agent domain.AgentID) ([]domain.PlannedA
 		return nil, err
 	}
 	cfg := i.agentConfigs[agent]
-	return []domain.PlannedAction{{
+	action := domain.PlannedAction{
 		ID:          fmt.Sprintf("%s-mcp-legacy", agent),
 		Agent:       agent,
 		Component:   domain.ComponentMCP,
 		Action:      domain.ActionUpdate,
 		TargetPath:  cfg.legacyPath,
 		Description: legacyPrefix + "move squadai MCP servers to " + relToProject(cfg.projectDir, cfg.configPath),
-	}}, nil
+	}
+	_, err = fileutil.ReadJSONFile(cfg.legacyPath)
+	if managed.Unwritable(err) {
+		action.Action = domain.ActionSkip // nothing is missing from the old file
+	}
+	return []domain.PlannedAction{managed.LeaveAsIs(action, err)}, nil
 }
 
 func (i *Installer) verifyLegacyMigration(agent domain.AgentID) ([]domain.VerifyResult, error) {
 	pending, err := i.legacyPending(agent)
 	if err != nil || !pending {
 		return nil, err
+	}
+	for _, path := range []string{i.agentConfigs[agent].configPath, i.agentConfigs[agent].legacyPath} {
+		if _, err := fileutil.ReadJSONFile(path); managed.Unwritable(err) {
+			return nil, nil
+		}
 	}
 	return []domain.VerifyResult{{
 		Check:     "mcp-legacy-migrated",
@@ -86,7 +95,7 @@ func (i *Installer) verifyLegacyMigration(agent domain.AgentID) ([]domain.Verify
 // legacy file does not exist.
 func (i *Installer) legacyRemainder(agent domain.AgentID) (map[string]any, error) {
 	cfg := i.agentConfigs[agent]
-	doc, err := fileutil.ReadJSONFile(cfg.legacyPath)
+	doc, err := fileutil.ReadJSONTarget(cfg.projectDir, cfg.legacyPath)
 	if err != nil {
 		return nil, fmt.Errorf("read legacy MCP config: %w", err)
 	}
@@ -101,7 +110,7 @@ func (i *Installer) legacyRemainder(agent domain.AgentID) (map[string]any, error
 	if err != nil {
 		return nil, err
 	}
-	owned, _, _, err := ownedServers(cfg.projectDir, cfg.legacyPath, cfg.legacyRootKey, desired)
+	owned, _, err := ownedServers(cfg.projectDir, cfg.legacyPath, cfg.legacyRootKey, desired)
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +170,7 @@ func (i *Installer) applyLegacyMigration(action domain.PlannedAction) error {
 	}
 
 	if remove {
-		if err := os.Remove(action.TargetPath); err != nil && !os.IsNotExist(err) {
+		if err := fileutil.Remove(action.ProjectDir, action.TargetPath); err != nil {
 			return fmt.Errorf("remove legacy MCP config: %w", err)
 		}
 		if err := managed.UntrackCreatedFile(cfg.projectDir, rel); err != nil {
@@ -170,11 +179,11 @@ func (i *Installer) applyLegacyMigration(action domain.PlannedAction) error {
 		return managed.RemoveManagedFile(cfg.projectDir, rel)
 	}
 	if doc != nil {
-		data, err := fileutil.MarshalForFile(action.TargetPath, doc)
+		data, err := fileutil.MarshalForFile(action.ProjectDir, action.TargetPath, doc)
 		if err != nil {
 			return err
 		}
-		if _, err := fileutil.WriteAtomic(action.TargetPath, data, 0644); err != nil {
+		if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, data, 0644); err != nil {
 			return fmt.Errorf("write legacy MCP config: %w", err)
 		}
 	}

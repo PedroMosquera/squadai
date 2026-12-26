@@ -3,10 +3,15 @@ package settings
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
+	"strings"
 
+	"github.com/PedroMosquera/squadai/internal/adapters/claude"
+	"github.com/PedroMosquera/squadai/internal/components/hooks"
+	"github.com/PedroMosquera/squadai/internal/components/permissions"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
@@ -64,168 +69,378 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	// Capture project dir so Apply can write to the centralized sidecar.
 	i.projectDir = projectDir
 
-	agentID := string(adapter.ID())
-	settings, ok := i.adapterSettings[agentID]
-	if !ok || len(settings) == 0 {
-		return nil, nil
-	}
-
 	targetPath := adapter.ProjectConfigFile(projectDir)
 	if targetPath == "" {
 		return nil, nil
 	}
+	m, err := i.merge(adapter.ID(), projectDir, targetPath, domain.ApplyPolicy{})
+	if err != nil && !managed.Unwritable(err) {
+		return nil, err
+	}
+	if m.nothingToSay() {
+		return nil, nil
+	}
 
-	actionID := fmt.Sprintf("%s-settings", agentID)
-
-	existing, err := fileutil.ReadJSONFile(targetPath)
+	action := domain.PlannedAction{
+		ID:          fmt.Sprintf("%s-settings", adapter.ID()),
+		Agent:       adapter.ID(),
+		Component:   domain.ComponentSettings,
+		Action:      domain.ActionUpdate,
+		TargetPath:  targetPath,
+		Description: "update managed settings keys",
+	}
+	switch {
+	case m.current():
+		action.Action, action.Description = domain.ActionSkip, "settings file already up to date"
+	case m.existing == nil:
+		action.Action, action.Description = domain.ActionCreate, "create settings file with managed keys"
+	}
 	if err != nil {
-		return nil, fmt.Errorf("read settings file: %w", err)
-	}
-
-	if existing == nil {
-		return []domain.PlannedAction{
-			{
-				ID:          actionID,
-				Agent:       adapter.ID(),
-				Component:   domain.ComponentSettings,
-				Action:      domain.ActionCreate,
-				TargetPath:  targetPath,
-				Description: "create settings file with managed keys",
-			},
-		}, nil
-	}
-
-	// Check if managed keys are all up to date.
-	// For OpenCode, also check that $schema is present.
-	allExpected := settings
-	if agentID == string(domain.AgentOpenCode) {
-		allExpected = make(map[string]interface{}, len(settings)+1)
-		for k, v := range settings {
-			allExpected[k] = v
+		for _, key := range slices.Sorted(maps.Keys(m.parts.Values)) {
+			switch {
+			case m.doc[key] == nil && m.existing[key] != nil:
+				action.Unmet = append(action.Unmet, key+managed.NoLongerSetUp)
+			case m.parts.Conflicts[key] != nil || !managedKeysMatch(m.existing, map[string]any{key: m.doc[key]}):
+				action.Unmet = append(action.Unmet, key)
+			}
 		}
-		allExpected["$schema"] = "https://opencode.ai/config.json"
 	}
-	if managedKeysMatch(existing, allExpected) {
-		return []domain.PlannedAction{
-			{
-				ID:          actionID,
-				Agent:       adapter.ID(),
-				Component:   domain.ComponentSettings,
-				Action:      domain.ActionSkip,
-				TargetPath:  targetPath,
-				Description: "settings file already up to date",
-			},
-		}, nil
+	actions := []domain.PlannedAction{managed.LeaveAsIs(action, err)}
+	for id, note := range map[string]string{"kept": m.keptNote(targetPath), "unsure": m.unsureNote(targetPath)} {
+		if note != "" {
+			action.ID, action.Action, action.Mode, action.Description = fmt.Sprintf("%s-settings-%s", adapter.ID(), id), domain.ActionSkip, domain.ModeLeftAsIs, note
+			actions = append(actions, action)
+		}
 	}
-
-	return []domain.PlannedAction{
-		{
-			ID:          actionID,
-			Agent:       adapter.ID(),
-			Component:   domain.ComponentSettings,
-			Action:      domain.ActionUpdate,
-			TargetPath:  targetPath,
-			Description: "update managed settings keys",
-		},
-	}, nil
+	slices.SortFunc(actions, func(a, b domain.PlannedAction) int { return strings.Compare(a.ID, b.ID) })
+	return actions, nil
 }
 
 // Apply executes a single planned action. It merges the adapter's managed
-// settings into the target file using user-wins semantics — any top-level
-// key SquadAI has never claimed is preserved on disk unless the active
-// ApplyPolicy grants overwrite consent for that key.
+// settings into the target file part by part: see managed.MergeSettings. A
+// value of the user's that would have to give way is a conflict, unless the
+// active ApplyPolicy grants overwrite consent for its top-level key.
 func (i *Installer) Apply(action domain.PlannedAction) error {
 	if action.Action == domain.ActionSkip {
 		return nil
 	}
 
-	agentID := string(action.Agent)
-	settings := i.adapterSettings[agentID]
-	if len(settings) == 0 {
-		return nil
-	}
-
-	incoming := make(map[string]any, len(settings)+1)
-	incomingKeys := make([]string, 0, len(settings)+1)
-	for key, val := range settings {
-		incoming[key] = val
-		incomingKeys = append(incomingKeys, key)
-	}
-	if agentID == string(domain.AgentOpenCode) {
-		incoming["$schema"] = "https://opencode.ai/config.json"
-		incomingKeys = append(incomingKeys, "$schema")
-	}
-
-	dir := filepath.Dir(action.TargetPath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return fmt.Errorf("create settings dir: %w", err)
-	}
-
-	relPath := action.TargetPath
-	if i.projectDir != "" {
-		if rel, relErr := filepath.Rel(i.projectDir, action.TargetPath); relErr == nil {
-			relPath = rel
-		}
-	}
-
-	var existingManaged []string
-	if i.projectDir != "" {
-		keys, err := managed.ReadManagedKeys(i.projectDir, relPath)
-		if err != nil {
-			return fmt.Errorf("read managed keys sidecar: %w", err)
-		}
-		existingManaged = keys
-	}
-
-	overrides := i.policy.EffectiveOverrides(action.TargetPath, incomingKeys)
-
-	res, err := fileutil.MergeAndWriteJSON(action.TargetPath, incoming, existingManaged, overrides, 0644)
+	m, err := i.merge(action.Agent, i.projectDir, action.TargetPath, i.policy)
 	if err != nil {
-		return fmt.Errorf("merge and write settings: %w", err)
+		return err
 	}
-	if len(res.Conflicts) > 0 && i.policy.KeepUserValues {
-		for _, c := range res.Conflicts {
-			delete(incoming, c.Key)
-		}
-		res, err = fileutil.MergeAndWriteJSON(action.TargetPath, incoming, existingManaged, overrides, 0644)
-		if err != nil {
-			return fmt.Errorf("merge and write settings: %w", err)
-		}
-	}
-	if len(res.Conflicts) > 0 {
+	if len(m.conflicts) > 0 && !i.policy.KeepUserValues {
 		return &domain.ConflictError{
 			TargetPath: action.TargetPath,
-			Conflicts:  conflictsToDomain(res.Conflicts),
+			Conflicts:  conflictsToDomain(m.conflicts),
 		}
 	}
 
-	if i.projectDir != "" {
-		finalManaged := unionKeys(existingManaged, res.NewlyManaged)
-		if err := managed.WriteManagedKeys(i.projectDir, relPath, finalManaged); err != nil {
-			return fmt.Errorf("write managed keys sidecar: %w", err)
-		}
+	data, err := m.render(action.Agent, action.ProjectDir, action.TargetPath, m.doc)
+	if err != nil {
+		return err
 	}
+	if err := os.MkdirAll(filepath.Dir(action.TargetPath), 0755); err != nil {
+		return fmt.Errorf("create settings dir: %w", err)
+	}
+	if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, data, 0644); err != nil {
+		return fmt.Errorf("write settings: %w", err)
+	}
+	if i.projectDir == "" {
+		return nil
+	}
+	return i.recordParts(action.TargetPath, m)
+}
 
+// RecordSkipped implements domain.SkipRecorder. The file can be right while the
+// record, made by an older version, says less than this one needs.
+func (i *Installer) RecordSkipped(action domain.PlannedAction) error {
+	if action.Mode != "" || i.projectDir == "" {
+		return nil
+	}
+	m, err := i.merge(action.Agent, i.projectDir, action.TargetPath, domain.ApplyPolicy{})
+	if err != nil {
+		return err
+	}
+	m.parts.Gone = nil // nothing left the file
+	return i.recordParts(action.TargetPath, m)
+}
+
+// SettleRecord puts on record, part by part, what a version up to 0.11.0 claimed
+// as whole keys of the file of tool, so that a removal leaves what the user added.
+func SettleRecord(adapters map[string]domain.AdapterConfig, tool domain.Adapter, projectDir string) error {
+	path := tool.ProjectConfigFile(projectDir)
+	if path == "" || !tool.SupportsComponent(domain.ComponentSettings) {
+		return nil
+	}
+	if older, err := managed.WithoutSettingsRecord(projectDir, path); err != nil || !older {
+		return err
+	}
+	i := New(adapters)
+	i.projectDir = projectDir
+	err := i.RecordSkipped(domain.PlannedAction{Agent: tool.ID(), TargetPath: path})
+	if managed.Unwritable(err) {
+		return nil
+	}
+	return err
+}
+
+func (i *Installer) recordParts(path string, m merge) error {
+	if err := managed.RecordSettings(i.projectDir, path, m.parts); err != nil {
+		return fmt.Errorf("record settings: %w", err)
+	}
 	return nil
 }
 
-// unionKeys returns the sorted, deduped union of two string slices. Used to
-// maintain the sidecar's managed-keys set across merges — keys SquadAI
-// previously claimed must be retained even if this merge didn't touch them.
-func unionKeys(a, b []string) []string {
-	set := make(map[string]bool, len(a)+len(b))
-	for _, k := range a {
-		set[k] = true
+const keptSuffix = "-settings-kept"
+
+// WithConsent returns actions for a user who agreed to have every value of
+// theirs replaced that stands where the setup wants another.
+func WithConsent(actions []domain.PlannedAction) []domain.PlannedAction {
+	out := make([]domain.PlannedAction, 0, len(actions))
+	for _, a := range actions {
+		if a.Component != domain.ComponentSettings || !strings.HasSuffix(a.ID, keptSuffix) {
+			out = append(out, a)
+			continue
+		}
+		main := slices.IndexFunc(out, func(b domain.PlannedAction) bool { return b.ID+"-kept" == a.ID })
+		if main >= 0 && out[main].Action == domain.ActionSkip {
+			out[main].Action, out[main].Description = domain.ActionUpdate, "update managed settings keys"
+		}
 	}
-	for _, k := range b {
-		set[k] = true
-	}
-	out := make([]string, 0, len(set))
-	for k := range set {
-		out = append(out, k)
-	}
-	sort.Strings(out)
 	return out
+}
+
+// yieldingKeys are the keys in which a value of the user stands also against
+// the setup.
+func yieldingKeys(agent domain.AgentID) []string {
+	if agent != domain.AgentClaudeCode {
+		return nil
+	}
+	return []string{"env", "hooks", "permissions"}
+}
+
+type merge struct {
+	existing, doc map[string]any
+	declared      bool
+	conflicts     []fileutil.MergeConflict
+	parts         managed.SettingsMerge
+	// rules is the new order of OpenCode's permission, nil when it does not change.
+	rules *fileutil.KeyOrder
+}
+
+func (m merge) nothingToSay() bool { return !m.declared && len(m.parts.Values) == 0 }
+
+// current reports whether the file holds what the setup asks for. A conflict is
+// a value that is not what the setup asks for.
+func (m merge) current() bool {
+	return m.rules == nil && len(m.conflicts) == 0 && len(m.existing) == len(m.doc) && managedKeysMatch(m.existing, m.doc)
+}
+
+func (m merge) keptNote(path string) string {
+	if len(m.parts.Kept) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s keeps your own %s, so SquadAI left its own out", path, listed(m.parts.Kept))
+}
+
+func (m merge) unsureNote(path string) string {
+	if len(m.parts.Unsure) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s keeps %s: the setup does not ask for it, but SquadAI cannot tell whether it is yours", path, listed(m.parts.Unsure))
+}
+
+func listed(names []string) string {
+	const most = 5
+	if more := len(names) - most; more > 0 {
+		return fmt.Sprintf("%s and %d more", strings.Join(names[:most], ", "), more)
+	}
+	if last := len(names) - 1; last > 0 {
+		return strings.Join(names[:last], ", ") + " and " + names[last]
+	}
+	return names[0]
+}
+
+// merge reads the file at path and works out what the settings for agent make
+// of it, also with an error for which managed.Unwritable is true.
+func (i *Installer) merge(agent domain.AgentID, projectDir, path string, policy domain.ApplyPolicy) (merge, error) {
+	existing, problem := fileutil.ReadJSONTarget(projectDir, path)
+	if problem != nil && !managed.Unwritable(problem) {
+		return merge{}, fmt.Errorf("read settings file: %w", problem)
+	}
+	want := maps.Clone(i.adapterSettings[string(agent)])
+	if agent == domain.AgentOpenCode && len(want) > 0 {
+		want["$schema"] = "https://opencode.ai/config.json"
+	}
+	parts, err := managed.MergeSettings(projectDir, path, yieldingKeys(agent), want, existing, managed.SettingsOptions{
+		Overwrite: policy.EffectiveOverrides(path, slices.Concat(slices.Collect(maps.Keys(want)), yieldingKeys(agent))),
+		Elsewhere: func(text string) bool { return text == claude.AgentTeamsEnvVar || hooks.MentionsOwned([]byte(text)) },
+	})
+	if err != nil {
+		return merge{}, fmt.Errorf("read what the settings set: %w", err)
+	}
+
+	m := merge{existing: existing, doc: make(map[string]any), declared: len(want) > 0, parts: parts}
+	maps.Copy(m.doc, existing)
+	for key, value := range parts.Values {
+		if m.doc[key] = value; value == nil {
+			delete(m.doc, key)
+		}
+	}
+	if problem == nil && agent == domain.AgentOpenCode && m.doc["permission"] != nil {
+		order, err := m.order(agent, projectDir, path, m.doc)
+		if err != nil {
+			return merge{}, err
+		}
+		rules, next, gone, err := permissions.GiveWay(m.doc["permission"], want["permission"], order.Child("permission"), parts.Others["permission"])
+		if err != nil {
+			return merge{}, err
+		}
+		m.doc["permission"], m.rules, m.parts.Gone = rules, next, map[string][][]string{"permission": gone}
+	}
+	if problem == nil && agent == domain.AgentOpenCode {
+		if err := m.keepWhatWouldLose(agent, projectDir, path, policy); err != nil {
+			return merge{}, err
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(parts.Conflicts)) {
+		m.conflicts = append(m.conflicts, fileutil.MergeConflict{Key: key, UserValue: existing[key], IncomingValue: parts.Conflicts[key]})
+	}
+	return m, problem
+}
+
+// keepWhatWouldLose makes it a conflict when a rule that only the user has would
+// lose to a weaker one in another section, which no place in the file can prevent.
+func (m *merge) keepWhatWouldLose(agent domain.AgentID, projectDir, path string, policy domain.ApplyPolicy) error {
+	was, err := fileutil.ReadFileKeyOrder(projectDir, path)
+	if err != nil {
+		return err
+	}
+	order, err := m.order(agent, projectDir, path, m.doc)
+	if err != nil {
+		return err
+	}
+	for _, set := range managed.RuleSets(m.existing) {
+		key := set[0]
+		if m.parts.Conflicts[key] != nil || policy.AllowOverride(path, key) {
+			continue
+		}
+		before, next := was, order
+		for _, name := range set {
+			before, next = before.Child(name), next.Child(name)
+		}
+		var own []any
+		for _, rules := range []any{m.parts.Wrote(key), m.parts.Shared(key), treeOf(m.parts.Others[key])} {
+			own = append(own, valueAt(map[string]any{key: rules}, set))
+		}
+		if permissions.Lifts(valueAt(m.existing, set), before, valueAt(m.doc, set), next, own) {
+			m.parts.Refuse(key, m.doc[key])
+			m.doc[key] = m.existing[key]
+			if key == "permission" {
+				m.rules = nil
+			}
+		}
+	}
+	return nil
+}
+
+// render returns doc, one of m, as the content of the file at path.
+func (m merge) render(agent domain.AgentID, projectDir, path string, doc map[string]any) ([]byte, error) {
+	order, err := m.order(agent, projectDir, path, doc)
+	if err != nil {
+		return nil, err
+	}
+	return order.Marshal(doc)
+}
+
+// order returns the order of the file at path, with a place for what doc adds.
+func (m merge) order(agent domain.AgentID, projectDir, path string, doc map[string]any) (*fileutil.KeyOrder, error) {
+	order, err := fileutil.ReadFileKeyOrder(projectDir, path)
+	if err != nil {
+		return nil, err
+	}
+	if m.rules != nil {
+		*order.Child("permission") = *m.rules
+	}
+	if agent == domain.AgentOpenCode {
+		for _, path := range managed.RuleSets(doc) {
+			at := order
+			for _, name := range path {
+				at = at.Child(name)
+			}
+			of := func(values any) any { return valueAt(map[string]any{path[0]: values}, path) }
+			placeRules(at, valueAt(doc, path), of(m.parts.Wrote(path[0])), of(m.parts.Shared(path[0])), of(treeOf(m.parts.Others[path[0]])))
+		}
+	}
+	return order, nil
+}
+
+// placeRules gives the rules that order lacks a place. OpenCode applies the last
+// one that matches: a rule of the setup goes after those it asks for that sort
+// before it, the general ones, and after each that it restricts, but ahead of a
+// deny that is not its own and that it is weaker than, of a stricter rule that
+// only the user has, and of each stricter one of the setup that sorts after it.
+func placeRules(order *fileutil.KeyOrder, rules, own, shared, overlay any) {
+	all, _ := rules.(map[string]any)
+	mine, _ := own.(map[string]any)
+	both, _ := shared.(map[string]any)
+	asks, _ := overlay.(map[string]any)
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		if keys := order.Keys(); !slices.Contains(keys, name) {
+			at, strength := 0, managed.RuleStrength(all[name])
+			for i, key := range keys {
+				general := mine[name] != nil && key < name && (mine[key] != nil || both[key] != nil || asks[key] != nil && permissions.SameTool(key, name))
+				restricts := permissions.Covers(key, name) || all[name] == "deny" && mine[key] == nil && asks[key] == nil && permissions.Overlap(key, name) && !permissions.Covers(name, key)
+				if general || restricts && managed.RuleStrength(all[key]) < strength {
+					at = i + 1
+				}
+			}
+			stricter := slices.IndexFunc(keys, func(key string) bool {
+				return mine[key] != nil && key > name && managed.RuleStrength(all[key]) > strength && permissions.Overlap(key, name)
+			})
+			if stricter >= 0 {
+				at = min(at, stricter)
+			}
+			_, isRule := all[name].(string)
+			theirs := slices.IndexFunc(keys, func(key string) bool {
+				usersOnly := mine[key] == nil && both[key] == nil && asks[key] == nil
+				return mine[key] == nil && all[key] == "deny" || permissions.Weakens(name, all[name], key, all[key], mine[key]) ||
+					isRule && usersOnly && managed.RuleStrength(all[key]) > strength && permissions.Overlap(key, name)
+			})
+			if theirs >= 0 && all[name] != "deny" {
+				at = min(at, theirs)
+			}
+			order.Insert(at, name)
+		}
+		placeRules(order.Child(name), all[name], mine[name], both[name], asks[name])
+	}
+}
+
+// treeOf returns nested objects in which each of paths leads to a value.
+func treeOf(paths [][]string) map[string]any {
+	root := make(map[string]any)
+	for _, path := range paths {
+		at := root
+		for _, name := range path {
+			next, isMap := at[name].(map[string]any)
+			if !isMap {
+				next = make(map[string]any)
+				at[name] = next
+			}
+			at = next
+		}
+	}
+	return root
+}
+
+func valueAt(doc map[string]any, path []string) any {
+	var value any = doc
+	for _, name := range path {
+		object, _ := value.(map[string]any)
+		value = object[name]
+	}
+	return value
 }
 
 // conflictsToDomain adapts fileutil merge conflicts into domain.Conflict.
@@ -261,9 +476,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 		return nil, nil
 	}
 
-	agentID := string(adapter.ID())
-	settings, ok := i.adapterSettings[agentID]
-	if !ok || len(settings) == 0 {
+	if len(i.adapterSettings[string(adapter.ID())]) == 0 {
 		return nil, nil
 	}
 
@@ -272,33 +485,19 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 		return nil, nil
 	}
 
-	var results []domain.VerifyResult
-
-	existing, err := fileutil.ReadJSONFile(targetPath)
-	if err != nil || existing == nil {
-		results = append(results, domain.VerifyResult{
+	m, err := i.merge(adapter.ID(), projectDir, targetPath, domain.ApplyPolicy{})
+	if managed.Unwritable(err) {
+		return nil, nil
+	}
+	if err != nil || m.existing == nil {
+		return []domain.VerifyResult{{
 			Check:   "settings-file-exists",
 			Passed:  false,
 			Message: fmt.Sprintf("settings file not found: %s", targetPath),
-		})
-		return results, nil
+		}}, nil
 	}
-	results = append(results, domain.VerifyResult{
-		Check:  "settings-file-exists",
-		Passed: true,
-	})
-
-	// Check managed keys match expected values.
-	// For OpenCode, also verify $schema is present.
-	allExpected := settings
-	if agentID == string(domain.AgentOpenCode) {
-		allExpected = make(map[string]interface{}, len(settings)+1)
-		for k, v := range settings {
-			allExpected[k] = v
-		}
-		allExpected["$schema"] = "https://opencode.ai/config.json"
-	}
-	if managedKeysMatch(existing, allExpected) {
+	results := []domain.VerifyResult{{Check: "settings-file-exists", Passed: true}}
+	if m.current() {
 		results = append(results, domain.VerifyResult{
 			Check:  "settings-keys-current",
 			Passed: true,
@@ -310,42 +509,39 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 			Message: "managed settings keys do not match expected values",
 		})
 	}
-
+	if note := m.keptNote(targetPath); note != "" {
+		results = append(results, domain.VerifyResult{
+			Check:     "settings-keys-kept",
+			Passed:    true,
+			Severity:  domain.SeverityWarning,
+			Component: string(domain.ComponentSettings),
+			Message:   note,
+		})
+	}
 	return results, nil
+}
+
+// RenderWithConsent returns the content that Apply writes for action under policy.
+func (i *Installer) RenderWithConsent(action domain.PlannedAction, policy domain.ApplyPolicy) ([]byte, error) {
+	m, err := i.merge(action.Agent, i.projectDir, action.TargetPath, policy)
+	if err != nil {
+		return nil, err
+	}
+	return m.render(action.Agent, action.ProjectDir, action.TargetPath, m.doc)
 }
 
 // RenderContent returns the content that Apply would write for the given action,
 // without performing the write. Used by the diff renderer.
 func (i *Installer) RenderContent(action domain.PlannedAction) ([]byte, error) {
-	agentID := string(action.Agent)
-	settings := i.adapterSettings[agentID]
-	if len(settings) == 0 {
-		return nil, nil
+	m, err := i.merge(action.Agent, i.projectDir, action.TargetPath, domain.ApplyPolicy{})
+	if err != nil || !m.declared && m.current() {
+		return nil, err
 	}
-
-	existing, err := fileutil.ReadJSONFile(action.TargetPath)
-	if err != nil {
-		return nil, fmt.Errorf("read target: %w", err)
+	doc := maps.Clone(m.doc)
+	for _, c := range m.conflicts {
+		doc[c.Key] = c.IncomingValue
 	}
-	if existing == nil {
-		existing = make(map[string]interface{})
-	}
-
-	managedKeys := make([]string, 0, len(settings)+1)
-	for key, val := range settings {
-		existing[key] = val
-		managedKeys = append(managedKeys, key)
-	}
-
-	// Inject $schema for OpenCode configs.
-	if agentID == string(domain.AgentOpenCode) {
-		existing["$schema"] = "https://opencode.ai/config.json"
-		managedKeys = append(managedKeys, "$schema")
-	}
-
-	sort.Strings(managedKeys)
-
-	return fileutil.MarshalForFile(action.TargetPath, existing)
+	return m.render(action.Agent, action.ProjectDir, action.TargetPath, doc)
 }
 
 // managedKeysMatch checks whether all managed settings keys in the document

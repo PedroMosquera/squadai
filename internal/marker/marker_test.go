@@ -159,15 +159,15 @@ func TestStripAll_SingleSection(t *testing.T) {
 }
 
 func TestStripAll_MultipleSections(t *testing.T) {
-	doc := "<!-- squadai:memory -->\nmem\n<!-- /squadai:memory -->\n\n<!-- squadai:rules -->\nrules\n<!-- /squadai:rules -->\n"
+	doc := "<!-- squadai:memory -->\nmem\n<!-- /squadai:memory -->\n\n<!-- squadai:team -->\nrules\n<!-- /squadai:team -->\n"
 	got, found := StripAll(doc)
 	if !found {
 		t.Error("expected found=true")
 	}
 	assertNotContains(t, got, "<!-- squadai:memory -->")
 	assertNotContains(t, got, "<!-- /squadai:memory -->")
-	assertNotContains(t, got, "<!-- squadai:rules -->")
-	assertNotContains(t, got, "<!-- /squadai:rules -->")
+	assertNotContains(t, got, "<!-- squadai:team -->")
+	assertNotContains(t, got, "<!-- /squadai:team -->")
 	assertNotContains(t, got, "mem")
 	assertNotContains(t, got, "rules")
 }

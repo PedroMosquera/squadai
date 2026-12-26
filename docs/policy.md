@@ -49,6 +49,8 @@ Path: `.squadai/policy.json`
 | `required` | object | Values enforced for locked fields |
 | `allowed` | object | Optional allow-lists for MCP servers, models, hook commands and plugin sources. See [Allow-lists](#allow-lists). |
 
+A context profile or a token cap never shortens or leaves out what `required` names. The rest of the setup still follows the profile. Settings and permission rules stay in full with any profile or cap. A part that a cap leaves out is not added, but one that is in the project already is still brought up to date.
+
 ## Allow-lists
 
 The `allowed` block restricts what project config and committed harness files may declare. Each list is optional. An absent list means no restriction, so a policy without `allowed` behaves exactly as before. A present but empty list (`[]`) allows nothing.

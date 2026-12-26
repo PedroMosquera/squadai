@@ -7,7 +7,6 @@ package efficiency
 
 import (
 	"fmt"
-	"os"
 	"strings"
 	"text/template"
 
@@ -133,9 +132,7 @@ func InjectContent(document string, agentID domain.AgentID, content string) stri
 	if agentID == "" {
 		return marker.InjectSection(marker.StripScoped(document, SectionID), SectionID, content)
 	}
-	if marker.HasSection(document, SectionID) {
-		document = marker.InjectSection(document, SectionID, "")
-	}
+	document = marker.InjectSection(document, SectionID, "")
 	return marker.InjectSection(document, SectionIDForAgentID(agentID), content)
 }
 
@@ -147,7 +144,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 
 	promptPath := targetPath(adapter, homeDir, projectDir)
 
-	existing, err := fileutil.ReadFileOrEmpty(promptPath)
+	existing, err := fileutil.ReadTarget(projectDir, promptPath)
 	if err != nil {
 		return nil, fmt.Errorf("read rules file: %w", err)
 	}
@@ -205,7 +202,7 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 	}
 	updated := InjectContent(string(existing), action.Agent, content)
 
-	if _, err := fileutil.WriteAtomic(action.TargetPath, []byte(updated), 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, []byte(updated), 0644); err != nil {
 		return fmt.Errorf("write target: %w", err)
 	}
 
@@ -221,7 +218,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 	promptPath := targetPath(adapter, homeDir, projectDir)
 	var results []domain.VerifyResult
 
-	content, err := os.ReadFile(promptPath)
+	content, err := fileutil.ReadText(promptPath)
 	if err != nil {
 		results = append(results, domain.VerifyResult{
 			Check:   "efficiency-file-exists",

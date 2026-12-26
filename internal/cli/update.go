@@ -34,6 +34,8 @@ func RunUpdate(args []string, stdout, stderr io.Writer) error {
 		case "--help", "-h":
 			printUpdateUsage(stdout)
 			return nil
+		default:
+			return fmt.Errorf("unknown flag %q for update", a)
 		}
 	}
 

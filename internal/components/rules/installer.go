@@ -1,8 +1,8 @@
 package rules
 
 import (
+	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -82,7 +82,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 		return nil, nil
 	}
 
-	existing, err := fileutil.ReadFileOrEmpty(targetPath)
+	existing, err := fileutil.ReadTarget(projectDir, targetPath)
 	if err != nil {
 		return nil, fmt.Errorf("read rules file: %w", err)
 	}
@@ -203,7 +203,7 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 		updated = marker.InjectSection(string(existing), SectionID, content)
 	}
 
-	_, err = fileutil.WriteAtomic(action.TargetPath, []byte(updated), 0644)
+	_, err = fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, []byte(updated), 0644)
 	if err != nil {
 		return fmt.Errorf("write target: %w", err)
 	}
@@ -228,7 +228,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 
 	var results []domain.VerifyResult
 
-	data, err := os.ReadFile(targetPath)
+	data, err := fileutil.ReadText(targetPath)
 	if err != nil {
 		results = append(results, domain.VerifyResult{
 			Check:   "rules-file-exists",
@@ -326,20 +326,19 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 func resolveContent(cfg domain.RulesConfig, projectDir string) (string, error) {
 	// Inline content takes precedence.
 	if cfg.TeamStandards != "" {
-		return cfg.TeamStandards, nil
+		return strings.TrimRight(cfg.TeamStandards, "\n"), nil
 	}
 
 	// File reference: relative to .squadai/ in projectDir.
 	if cfg.TeamStandardsFile != "" && projectDir != "" {
-		filePath := filepath.Join(projectDir, ".squadai", cfg.TeamStandardsFile)
-		data, err := os.ReadFile(filePath)
+		data, err := fileutil.ReadInside(projectDir, filepath.Join(".squadai", cfg.TeamStandardsFile))
+		if errors.Is(err, fileutil.ErrNotInside) {
+			return "", nil // config.LeaveOut reports it
+		}
 		if err != nil {
-			if os.IsNotExist(err) {
-				return "", nil // file not yet created — skip silently
-			}
 			return "", fmt.Errorf("read team standards file: %w", err)
 		}
-		return string(data), nil
+		return strings.TrimRight(string(data), "\n"), nil
 	}
 
 	return "", nil

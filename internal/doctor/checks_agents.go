@@ -110,6 +110,12 @@ func (d *Doctor) checkAgentTeams() CheckResult {
 			"drift",
 			"Run 'squadai apply' to inject CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1")
 	default: // !desired && got
+		var left *claude.LeftAsIsError
+		if _, _, err := claude.RenderAgentTeamsEnv(d.projectDir, false); errors.As(err, &left) {
+			return pass(catAgents, "claude.agent_teams",
+				"Agent Teams is on in .claude/settings.json, but not on record as set by squadai, so apply leaves it",
+				"enabled")
+		}
 		return warn(catAgents, "claude.agent_teams",
 			"Agent Teams env var present in .claude/settings.json but not enabled in config",
 			"drift",

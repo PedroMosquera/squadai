@@ -1,6 +1,7 @@
 package cleanup
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,8 +35,9 @@ func TestInspect_FileThatSquadAIWritesWhole(t *testing.T) {
 		now               string
 		want              Kind
 	}{
-		"as written":                        {file: ".claude/agents/tester.md", recorded: true, now: role, want: Delete},
-		"as written, with CRLF":             {file: ".claude/agents/tester.md", recorded: true, now: strings.ReplaceAll(role, "\n", "\r\n"), want: Delete},
+		"as written":                        {file: ".claude/agents/tester.md", recorded: true, created: true, now: role, want: Delete},
+		"as written, but there before":      {file: ".claude/agents/tester.md", recorded: true, now: role, want: Keep},
+		"as written, with CRLF":             {file: ".claude/agents/tester.md", recorded: true, created: true, now: strings.ReplaceAll(role, "\n", "\r\n"), want: Delete},
 		"changed":                           {file: ".claude/agents/tester.md", recorded: true, now: role + "mine\n", want: Keep},
 		"changed and created":               {file: ".claude/agents/tester.md", recorded: true, created: true, now: role + "mine\n", want: Keep},
 		"with project instructions":         {file: ".claude/agents/tester.md", recorded: true, now: refined("Use make."), want: Keep},
@@ -43,7 +45,7 @@ func TestInspect_FileThatSquadAIWritesWhole(t *testing.T) {
 		"older version, with instructions":  {file: ".claude/agents/tester.md", created: true, now: refined("Use make."), want: Keep},
 		"no record":                         {file: ".claude/agents/tester.md", now: role, want: None},
 		"skill that explains the section":   {file: ".claude/skills/x/SKILL.md", recorded: true, now: refined("an example"), want: Keep},
-		"skill as written with the section": {file: ".claude/skills/x/SKILL.md", recorded: true, now: role, want: Delete},
+		"skill as written with the section": {file: ".claude/skills/x/SKILL.md", recorded: true, created: true, now: role, want: Delete},
 		"file of no component":              {file: "notes/tester.md", recorded: true, created: true, now: "mine\n", want: None},
 	}
 	for name, tt := range tests {
@@ -77,7 +79,7 @@ func TestApply_FileChangedAfterThePlanWasShown_Stays(t *testing.T) {
 	project := t.TempDir()
 	path := filepath.Join(project, ".claude", "agents", "tester.md")
 	write(t, path, role)
-	if err := Record(project, []domain.PlannedAction{{TargetPath: path, Action: domain.ActionUpdate}}); err != nil {
+	if err := errors.Join(managed.TrackCreatedFile(project, ".claude/agents/tester.md"), Record(project, []domain.PlannedAction{{TargetPath: path, Action: domain.ActionCreate}})); err != nil {
 		t.Fatal(err)
 	}
 	if removal, err := Inspect(project, path); err != nil || removal.Kind != Delete {
@@ -96,7 +98,7 @@ func TestApply_DeletedFile_LeavesNoEmptyFolderAndNoRecord(t *testing.T) {
 	project := t.TempDir()
 	path := filepath.Join(project, ".claude", "agents", "tester.md")
 	write(t, path, role)
-	if err := Record(project, []domain.PlannedAction{{TargetPath: path, Action: domain.ActionUpdate}}); err != nil {
+	if err := errors.Join(managed.TrackCreatedFile(project, ".claude/agents/tester.md"), Record(project, []domain.PlannedAction{{TargetPath: path, Action: domain.ActionCreate}})); err != nil {
 		t.Fatal(err)
 	}
 	if err := Apply(project, domain.PlannedAction{TargetPath: path}); err != nil {

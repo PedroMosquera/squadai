@@ -28,7 +28,7 @@ func chdirTemp(t *testing.T) string {
 
 func writeDefaultProject(t *testing.T, dir string) {
 	t.Helper()
-	if err := config.WriteJSON(config.ProjectConfigPath(dir), domain.DefaultProjectConfig()); err != nil {
+	if err := config.WriteJSON(dir, config.ProjectConfigPath(dir), domain.DefaultProjectConfig()); err != nil {
 		t.Fatalf("write project.json: %v", err)
 	}
 }

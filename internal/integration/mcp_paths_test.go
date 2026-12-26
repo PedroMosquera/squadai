@@ -33,7 +33,7 @@ func buildMCPConfig(t *testing.T, home, project string, adapters map[domain.Agen
 		userCfg.Adapters[string(id)] = domain.AdapterConfig{Enabled: enabled}
 		projAdapters[string(id)] = domain.AdapterConfig{Enabled: enabled}
 	}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatalf("write user config: %v", err)
 	}
 	projCfg := &domain.ProjectConfig{
@@ -45,7 +45,7 @@ func buildMCPConfig(t *testing.T, home, project string, adapters map[domain.Agen
 		},
 		MCP: cli.DefaultMCPServers(),
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 	user, err := config.LoadUser(home)

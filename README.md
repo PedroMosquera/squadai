@@ -99,7 +99,7 @@ The [terminal UI guide](docs/commands.md#terminal-ui) describes every screen.
 To script it:
 
 ```sh
-squadai init --methodology tdd   # writes .squadai/project.json
+squadai init --methodology=tdd   # writes .squadai/project.json
 squadai apply                    # writes agent files for every enabled agent
 squadai verify                   # check the result
 ```
@@ -226,7 +226,7 @@ The config also carries:
 - **A methodology**: TDD (6 roles), SDD (8 roles), or Conventional (4 roles), each with an orchestrator that delegates to specialist sub-agents.
 - **Coding standards** auto-detected by language: Go, TypeScript/JavaScript, Python, Rust, Java and eight more, with a generic fallback.
 - **Context profiles**: built-in profiles for default, debug, feature, review, docs, incident, and cheap sessions. Switch with `squadai profile <name>` or `squadai apply --profile=<name>`.
-- **Model routing**: a model tier (balanced, performance, starter or manual) picked at `squadai init --model-tier`, with per-role overrides for one run via `squadai apply --model`.
+- **Model routing**: a model tier (balanced, performance, starter or manual) picked with `squadai init --model-tier=<tier>`, with per-role overrides for one run via `squadai apply --model=<role>=<tier>`.
 - **An optional banner**, off by default. Opt in with `"brand": {"enabled": true}` under `components`, or skip it for one run with `squadai apply --no-brand`.
 
 ### Adapters and delegation
@@ -265,7 +265,7 @@ Commit the result. `squadai verify --ci` passes once the migrated files are comm
 
 Project MCP servers land in each agent's native file: `.mcp.json` (Claude Code and VS Code share it), `.cursor/mcp.json`, `.devin/mcp_config.json`, `.pi/mcp.json` (Pi reads it once you trust the project), `opencode.json`, and `~/.codex/config.toml`. Ownership is tracked per server, so servers you add by hand are never overwritten or removed.
 
-Earlier versions wrote Devin Desktop (Windsurf) servers to `.windsurf/mcp_config.json`, which Devin's docs do not list as a project MCP file. The next `squadai apply` moves the servers SquadAI owns to `.devin/mcp_config.json`. Servers you added to the old file stay there, so move them yourself if Devin should load them. If `.devin/mcp_config.json` already has a different server under a name SquadAI configures, `apply` stops and changes nothing. Rename one of them, or run `squadai apply --overwrite-unmanaged`, which replaces that server and also overwrites other settings keys of yours that conflict.
+Earlier versions wrote Devin Desktop (Windsurf) servers to `.windsurf/mcp_config.json`, which Devin's docs do not list as a project MCP file. The next `squadai apply` moves the servers SquadAI owns to `.devin/mcp_config.json`. Servers you added to the old file stay there, so move them yourself if Devin should load them. If `.devin/mcp_config.json` already has a different server under a name SquadAI configures, yours stays and SquadAI leaves its own out. Run `squadai apply --overwrite-unmanaged` to replace it, which also overwrites other settings keys of yours that conflict.
 
 The `squadai` entry is pre-checked in the wizard. Deselect it there, or pass `--mcp=none` (or an explicit `--mcp=` list without `squadai`) to `squadai init` to opt out. The registration invokes the `squadai` binary from PATH; `squadai doctor` warns if it cannot be found.
 
@@ -335,6 +335,7 @@ Maintenance:
 squadai update              # self-update (--check, --enable-checks, or download the latest)
 squadai backup create       # snapshot managed files manually
 squadai restore <id>        # restore from a backup
+squadai install-hooks       # check managed files on every commit, hear when a merge or checkout changed the setup
 squadai remove --force      # remove everything SquadAI wrote, keep what is yours
 ```
 

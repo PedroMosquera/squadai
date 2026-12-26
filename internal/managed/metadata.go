@@ -1,14 +1,17 @@
 package managed
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"sync"
 
+	"github.com/PedroMosquera/squadai/internal/exitcode"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
 )
 
@@ -38,6 +41,9 @@ type sidecarDoc struct {
 	// PersonalTools are the tools that someone applied with although the
 	// project does not mention them.
 	PersonalTools []string `json:"personal_tools,omitempty"`
+	// Applied is how the last apply departed from the plain setup, nil when it
+	// did not.
+	Applied *AppliedSetup `json:"applied,omitempty"`
 }
 
 // managedFileEntry tracks which keys are managed for a single config file.
@@ -49,10 +55,15 @@ type managedFileEntry struct {
 	// recorded before per-entry tracking existed, so callers must not read
 	// its absence as "owns nothing".
 	ManagedEntries map[string][]string `json:"managed_entries,omitempty"`
+	// EntryFields says what SquadAI wrote into those children (MCP servers), by
+	// top-level key and child.
+	EntryFields map[string]map[string]EntryFields `json:"entry_fields,omitempty"`
 	// ManagedPaths narrows ownership of a top-level key to what SquadAI added
 	// beneath it. Each path walks object keys from that key's value; its last
 	// segment names an object child or a string element of an array.
 	ManagedPaths map[string][][]string `json:"managed_paths,omitempty"`
+	// Settings has what the settings component wrote, by top-level key.
+	Settings map[string]settingsRecord `json:"settings,omitempty"`
 }
 
 // mu guards concurrent reads and writes to the sidecar file within a single
@@ -89,6 +100,23 @@ func ReadManagedKeys(projectRoot, configFile string) ([]string, error) {
 	return out, nil
 }
 
+// ReadKeysInUse is ReadManagedKeys without the keys under which SquadAI has
+// nothing any more, which the file may lack.
+func ReadKeysInUse(projectRoot, configFile string) ([]string, error) {
+	mu.Lock()
+	defer mu.Unlock()
+
+	doc, _, key, err := loadFor(projectRoot, configFile)
+	if err != nil {
+		return nil, err
+	}
+	entry := doc.ManagedFiles[key]
+	return slices.DeleteFunc(slices.Clone(entry.ManagedKeys), func(k string) bool {
+		names, tracked := entry.ManagedEntries[k]
+		return tracked && len(names) == 0 && len(entry.ManagedPaths[k]) == 0 && !entry.Settings[k].ours()
+	}), nil
+}
+
 // WriteManagedKeys atomically updates (or creates) the sidecar file so that the
 // entry for configFile contains exactly keys (sorted).
 func WriteManagedKeys(projectRoot, configFile string, keys []string) error {
@@ -117,6 +145,7 @@ func WriteManagedKeys(projectRoot, configFile string, keys []string) error {
 	if len(entry.ManagedEntries) == 0 {
 		entry.ManagedEntries = nil
 	}
+	maps.DeleteFunc(entry.EntryFields, func(key string, _ map[string]EntryFields) bool { return !containsString(sorted, key) })
 	for key := range entry.ManagedPaths {
 		if !containsString(sorted, key) {
 			delete(entry.ManagedPaths, key)
@@ -127,7 +156,25 @@ func WriteManagedKeys(projectRoot, configFile string, keys []string) error {
 	}
 	doc.ManagedFiles[configFile] = entry
 
-	return writeDoc(file, doc)
+	return writeDoc(projectRoot, file, doc)
+}
+
+// OlderPaths returns the paths beneath key of configFile, now with the value
+// current, that a version without per-path records has on record as a whole.
+func OlderPaths(projectRoot, configFile, key string, current any) ([][]string, error) {
+	mu.Lock()
+	defer mu.Unlock()
+
+	doc, _, configFile, err := loadFor(projectRoot, configFile)
+	if err != nil {
+		return nil, err
+	}
+	entry := doc.ManagedFiles[configFile]
+	if _, byPath := entry.ManagedPaths[key]; byPath {
+		return nil, nil
+	}
+	paths, _ := entry.recorded(key, current)
+	return paths, nil
 }
 
 // AddManagedPaths records paths as owned under key in configFile, keeping
@@ -163,7 +210,7 @@ func AddManagedPaths(projectRoot, configFile, key string, paths [][]string) erro
 	entry.ManagedPaths[key] = merged
 	doc.ManagedFiles[configFile] = entry
 
-	return writeDoc(file, doc)
+	return writeDoc(projectRoot, file, doc)
 }
 
 // ReadManagedEntries returns the child names SquadAI owns under the top-level
@@ -215,9 +262,10 @@ func WriteManagedEntries(projectRoot, configFile, key string, names []string) er
 		entry.ManagedEntries = make(map[string][]string)
 	}
 	entry.ManagedEntries[key] = sorted
+	maps.DeleteFunc(entry.EntryFields[key], func(name string, _ EntryFields) bool { return !containsString(sorted, name) })
 	doc.ManagedFiles[configFile] = entry
 
-	return writeDoc(file, doc)
+	return writeDoc(projectRoot, file, doc)
 }
 
 func containsString(list []string, s string) bool {
@@ -243,7 +291,7 @@ func RemoveManagedFile(projectRoot, configFile string) error {
 		return nil
 	}
 	delete(doc.ManagedFiles, configFile)
-	return writeDoc(file, doc)
+	return writeDoc(projectRoot, file, doc)
 }
 
 // locate returns the sidecar file that records path and the key path is
@@ -264,6 +312,12 @@ func locate(projectRoot, path string) (file, key string, err error) {
 		return "", "", fmt.Errorf("resolve user sidecar for %s: %w", path, err)
 	}
 	return filepath.Join(home, sidecarDir, userSidecarFile), filepath.Clean(abs), nil
+}
+
+// RecordPath returns the file that records what SquadAI wrote to path.
+func RecordPath(projectRoot, path string) (string, error) {
+	file, _, err := locate(projectRoot, path)
+	return file, err
 }
 
 func insideProject(rel string) bool {
@@ -327,10 +381,37 @@ func readDoc(path string) (sidecarDoc, error) {
 
 	var doc sidecarDoc
 	if err := json.Unmarshal(data, &doc); err != nil {
-		return sidecarDoc{}, fmt.Errorf("parse sidecar: %w", err)
+		if merged, ok := bothSides(data); ok {
+			return merged, nil
+		}
+		return sidecarDoc{}, unreadable(path, data, err)
 	}
+	doc.complete()
 
 	return doc, nil
+}
+
+func unreadable(path string, data []byte, cause error) error {
+	what := fmt.Sprintf("is not valid JSON (%v)", cause)
+	if bytes.HasPrefix(data, []byte("<<<<<<< ")) || bytes.Contains(data, []byte("\n<<<<<<< ")) {
+		what = "has a merge conflict"
+	}
+	name, fix := path, "Repair it, or put back an older copy of it,"
+	if filepath.Base(path) == sidecarFile {
+		name, fix = sidecarDir+"/"+sidecarFile, "Put back a version that is right, for example with 'git checkout HEAD -- "+sidecarDir+"/"+sidecarFile+"',"
+		if what == "has a merge conflict" {
+			fix = "Keep the entries of both sides, or bring the conflict back as git wrote it with 'git checkout --merge " + sidecarDir + "/" + sidecarFile + "',"
+		}
+	}
+	return exitcode.Wrap(exitcode.Config, "E-104",
+		fmt.Sprintf("%s, the record of what SquadAI wrote, %s", name, what),
+		fix+" then run 'squadai apply'. Do not delete it: without the record, SquadAI cannot tell its entries in your settings from yours.", cause)
+}
+
+// HasRecord reports whether the project has a record of what SquadAI wrote.
+func HasRecord(projectRoot string) bool {
+	_, err := os.Stat(SidecarPath(projectRoot))
+	return !os.IsNotExist(err)
 }
 
 // TrackCreatedFile records that SquadAI created the file at relPath.
@@ -353,7 +434,7 @@ func TrackCreatedFile(projectRoot, relPath string) error {
 	doc.CreatedFiles = append(doc.CreatedFiles, relPath)
 	sort.Strings(doc.CreatedFiles)
 
-	return writeDoc(file, doc)
+	return writeDoc(projectRoot, file, doc)
 }
 
 // UntrackCreatedFile removes relPath from the created-files list, with the
@@ -381,7 +462,7 @@ func UntrackCreatedFile(projectRoot, relPath string) error {
 	doc.CreatedFiles = filtered
 	delete(doc.Contents, relPath)
 
-	return writeDoc(file, doc)
+	return writeDoc(projectRoot, file, doc)
 }
 
 // ListManagedFiles returns the files inside the project that have managed
@@ -459,7 +540,7 @@ func DeleteSidecar(projectRoot string) error {
 	defer mu.Unlock()
 
 	path := SidecarPath(projectRoot)
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+	if err := fileutil.Remove(projectRoot, path); err != nil {
 		return fmt.Errorf("delete sidecar: %w", err)
 	}
 
@@ -480,17 +561,17 @@ func DeleteSidecar(projectRoot string) error {
 }
 
 func writeSidecar(projectRoot string, doc sidecarDoc) error {
-	return writeDoc(SidecarPath(projectRoot), doc)
+	return writeDoc(projectRoot, SidecarPath(projectRoot), doc)
 }
 
-func writeDoc(path string, doc sidecarDoc) error {
-	data, err := json.MarshalIndent(doc, "", "  ")
+func writeDoc(projectRoot, path string, doc sidecarDoc) error {
+	data, err := json.MarshalIndent(doc.forOlderVersions(), "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal sidecar: %w", err)
 	}
 	data = append(data, '\n')
 
-	if _, err := fileutil.WriteAtomic(path, data, 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(projectRoot, path, data, 0644); err != nil {
 		return fmt.Errorf("write sidecar: %w", err)
 	}
 

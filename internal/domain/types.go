@@ -157,18 +157,37 @@ type PlannedAction struct {
 	// Mode selects the render mode for the action's content. Empty means the
 	// full content; "summary" means the condensed variant chosen by the budget
 	// fitter. Installers that support summaries (memory, rules) honor it. On a
-	// cleanup it can be ModeKeptForUser instead.
+	// skipped action it can be ModeKeptForUser, ModeLeftAsIs or ModeLeftAlone.
 	Mode string `json:"mode,omitempty"`
 	// Parts limits a cleanup to these marker sections or top-level JSON keys.
 	Parts []string `json:"parts,omitempty"`
+	// Unmet is what the setup asks for and the file will not have, because of
+	// something of the user's in it.
+	Unmet []string `json:"-"`
 	// Digest limits the deletion of a file whose content is not on record to
 	// the content that the plan saw.
 	Digest string `json:"-"`
+	// ProjectDir is the project whose files the action may change.
+	ProjectDir string `json:"-"`
 }
 
-// ModeKeptForUser marks a skipped cleanup: the setup no longer uses the file,
-// but it holds something of the user's, so it stays.
+// ModeKeptForUser marks a skipped action on a file that holds something of the
+// user's, so it stays as it is. On a cleanup, the setup no longer uses the file.
 const ModeKeptForUser = "kept-for-user"
+
+// ModeLeftAsIs marks a skipped action on a shared file that SquadAI cannot
+// change without damage to what the user has in it. Description says why.
+const ModeLeftAsIs = "left-as-is"
+
+// ModeLeftAlone marks a skipped action: a symbolic link on the way to its target
+// forbids to change it. The description names the link and says why.
+const ModeLeftAlone = "left-alone"
+
+// Stays reports whether a skips a file because of the user, not because the
+// file is right already.
+func (a PlannedAction) Stays() bool {
+	return a.Mode == ModeKeptForUser || a.Mode == ModeLeftAsIs || a.Mode == ModeLeftAlone
+}
 
 // StepResult records what happened when a PlannedAction was executed.
 type StepResult struct {

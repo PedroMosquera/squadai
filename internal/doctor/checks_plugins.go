@@ -20,7 +20,7 @@ func (d *Doctor) checkClaudePlugins() []CheckResult {
 	enabled := map[string]bool{}
 	for _, file := range []string{"settings.json", "settings.local.json"} {
 		doc, err := fileutil.ReadJSONFile(filepath.Join(d.projectDir, ".claude", file))
-		if err != nil {
+		if err != nil && doc == nil {
 			return []CheckResult{warn(catAgents, name, fmt.Sprintf("read .claude/%s: %v", file, err), "", "")}
 		}
 		plugins, _ := doc["enabledPlugins"].(map[string]any)

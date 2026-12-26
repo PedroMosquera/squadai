@@ -146,7 +146,11 @@ The marker block was removed from a file that SquadAI shares with user content (
 
 **`squadai verify --strict` fails but `verify` passes**
 
-`--strict` treats warnings as failures. Review the warning messages in the output; they describe which optional checks did not pass. These are typically non-critical issues that `apply` can resolve.
+`--strict` also looks for project files that differ from what `apply` would write, or that SquadAI wrote and are gone. The output names each one. Run `squadai apply` when it exits 4, or get the file back from git when it belongs to a tool you do not have.
+
+**`git commit` is refused by SquadAI**
+
+The hook from `squadai install-hooks` found project files that are out of date and names them. If you did not change them, they were probably written by someone with other settings in `~/.squadai` or another version of SquadAI. Look at the change in `.squadai/` if it is not yours, run `squadai apply`, add what it changed and commit again, or skip the check with `git commit --no-verify`. If the output is a long list of checks, or says that an agent is configured but not detected, the hook or your `squadai` is from v0.11.0 or older: update `squadai` and run `squadai install-hooks`.
 
 ---
 
@@ -371,6 +375,14 @@ squadai remove --force --dry-run
 squadai backup list
 squadai restore <backup-id>
 ```
+
+**`apply` says "leave ... alone: it is a link that leads out of the project"**
+
+SquadAI writes through a symbolic link when the link is in your home folder, or when it leads to a place in the same project. A link in the project that leads out of it is left alone, because a cloned repository could use one to change files in your home. `verify` fails until you replace the link with a real file or folder, or switch off the tool that needs it.
+
+The same happens with a link that leads in a circle, into a folder that does not exist, or into a read-only folder such as a Nix store. `restore` follows the same rule. A backup from an older version that does not say which project it is from is restored without following any link.
+
+If an older version wrote through such a link, `remove` lists what stays behind it and keeps `.squadai`. Replace the link with the folder it leads to, then run `squadai remove --force` again.
 
 **My OpenCode permission rules stopped working after apply**
 

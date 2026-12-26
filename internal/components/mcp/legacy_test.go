@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"bytes"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -167,33 +166,35 @@ func TestLegacyMigration_VSCode_UnmanagedLegacyFileUntouched(t *testing.T) {
 	}
 }
 
-func TestLegacyMigration_VSCode_LegacyKeptWhenNewFileBlocked(t *testing.T) {
+func TestLegacyMigration_VSCode_ServerOfTheUserInTheNewFileStays(t *testing.T) {
+	project := t.TempDir()
+	legacyPath := seedLegacyVSCode(t, project, map[string]any{"context7": squadaiContext7VSCode, "mine": userServer}, nil)
+	newPath := filepath.Join(project, ".mcp.json")
+	writeTestJSON(t, newPath, map[string]any{"mcpServers": map[string]any{"context7": map[string]any{"command": "x"}}})
+	before, _ := os.ReadFile(newPath)
+
+	planAndApply(t, newTestInstaller(), vscode.New(), project)
+
+	if after, _ := os.ReadFile(newPath); !bytes.Equal(before, after) {
+		t.Errorf("the user's server changed to:\n%s", after)
+	}
+	if left := serverNames(t, legacyPath, "servers"); left["context7"] || !left["mine"] {
+		t.Errorf("servers in the old file: %v, want only the user's", left)
+	}
+}
+
+func TestLegacyMigration_VSCode_OldServersStayWhileTheNewFileCannotBeWritten(t *testing.T) {
 	project := t.TempDir()
 	legacyPath := seedLegacyVSCode(t, project, map[string]any{"context7": squadaiContext7VSCode}, nil)
 	before, _ := os.ReadFile(legacyPath)
-	// A user-owned server with squadai's server name blocks squadai's write.
-	writeTestJSON(t, filepath.Join(project, ".mcp.json"),
-		map[string]any{"mcpServers": map[string]any{"context7": map[string]any{"command": "x"}}})
-
-	inst := newTestInstaller()
-	actions, err := inst.Plan(vscode.New(), t.TempDir(), project)
-	if err != nil {
+	if err := os.WriteFile(filepath.Join(project, ".mcp.json"), []byte("{ // mine\n}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	var sawConflict bool
-	for _, a := range actions {
-		err := inst.Apply(a)
-		var ce *domain.ConflictError
-		if errors.As(err, &ce) {
-			sawConflict = true
-		}
-	}
-	if !sawConflict {
-		t.Fatal("precondition: expected the .mcp.json write to conflict")
-	}
-	after, _ := os.ReadFile(legacyPath)
-	if !bytes.Equal(before, after) {
-		t.Error("legacy servers were removed even though .mcp.json was not written; VS Code would lose them")
+
+	planAndApply(t, newTestInstaller(), vscode.New(), project)
+
+	if after, _ := os.ReadFile(legacyPath); !bytes.Equal(before, after) {
+		t.Error("VS Code lost its servers: the old file changed and the new one was not written")
 	}
 }
 

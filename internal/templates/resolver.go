@@ -2,9 +2,10 @@ package templates
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 )
 
 // ResolveTemplate resolves a template reference to its content.
@@ -31,10 +32,9 @@ func ResolveTemplate(templateRef, customContent, projectDir string) (string, err
 		if relPath == "" {
 			return "", fmt.Errorf("template file path is empty in \"file:\" reference")
 		}
-		absPath := filepath.Join(projectDir, ".squadai", relPath)
-		content, err := os.ReadFile(absPath)
+		content, err := fileutil.ReadInside(projectDir, filepath.Join(".squadai", relPath))
 		if err != nil {
-			return "", fmt.Errorf("read template file %s: %w", absPath, err)
+			return "", fmt.Errorf("read template file %s: %w", relPath, err)
 		}
 		return string(content), nil
 	}

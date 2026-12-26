@@ -2,9 +2,11 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +15,9 @@ import (
 
 	"github.com/PedroMosquera/squadai/internal/backup"
 	"github.com/PedroMosquera/squadai/internal/cleanup"
+	"github.com/PedroMosquera/squadai/internal/codexconfig"
+	"github.com/PedroMosquera/squadai/internal/components/mcp"
+	"github.com/PedroMosquera/squadai/internal/config"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
@@ -77,7 +82,7 @@ func Remove(opts RemoveOptions) (RemoveReport, error) {
 			}
 			continue
 		}
-		if removeErr := os.Remove(absPath); removeErr != nil && !os.IsNotExist(removeErr) {
+		if removeErr := fileutil.Remove(projectDir, absPath); removeErr != nil {
 			report.Errors = append(report.Errors, fmt.Sprintf("remove %s: %v", absPath, removeErr))
 		} else {
 			report.RemovedFiles = append(report.RemovedFiles, absPath)
@@ -87,7 +92,7 @@ func Remove(opts RemoveOptions) (RemoveReport, error) {
 	// --- Process managed_files: strip marker blocks ---
 	for _, relPath := range managedFiles {
 		absPath := filepath.Join(projectDir, relPath)
-		data, readErr := os.ReadFile(absPath)
+		data, readErr := fileutil.ReadText(absPath)
 		if readErr != nil {
 			if os.IsNotExist(readErr) {
 				continue
@@ -113,14 +118,14 @@ func Remove(opts RemoveOptions) (RemoveReport, error) {
 
 		if strings.TrimSpace(stripped) == "" {
 			// File becomes empty — delete it.
-			if removeErr := os.Remove(absPath); removeErr != nil && !os.IsNotExist(removeErr) {
+			if removeErr := fileutil.Remove(projectDir, absPath); removeErr != nil {
 				report.Errors = append(report.Errors, fmt.Sprintf("remove %s: %v", absPath, removeErr))
 			} else {
 				report.RemovedFiles = append(report.RemovedFiles, absPath)
 			}
 		} else {
 			// Preserve user content outside marker blocks.
-			if _, writeErr := fileutil.WriteAtomic(absPath, []byte(stripped), 0644); writeErr != nil {
+			if _, writeErr := fileutil.WriteAtomic(projectDir, absPath, []byte(stripped), 0644); writeErr != nil {
 				report.Errors = append(report.Errors, fmt.Sprintf("write %s: %v", absPath, writeErr))
 			} else {
 				report.CleanedFiles = append(report.CleanedFiles, absPath)
@@ -143,12 +148,19 @@ type removeResult struct {
 	BackupID string   `json:"backup_id"`
 	Deleted  []string `json:"deleted"`
 	Stripped []string `json:"stripped"`
-	// Kept files hold something from SquadAI, but the user changed them or
-	// SquadAI cannot read them.
+	// Kept files hold something from SquadAI, but the user changed them, SquadAI
+	// cannot tell its part from the user's, or a link leads out of the project.
 	Kept []string `json:"kept"`
 	// Instructions are the files whose project instructions go too.
 	Instructions []string `json:"instructions"`
-	DryRun       bool     `json:"dry_run"`
+	// UserFields are the values the user added to a server of SquadAI's, by file.
+	// They go with the server.
+	UserFields map[string][]string `json:"user_fields"`
+	// SwitchedOff are the tools that remove --agent turned off in the setup.
+	SwitchedOff []string `json:"switched_off"`
+	// Updated are the files whose text depends on which tools are left.
+	Updated []string `json:"updated"`
+	DryRun  bool     `json:"dry_run"`
 }
 
 // RunRemove takes out of the current project everything SquadAI wrote there,
@@ -158,9 +170,10 @@ func RunRemove(args []string, stdout io.Writer) error {
 	jsonOut := false
 	force := false
 	respectState := true
+	oneTool := false
 	var explicitAgents []string
 
-	for _, arg := range args {
+	for _, arg := range joinFlagValues(args, "--agent", "-a") {
 		switch {
 		case arg == "--dry-run":
 			dryRun = true
@@ -173,12 +186,10 @@ func RunRemove(args []string, stdout io.Writer) error {
 		case arg == "--no-respect-state" || arg == "--respect-state=false":
 			respectState = false
 		case strings.HasPrefix(arg, "--agent=") || strings.HasPrefix(arg, "-a="):
-			val := arg[strings.Index(arg, "=")+1:]
-			if val != "" {
-				explicitAgents = append(explicitAgents, strings.Split(val, ",")...)
-			}
+			oneTool = true
+			explicitAgents = append(explicitAgents, strings.Split(arg[strings.Index(arg, "=")+1:], ",")...)
 		case arg == "-h" || arg == "--help":
-			fmt.Fprintln(stdout, "Usage: squadai remove [--force] [--dry-run] [--json] [--respect-state]")
+			fmt.Fprintln(stdout, "Usage: squadai remove [--force] [--dry-run] [--json] [--agent=<csv>] [--respect-state]")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "Remove everything SquadAI wrote from the current project, also for tools and")
 			fmt.Fprintln(stdout, "parts that are switched off. Files that also hold your own content only lose")
@@ -191,14 +202,16 @@ func RunRemove(args []string, stdout io.Writer) error {
 			fmt.Fprintln(stdout, "  --force             Required to confirm removal (without it, the command errors).")
 			fmt.Fprintln(stdout, "  --dry-run           Preview which files would be removed or stripped without changing anything.")
 			fmt.Fprintln(stdout, "  --json              Output the result as JSON.")
-			fmt.Fprintln(stdout, "  --agent=<csv>       Explicitly select agents to remove (bypasses state filter).")
+			fmt.Fprintln(stdout, "  --agent=<csv>       Remove only these agents and switch them off in .squadai/project.json.")
+			fmt.Fprintln(stdout, "                      The other agents and the rest of the setup stay.")
 			fmt.Fprintln(stdout, "  --respect-state     (default true) Look only at agents installed on this machine before.")
-			fmt.Fprintln(stdout, "                      What .squadai/managed.json has on record goes in any case, use --agent to limit that.")
+			fmt.Fprintln(stdout, "                      What .squadai/managed.json has on record goes in any case.")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "Examples:")
 			fmt.Fprintln(stdout, "  squadai remove --dry-run")
 			fmt.Fprintln(stdout, "  squadai remove --force")
 			fmt.Fprintln(stdout, "  squadai remove --force --json")
+			fmt.Fprintln(stdout, "  squadai remove --force --agent=codex")
 			return nil
 		default:
 			return fmt.Errorf("unknown flag %q for remove", arg)
@@ -220,22 +233,36 @@ func RunRemove(args []string, stdout io.Writer) error {
 		return fmt.Errorf("resolve working directory: %w", err)
 	}
 
+	if oneTool {
+		tools, err := toolIDs(explicitAgents)
+		if err != nil {
+			return err
+		}
+		return removeTools(tools, homeDir, projectDir, dryRun, jsonOut, stdout)
+	}
+
 	mergedCfg, err := loadAndMerge(homeDir, projectDir)
+	if errors.Is(err, config.ErrControlCharacter) {
+		// Without a setup, the record alone says what SquadAI created.
+		user, _ := config.LoadUser(homeDir)
+		mergedCfg, err = config.Merge(user, nil, nil), nil
+	}
 	if err != nil {
 		return err
 	}
 
+	if !dryRun {
+		if err := settleSettings(mergedCfg, projectDir, allAdapters()); err != nil {
+			return err
+		}
+	}
 	adapters := DetectAdapters(homeDir)
 
-	// Apply state-based filtering when --respect-state is active (default) and
-	// the user did not explicitly pass --agent flags.
-	if respectState && len(explicitAgents) == 0 {
+	if respectState {
 		adapters = applyStateFilter(adapters, mergedCfg, homeDir)
-	} else if len(explicitAgents) > 0 {
-		adapters = filterAdapters(adapters, explicitAgents)
 	}
 
-	p := planner.New(planner.Options{OnlyAgents: explicitAgents})
+	p := planner.New()
 	actions, err := p.Plan(mergedCfg, adapters, homeDir, projectDir)
 	if err != nil {
 		return fmt.Errorf("plan: %w", err)
@@ -243,31 +270,46 @@ func RunRemove(args []string, stdout io.Writer) error {
 
 	// Files that are up to date go too, so skip actions count.
 	paths := collectAllTargetPaths(actions)
-	if len(explicitAgents) == 0 {
-		recorded, err := recordedFiles(homeDir, projectDir)
-		if err != nil {
-			return err
-		}
-		for _, path := range recorded {
-			if !slices.Contains(paths, path) {
-				paths = append(paths, path)
-			}
+	recorded, err := recordedFiles(homeDir, projectDir)
+	if err != nil {
+		return err
+	}
+	// The servers in a file of the user are on record outside the project.
+	var userFiles []string
+	for _, a := range adapters {
+		if path := mcp.UserConfigPath(a, homeDir); path != "" {
+			userFiles = append(userFiles, path)
 		}
 	}
-	removals, err := planRemovals(projectDir, paths, writtenBySquadAI(actions))
+	for _, path := range recorded {
+		if !slices.Contains(paths, path) {
+			paths = append(paths, path)
+		}
+	}
+	removals, err := planRemovals(projectDir, paths, writtenBySquadAI(actions), p.WhyKeep)
 	if err != nil {
+		return err
+	}
+	if err := nameUnrecorded(removals, mergedCfg, homeDir, projectDir); err != nil {
 		return err
 	}
 	result, stay := summarize(removals)
 
-	squadaiDir := filepath.Join(projectDir, ".squadai")
+	backupDir := backup.ResolveBackupDir(mergedCfg.Paths.BackupDir, homeDir)
+	setup, setupStays, err := setupToRemove(homeDir, projectDir, backupDir)
+	if err != nil {
+		return err
+	}
+	if len(setup) > 0 && slices.ContainsFunc(removals, func(r removal) bool { return r.link != "" }) {
+		setup, setupStays = nil, []string{filepath.Join(projectDir, ".squadai") + " (it says what is left: replace the link, then run 'squadai remove --force' again)"}
+	}
+	stay = append(stay, setupStays...)
 	if dryRun {
 		result.DryRun = true
 		deleted := slices.Clone(result.Deleted)
-		if info, err := os.Stat(squadaiDir); err == nil && info.IsDir() {
-			result.Deleted = append(result.Deleted, squadaiDir)
-		}
+		result.Deleted = append(result.Deleted, setup...)
 		result.Deleted = append(result.Deleted, dryRunEmptyManagedDirs(projectDir, deleted)...)
+		stay = append(stay, removeGitHooks(projectDir, true, &result)...)
 
 		if jsonOut {
 			return printRemoveJSON(stdout, result)
@@ -283,37 +325,53 @@ func RunRemove(args []string, stdout io.Writer) error {
 		for _, p := range result.Stripped {
 			fmt.Fprintf(stdout, "  strip:   %s (user content preserved)\n", p)
 		}
-		printStaying(stdout, stay, result.Instructions)
+		printStaying(stdout, stay, result)
 		return nil
 	}
 
 	// Create a backup before removing anything.
-	backupDir := backup.ResolveBackupDir(mergedCfg.Paths.BackupDir, homeDir)
 	store := backup.NewStore(backupDir)
 
-	settings, err := settingsFiles(filepath.Join(projectDir, ".squadai"))
-	if err != nil {
-		return fmt.Errorf("list .squadai directory: %w", err)
+	var settings []string
+	for _, path := range setup {
+		files, err := settingsFiles(path)
+		if err != nil {
+			return fmt.Errorf("list .squadai directory: %w", err)
+		}
+		settings = append(settings, files...)
 	}
+	settings = append(settings, codexRecord(result)...)
 	var backupID string
 	if toBackup := slices.Concat(result.Deleted, result.Stripped, settings); len(toBackup) > 0 {
-		manifest, err := store.SnapshotFiles(toBackup, "remove")
+		manifest, err := store.SnapshotFiles(projectDir, toBackup, "remove")
 		if err != nil {
 			return fmt.Errorf("create backup: %w", err)
 		}
 		backupID = manifest.ID
 	}
 
-	if err := applyRemovals(removals); err != nil {
+	if err := applyRemovals(projectDir, removals); err != nil {
 		return fmt.Errorf("%w (to undo what is done already, run: squadai restore %s)", err, backupID)
+	}
+	for _, path := range userFiles {
+		if err := managed.ForgetFile(projectDir, path); err != nil {
+			return err
+		}
 	}
 	result.BackupID = backupID
 	removedDirs := removeEmptyManagedDirs(projectDir, result.Deleted)
 
-	if err := os.RemoveAll(squadaiDir); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("remove .squadai directory: %w", err)
+	for _, path := range setup {
+		if err := os.RemoveAll(path); err != nil {
+			return fmt.Errorf("remove the setup: %w", err)
+		}
 	}
-	result.Deleted = append(append(result.Deleted, squadaiDir), removedDirs...)
+	if len(setupStays) == 0 {
+		// Fails when something is left in it, which is what we want.
+		_ = os.Remove(filepath.Join(projectDir, ".squadai"))
+	}
+	result.Deleted = slices.Concat(result.Deleted, setup, removedDirs)
+	stay = append(stay, removeGitHooks(projectDir, false, &result)...)
 
 	notes := stdout
 	if jsonOut {
@@ -332,14 +390,20 @@ func RunRemove(args []string, stdout io.Writer) error {
 		for _, p := range result.Stripped {
 			fmt.Fprintf(stdout, "  stripped: %s (user content preserved)\n", p)
 		}
-		printStaying(stdout, stay, result.Instructions)
+		printStaying(stdout, stay, result)
 	}
 
-	// Update state: remove agents that were just removed (warning-only on failure).
 	agentIDs := make([]string, 0, len(adapters))
 	for _, a := range adapters {
 		agentIDs = append(agentIDs, string(a.ID()))
 	}
+	forgetInstalled(agentIDs, notes)
+	return nil
+}
+
+// forgetInstalled takes tools out of the state of this machine. A failure is
+// only a warning.
+func forgetInstalled(agentIDs []string, notes io.Writer) {
 	if statePath, pathErr := state.DefaultPath(); pathErr == nil {
 		if st, loadErr := state.Load(statePath); loadErr == nil {
 			st.RemoveAgents(agentIDs)
@@ -350,7 +414,82 @@ func RunRemove(args []string, stdout io.Writer) error {
 			fmt.Fprintf(notes, "Warning: could not load state: %v\n", loadErr)
 		}
 	}
+}
 
+// setupOfProject are the entries of .squadai that belong to a project. In the
+// home folder, .squadai also holds the settings, state and backups of the user.
+var setupOfProject = []string{
+	"project.json", "policy.json", "managed.json", "audit.log", "memory-index.json", "memory-tfidf.json",
+	".applied-budget.json", ".squad-refined", ".gitignore-suggestion",
+	"adapters", "methodologies", "plugins", "skills", "templates",
+}
+
+// setupToRemove returns what remove deletes of .squadai: all of it, unless it
+// holds the backups or the user's own files. stays says what it cannot touch.
+func setupToRemove(homeDir, projectDir, backupDir string) (paths, stays []string, err error) {
+	dir := filepath.Join(projectDir, ".squadai")
+	if _, err := os.Lstat(dir); os.IsNotExist(err) {
+		return nil, nil, nil
+	}
+	project, err := os.Stat(projectDir)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read the project folder: %w", err)
+	}
+	home, err := os.Stat(homeDir)
+	atHome := err == nil && os.SameFile(project, home)
+	switch {
+	case isLink(dir):
+		return nil, []string{dir + " (it is a link of yours, delete it and what it leads to if you do not need them)"}, nil
+	case !atHome && !insideDir(realPath(dir), realPath(backupDir)):
+		return []string{dir}, nil, nil
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list .squadai directory: %w", err)
+	}
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		if atHome && !slices.Contains(setupOfProject, entry.Name()) || insideDir(realPath(path), realPath(backupDir)) {
+			continue
+		}
+		paths = append(paths, path)
+	}
+	return paths, nil, nil
+}
+
+// realPath follows the links in the part of path that exists.
+func realPath(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return path
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		return real
+	}
+	if parent := filepath.Dir(abs); parent != abs {
+		return filepath.Join(realPath(parent), filepath.Base(abs))
+	}
+	return abs
+}
+
+// nameUnrecorded notes what stays in the files that lose only a part.
+func nameUnrecorded(removals []removal, merged *domain.MergedConfig, homeDir, projectDir string) error {
+	if !slices.ContainsFunc(removals, func(r removal) bool { return r.kind == removalStrip }) {
+		return nil
+	}
+	form, err := planForm(merged, "", allAdapters(), homeDir, projectDir)
+	if err != nil {
+		return err
+	}
+	left, err := form.unrecorded(projectDir)
+	if err != nil {
+		return err
+	}
+	for i, r := range removals {
+		if r.kind == removalStrip {
+			removals[i].left = left[r.path]
+		}
+	}
 	return nil
 }
 
@@ -360,7 +499,8 @@ type removalKind int
 const (
 	removalNone removalKind = iota
 	removalKeep
-	// removalChanged keeps a file SquadAI wrote and the user changed since.
+	// removalChanged keeps a file with something from SquadAI, see
+	// removeResult.Kept.
 	removalChanged
 	removalStrip
 	removalDelete
@@ -372,8 +512,11 @@ type removal struct {
 	content []byte
 	perm    os.FileMode
 	why     string // of removalKeep and removalChanged
+	link    string // the link out of the project that keeps SquadAI's content there
 
 	instructions bool
+	userFields   []string
+	left         string // of removalStrip: what may be SquadAI's too
 }
 
 var untouchedFile = removal{kind: removalKeep, why: "no SquadAI content found, left as is"}
@@ -383,7 +526,7 @@ var untouchedFile = removal{kind: removalKeep, why: "no SquadAI content found, l
 func writtenBySquadAI(actions []domain.PlannedAction) map[string]bool {
 	out := make(map[string]bool)
 	for _, a := range actions {
-		if a.Mode != domain.ModeKeptForUser && (a.Action == domain.ActionSkip || a.Action == domain.ActionDelete) {
+		if !a.Stays() && (a.Action == domain.ActionSkip || a.Action == domain.ActionDelete) {
 			out[a.TargetPath] = true
 		}
 	}
@@ -393,14 +536,14 @@ func writtenBySquadAI(actions []domain.PlannedAction) map[string]bool {
 // planRemovals decides what remove does to the files at paths. A file that
 // several of them lead to is decided once, by the name that takes out the most,
 // because the record of what SquadAI wrote may be under any of them.
-func planRemovals(projectDir string, paths []string, squadAIs map[string]bool) ([]removal, error) {
+func planRemovals(projectDir string, paths []string, squadAIs map[string]bool, whyKeep func(path string) (string, error)) ([]removal, error) {
 	type found struct {
 		removal
 		cleanup.Entry
 	}
 	var all []found
 	for _, path := range paths {
-		r, err := planRemoval(projectDir, path, squadAIs[path])
+		r, err := planRemoval(projectDir, path, squadAIs[path], whyKeep)
 		if err != nil {
 			return nil, err
 		}
@@ -424,15 +567,15 @@ func planRemovals(projectDir string, paths []string, squadAIs map[string]bool) (
 	return out, nil
 }
 
-func applyRemovals(removals []removal) error {
+func applyRemovals(projectDir string, removals []removal) error {
 	for _, r := range removals {
 		switch r.kind {
 		case removalStrip:
-			if _, err := fileutil.WriteAtomic(r.path, r.content, r.perm); err != nil {
+			if _, err := fileutil.WriteAtomic(projectDir, r.path, r.content, r.perm); err != nil {
 				return fmt.Errorf("write stripped %s: %w", r.path, err)
 			}
 		case removalDelete:
-			if err := os.Remove(r.path); err != nil && !os.IsNotExist(err) {
+			if err := fileutil.Remove(projectDir, r.path); err != nil {
 				return fmt.Errorf("remove %s: %w", r.path, err)
 			}
 		}
@@ -440,13 +583,40 @@ func applyRemovals(removals []removal) error {
 	return nil
 }
 
+// codexRecord returns what a backup needs along with Codex's own configuration.
+func codexRecord(result removeResult) []string {
+	if record, err := codexconfig.RecordPath(); err == nil && slices.ContainsFunc(slices.Concat(result.Deleted, result.Stripped), codexconfig.IsConfig) {
+		if _, err := os.Stat(record); err == nil {
+			return []string{record}
+		}
+	}
+	return nil
+}
+
 // summarize lists what removals do, and why each file that stays does.
 func summarize(removals []removal) (result removeResult, stay []string) {
-	result = removeResult{Deleted: []string{}, Stripped: []string{}, Kept: []string{}, Instructions: []string{}}
+	result = removeResult{Deleted: []string{}, Stripped: []string{}, Kept: []string{}, Instructions: []string{}, SwitchedOff: []string{}, Updated: []string{}, UserFields: map[string][]string{}}
+	behind := map[string]int{}
 	for _, r := range removals {
+		if r.link != "" {
+			behind[r.link]++
+		}
+	}
+	for _, link := range slices.Sorted(maps.Keys(behind)) {
+		stay = append(stay, fmt.Sprintf("%s (%s, and SquadAI's content stays in %d file(s) behind it)", link, cleanup.Outside, behind[link]))
+	}
+	for _, r := range removals {
+		if r.link != "" {
+			result.Kept = append(result.Kept, r.path)
+			continue
+		}
 		switch r.kind {
 		case removalStrip:
 			result.Stripped = append(result.Stripped, r.path)
+			if r.left != "" {
+				result.Kept = append(result.Kept, r.path)
+				stay = append(stay, r.path+" ("+r.left+": as the setup wants it, but .squadai/managed.json does not say who wrote it)")
+			}
 		case removalDelete:
 			result.Deleted = append(result.Deleted, r.path)
 		case removalChanged:
@@ -458,24 +628,30 @@ func summarize(removals []removal) (result removeResult, stay []string) {
 		if r.instructions {
 			result.Instructions = append(result.Instructions, r.path)
 		}
+		if len(r.userFields) > 0 {
+			result.UserFields[r.path] = r.userFields
+		}
 	}
 	return result, stay
 }
 
 // planRemoval decides what remove does to one file without writing. It follows
-// cleanup.InspectAll, and also deletes a file that squadAIs says the plan
-// recognizes.
-func planRemoval(projectDir, path string, squadAIs bool) (removal, error) {
+// cleanup.InspectAll, but keeps a whole file that whyKeep has a reason for, and
+// names one that squadAIs says the plan recognizes without a record of it.
+func planRemoval(projectDir, path string, squadAIs bool, whyKeep func(path string) (string, error)) (removal, error) {
 	info, err := os.Stat(path)
 	if err != nil || info.IsDir() {
 		return removal{}, nil
 	}
-	if cleanup.LeadsOutside(projectDir, path) {
-		return removal{kind: removalKeep, why: "a link leads out of the project, left as is"}, nil
-	}
 	found, err := cleanup.InspectAll(projectDir, path)
 	if err != nil {
 		return removal{}, err
+	}
+	if link, _ := fileutil.LinkProblem(projectDir, path); link != "" {
+		if found.Kind == cleanup.None || found.Why == cleanup.Unreadable {
+			return removal{kind: removalKeep, why: cleanup.Outside + ", left as is"}, nil
+		}
+		return removal{kind: removalChanged, link: link}, nil
 	}
 	whole := cleanup.WholeFileComponent(projectDir, path)
 	r := removal{kind: removalDelete, content: found.Content, perm: info.Mode().Perm(), why: found.Why}
@@ -485,11 +661,30 @@ func planRemoval(projectDir, path string, squadAIs bool) (removal, error) {
 		return r, nil
 	case found.Kind == cleanup.Strip && strings.TrimSpace(string(found.Content)) != "":
 		r.kind = removalStrip
-	case found.Kind == cleanup.None && (!squadAIs || whole == "" && strings.EqualFold(filepath.Ext(path), ".json")):
+	case found.Kind == cleanup.None && squadAIs && whole != "":
+		r.kind, r.why = removalChanged, cleanup.NoOrigin
+		return r, nil
+	case found.Kind == cleanup.None && squadAIs && strings.EqualFold(filepath.Ext(path), ".json"):
+		r.kind, r.why = removalChanged, "it holds what SquadAI would write, but .squadai/managed.json does not say who wrote it"
+		return r, nil
+	case found.Kind == cleanup.None:
 		return untouchedFile, nil
+	case found.Kind == cleanup.Delete && whole != "":
+		if r.why, err = whyKeep(path); err != nil {
+			return removal{}, err
+		}
+		if r.why != "" {
+			r.kind = removalChanged
+			return r, nil
+		}
+	}
+	if strings.EqualFold(filepath.Ext(path), ".json") || codexconfig.IsConfig(path) {
+		if r.userFields, err = managed.UserFields(projectDir, path); err != nil {
+			return removal{}, err
+		}
 	}
 	if whole == "" || whole == domain.ComponentAgents {
-		data, err := os.ReadFile(path)
+		data, err := fileutil.ReadText(path)
 		if err != nil {
 			return removal{}, fmt.Errorf("read %s: %w", path, err)
 		}
@@ -532,11 +727,17 @@ func printRemoveJSON(w io.Writer, result removeResult) error {
 	return nil
 }
 
-func printStaying(w io.Writer, stay, instructions []string) {
+func printStaying(w io.Writer, stay []string, result removeResult) {
 	for _, line := range stay {
 		fmt.Fprintf(w, "  kept:    %s\n", line)
 	}
-	if len(instructions) > 0 {
+	if len(result.UserFields) > 0 {
+		fmt.Fprintln(w, "Note: you added something to these MCP servers of SquadAI, which goes with them. The backup keeps it.")
+		for _, path := range slices.Sorted(maps.Keys(result.UserFields)) {
+			fmt.Fprintf(w, "  %s: %s\n", path, strings.ReplaceAll(printable(strings.Join(result.UserFields[path], ", ")), "\n", "?"))
+		}
+	}
+	if instructions := result.Instructions; len(instructions) > 0 {
 		fmt.Fprintln(w, "Note: these files hold project instructions from /squadai-init, which go too. The backup keeps them.")
 		for _, path := range instructions {
 			fmt.Fprintf(w, "  %s\n", path)
@@ -576,7 +777,7 @@ func dryRunEmptyManagedDirs(projectDir string, wouldDeletePaths []string) []stri
 	candidates := make(map[string]bool)
 	for _, p := range wouldDeletePaths {
 		dir := filepath.Dir(p)
-		for dir != projectDir && dir != "/" && dir != "." && len(dir) > len(projectDir) {
+		for strings.HasPrefix(dir, projectDir+string(filepath.Separator)) {
 			candidates[dir] = true
 			dir = filepath.Dir(dir)
 		}
@@ -587,7 +788,8 @@ func dryRunEmptyManagedDirs(projectDir string, wouldDeletePaths []string) []stri
 	for d := range candidates {
 		sorted = append(sorted, d)
 	}
-	sort.Slice(sorted, func(i, j int) bool { return len(sorted[i]) > len(sorted[j]) })
+	sort.Strings(sorted)
+	sort.SliceStable(sorted, func(i, j int) bool { return len(sorted[i]) > len(sorted[j]) })
 
 	// Simulate deletion: for each candidate dir, check if all its current entries
 	// are in the willDelete set (files) or in the would-be-removed dirs set (dirs).
@@ -623,7 +825,7 @@ func removeEmptyManagedDirs(projectDir string, deletedPaths []string) []string {
 	candidates := make(map[string]bool)
 	for _, p := range deletedPaths {
 		dir := filepath.Dir(p)
-		for dir != projectDir && dir != "/" && dir != "." && len(dir) > len(projectDir) {
+		for strings.HasPrefix(dir, projectDir+string(filepath.Separator)) {
 			candidates[dir] = true
 			dir = filepath.Dir(dir)
 		}
@@ -634,7 +836,8 @@ func removeEmptyManagedDirs(projectDir string, deletedPaths []string) []string {
 	for d := range candidates {
 		sorted = append(sorted, d)
 	}
-	sort.Slice(sorted, func(i, j int) bool { return len(sorted[i]) > len(sorted[j]) })
+	sort.Strings(sorted)
+	sort.SliceStable(sorted, func(i, j int) bool { return len(sorted[i]) > len(sorted[j]) })
 
 	var removed []string
 	for _, dir := range sorted {

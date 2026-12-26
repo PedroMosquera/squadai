@@ -78,7 +78,7 @@
     "languages": [
       "Go"
     ],
-    "test_command": "go test ./...",
+    "test_command": "make test",
     "build_command": "go build ./...",
     "lint_command": "go vet ./..."
   },

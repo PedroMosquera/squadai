@@ -194,7 +194,7 @@ func RunBackupPrune(args []string, stdout io.Writer) error {
 // RunBackupCreate creates a manual backup snapshot of all managed files.
 func RunBackupCreate(args []string, stdout io.Writer) error {
 	jsonOut := false
-	for _, arg := range args {
+	for _, arg := range withoutEmpty(args) {
 		switch arg {
 		case "--json":
 			jsonOut = true
@@ -212,6 +212,8 @@ func RunBackupCreate(args []string, stdout io.Writer) error {
 			fmt.Fprintln(stdout, "  squadai backup create")
 			fmt.Fprintln(stdout, "  squadai backup create --json")
 			return nil
+		default:
+			return fmt.Errorf("unknown flag %q for backup create", arg)
 		}
 	}
 
@@ -247,7 +249,7 @@ func RunBackupCreate(args []string, stdout io.Writer) error {
 
 	backupDir := backup.ResolveBackupDir(merged.Paths.BackupDir, homeDir)
 	store := backup.NewStore(backupDir)
-	manifest, err := store.SnapshotFiles(paths, "manual")
+	manifest, err := store.SnapshotFiles(projectDir, paths, "manual")
 	if err != nil {
 		return fmt.Errorf("create backup: %w", err)
 	}

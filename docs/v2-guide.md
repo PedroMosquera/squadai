@@ -190,7 +190,9 @@ Each agent receives MCP configuration through a different mechanism:
 
 **MergeIntoSettings (OpenCode):** Servers are merged into the project config file under the `"mcp"` key. Other keys in the file are preserved.
 
-**MCPConfigFile (Claude Code, VS Code, Grok Build (Cursor), Devin Desktop (Windsurf), Pi):** All servers are written into a dedicated MCP config file under the `"mcpServers"` key. Claude Code and VS Code share the root `.mcp.json` (the portable format VS Code 1.140 recommends, and the only workspace file the VS Code Agent Host reads), so enabling both writes one file with identical entries. Pi reads `.pi/mcp.json` only after you grant project trust.
+**MCPConfigFile (Claude Code, VS Code, Grok Build (Cursor), Devin Desktop (Windsurf), Pi):** All servers are written into a dedicated MCP config file under the `"mcpServers"` key. Claude Code and VS Code share the root `.mcp.json` (the portable format VS Code 1.140 recommends, and the only workspace file the VS Code Agent Host reads), so enabling both writes one file with identical entries. A server of yours with the same name stays in either kind of file, and SquadAI leaves its own out. Fields that you add to a server SquadAI wrote stay too. `verify --ci` fails on either, so that nobody runs another server than the setup says: put the change into `project.json`, or switch the server off there. SquadAI does not change a JSON file that has comments or a key twice, or that it cannot read: `apply` says which line is in the way and goes on with the rest. Pi reads `.pi/mcp.json` only after you grant project trust.
+
+**TOMLConfigFile (Codex):** Servers are written into a marked block in `~/.codex/config.toml`, a file that you, Codex and all your projects share. If you already have a server of the same name there, SquadAI keeps yours and leaves its own out. Servers and tool approvals that Codex adds inside the block stay, and so do options that you add to one of SquadAI's servers, until no project needs that server any more. Codex has one server of a name for all your projects: when two projects define it differently, the first one stays and `apply` names that project. SquadAI's own catalog definition always wins, also over one with extra environment variables, so put a key that only you need in Codex's file. A server goes when no project on this machine asks for it any more. SquadAI keeps track of this in `~/.squadai/codex-servers.json`. SquadAI does not change a file it cannot read: `apply` says which line is wrong and goes on with the rest, and `verify` fails until it is fixed.
 
 **Moved locations:** Earlier releases wrote VS Code servers to `.vscode/mcp.json` (`"servers"` key), Pi servers to `pi.json` (`"mcp"` key, which Pi never read) and Devin Desktop (Windsurf) servers to `.windsurf/mcp_config.json`, now `.devin/mcp_config.json`. On the next `squadai apply`, squadai writes the new file first, then removes the servers it owns from the old location. Servers you added yourself stay where they are, and the old file is deleted only when nothing is left in it and SquadAI created it. Until that apply runs, `squadai verify` fails the `mcp-legacy-migrated` check.
 
@@ -505,9 +507,9 @@ Every supported agent except Claude Code reads that directory natively, per its 
 
 When Claude Code is enabled, apply also writes a copy of each skill to `.claude/skills/`. It is a plain copy, not a symlink, so it behaves the same on every OS and in every git checkout. The orchestrator each agent receives points at the directory that agent reads (`{{.SkillsDir}}`).
 
-Projects applied with an earlier release have per-agent copies in `.opencode/skills/`, `.pi/skills/`, `.cursor/skills/`, `.copilot/skills/` or `.windsurf/skills/`. The next apply deletes each copy that is still byte-identical to what SquadAI writes, so agents do not load the same skill twice. A copy you edited, and any file SquadAI did not write, stays where it is.
+Projects applied with an earlier release have per-agent copies in `.opencode/skills/`, `.pi/skills/`, `.cursor/skills/`, `.copilot/skills/` or `.windsurf/skills/`. The next apply deletes each copy that SquadAI created and you did not change, so agents do not load the same skill twice. A copy you edited, and any file that `.squadai/managed.json` does not list as created by SquadAI, stays where it is.
 
-Releases before the flat layout wrote `<skills-dir>/<group>/<skill>/SKILL.md` (for example `.agents/skills/shared/testing/`). Apply removes those copies the same way, byte-identical ones only, and then removes folders left empty.
+Releases before the flat layout wrote `<skills-dir>/<group>/<skill>/SKILL.md` (for example `.agents/skills/shared/testing/`). Apply removes those copies the same way, and then removes folders left empty.
 
 ---
 
@@ -687,7 +689,7 @@ The `"meta"` block is auto-detected by `init` (language, project name) and used 
 - **Add or remove team roles.** Edit `"team"` in `project.json`. Any role name is valid.
 - **Change skill references.** Point `skill_ref` to a different embedded or custom skill path.
 - **Disable components.** Set `"enabled": false` for any component to skip it during apply. The next apply also removes what the component wrote earlier, except permission rules and the values of the `settings` component.
-- **Agent-specific settings.** Each adapter entry in `"adapters"` accepts a `"settings"` map.
+- **Agent-specific settings.** Each adapter entry in `"adapters"` accepts a `"settings"` map. They are merged with what you have in the file, part by part: SquadAI adds, changes and removes only the values, rules and hooks of its own, and what you add next to them stays. A value that you take out of the map goes from the file with the next apply, unless you changed it there. Where you and the map set the same value, yours stays in Claude Code's `env`, `permissions` and `hooks`, and everywhere else that of the map counts: `apply` asks before it replaces one that you had first, and a stricter OpenCode permission rule of yours stays. Where the map denies a command, the `ask` rules of SquadAI for that command give way. A list whose order can matter, such as a command line, counts as one value. An empty object in the map asks for nothing. The model lists `availableModels` and `enabled_providers` hold exactly what the map says.
 
 ### Policy Locking
 
