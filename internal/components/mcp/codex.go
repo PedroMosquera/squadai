@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/codexconfig"
 	"github.com/PedroMosquera/squadai/internal/domain"
@@ -66,10 +65,7 @@ func (i *Installer) planTOMLConfigFile(adapter domain.Adapter, targetPath string
 		Action:     domain.ActionUpdate,
 		TargetPath: targetPath,
 	}
-	var without string
-	if len(p.Kept) > 0 {
-		without = ", without " + strings.Join(p.Kept, " and ") + " (you have your own)"
-	}
+	without := withoutServers(p.Kept)
 	switch {
 	case p.Problem != nil:
 		action.Action = domain.ActionSkip

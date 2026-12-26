@@ -319,12 +319,12 @@ func (p *Plan) wrote(servers map[string]string) map[string]string {
 			out[name] = f.common(t, asked[i])
 			continue
 		}
-		start := startOf(in)
-		same := func(other []string) bool { return slices.Equal(anyVersion(other), anyVersion(start)) }
+		start := StartOf(in)
+		same := func(other []string) bool { return slices.Equal(AnyVersion(other), AnyVersion(start)) }
 		twice := slices.ContainsFunc(f.tables, func(o table) bool { return !o.inBlock && len(o.path) == 2 && o.server() == name })
-		named := name == "squadai" || !slices.Equal(anyVersion(start), start)
+		named := name == "squadai" || !slices.Equal(AnyVersion(start), start)
 		offered := named && (same(offer(name)) || name == "github" && same(oldGitHub))
-		if twice || !p.known && (same(startOf(asked[0])) || offered) {
+		if twice || !p.known && (same(StartOf(asked[0])) || offered) {
 			out[name] = f.common(t, asked[0])
 		}
 	}
@@ -419,28 +419,32 @@ func isOffer(name, table string) bool {
 		extra := slices.ContainsFunc(slices.Collect(maps.Keys(server)), func(key string) bool {
 			return !slices.Contains(startKeys, key) && key != "env_vars"
 		})
-		return !extra && slices.Equal(offer(name), startOf(server)) && slices.Equal(forward, s.RequiredEnvVars)
+		return !extra && slices.Equal(offer(name), StartOf(server)) && slices.Equal(forward, s.RequiredEnvVars)
 	}
 	return false
 }
 
-func startOf(server map[string]any) []string {
+// StartOf returns what says which program or address server is. A command can be
+// one text or, as in OpenCode, the list with its arguments.
+func StartOf(server map[string]any) []string {
 	var out []string
-	for _, key := range []string{"url", "command"} {
-		if s, ok := server[key].(string); ok {
-			out = append(out, s)
+	for _, key := range []string{"url", "command", "args"} {
+		switch v := server[key].(type) {
+		case string:
+			out = append(out, v)
+		case []any:
+			for _, a := range v {
+				out = append(out, fmt.Sprint(a))
+			}
 		}
-	}
-	args, _ := server["args"].([]any)
-	for _, a := range args {
-		out = append(out, fmt.Sprint(a))
 	}
 	return out
 }
 
 var packageVersion = regexp.MustCompile(`(.)([@:]v?\d[\w.+-]*|@latest)$`)
 
-func anyVersion(start []string) []string {
+// AnyVersion returns start without the versions of the packages in it.
+func AnyVersion(start []string) []string {
 	out := slices.Clone(start)
 	for i, s := range out {
 		if i > 0 {

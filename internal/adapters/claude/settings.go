@@ -23,34 +23,38 @@ const envKey = "env"
 func init() { managed.RegisterEntryText(envKey, AgentTeamsEnvVar, "1") }
 
 // LeftAsIsError says why a file of the user's stays as it is.
-type LeftAsIsError struct{ Path, Reason string }
+type LeftAsIsError struct {
+	Path    string
+	Problem *fileutil.JSONProblem
+}
 
 func (e *LeftAsIsError) Error() string {
-	return fmt.Sprintf("left %s as it is: %s", e.Path, e.Reason)
+	return fmt.Sprintf("left %s as it is: %v", e.Path, e.Problem)
+}
+
+func (e *LeftAsIsError) Unwrap() error { return e.Problem }
+
+func noRoom(path, reason string) error {
+	return &LeftAsIsError{path, &fileutil.JSONProblem{Reason: reason}}
 }
 
 func settingsPath(projectDir string) string {
 	return filepath.Join(projectDir, ".claude", "settings.json")
 }
 
-// readDocument returns the file at path and the JSON object in it, which is
-// empty for a missing or empty file and for null. Anything else is a
-// LeftAsIsError.
+// readDocument returns the file at path and what fileutil.DecodeJSONObject says
+// of it, with its problem as a LeftAsIsError.
 func readDocument(path string) (data []byte, doc map[string]any, err error) {
 	data, err = fileutil.ReadFileOrEmpty(path)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	if len(data) > 0 {
-		doc, err = fileutil.DecodeJSONObject(data)
-		if err != nil {
-			return data, nil, &LeftAsIsError{path, fmt.Sprintf("it is not a plain JSON object (%v)", err)}
-		}
+	doc, err = fileutil.DecodeJSONObject(data)
+	var problem *fileutil.JSONProblem
+	if errors.As(err, &problem) {
+		return data, doc, &LeftAsIsError{path, problem}
 	}
-	if doc == nil {
-		doc = make(map[string]any)
-	}
-	return data, doc, nil
+	return data, doc, err
 }
 
 // RenderAgentTeamsEnv returns .claude/settings.json with the Agent Teams env
@@ -65,17 +69,17 @@ func RenderAgentTeamsEnv(projectDir string, enabled bool) (out []byte, changed b
 	}
 	owned := slices.Contains(names, AgentTeamsEnvVar)
 	data, doc, err := readDocument(path)
+	raw, hasEnv := doc[envKey]
+	env, isMap := raw.(map[string]any)
+	value, set := env[AgentTeamsEnvVar]
 	if err != nil {
 		var left *LeftAsIsError
-		if errors.As(err, &left) && !enabled && !owned {
+		if errors.As(err, &left) && (!enabled && !owned || enabled && value == "1") {
 			return data, false, nil
 		}
 		return nil, false, err
 	}
 
-	raw, hasEnv := doc[envKey]
-	env, isMap := raw.(map[string]any)
-	value, set := env[AgentTeamsEnvVar]
 	rest, err := managed.WithoutSettings(projectDir, path, envKey, env)
 	if err != nil {
 		return nil, false, fmt.Errorf("read what the settings set: %w", err)
@@ -88,9 +92,9 @@ func RenderAgentTeamsEnv(projectDir string, enabled bool) (out []byte, changed b
 	case enabled && value == "1", !enabled && !owned && value != "1":
 		return data, false, nil
 	case enabled && hasEnv && !isMap:
-		return nil, false, &LeftAsIsError{path, `"env" is not an object`}
+		return nil, false, noRoom(path, `"env" is not an object`)
 	case enabled && set:
-		return nil, false, &LeftAsIsError{path, AgentTeamsEnvVar + " has another value there"}
+		return nil, false, noRoom(path, AgentTeamsEnvVar+" has another value there")
 	case enabled:
 		if env == nil {
 			env = make(map[string]any)
@@ -98,7 +102,7 @@ func RenderAgentTeamsEnv(projectDir string, enabled bool) (out []byte, changed b
 		env[AgentTeamsEnvVar] = "1"
 		doc[envKey] = env
 	case !owned:
-		return nil, false, &LeftAsIsError{path, AgentTeamsEnvVar + " is there, but not on record as set by SquadAI"}
+		return nil, false, noRoom(path, AgentTeamsEnvVar+" is there, but not on record as set by SquadAI")
 	case value != "1", declared:
 		return data, true, nil
 	default:
@@ -180,16 +184,22 @@ func HooksInstalled(projectDir string, want domain.HooksConfig) (bool, error) {
 }
 
 // RenderHooks returns the file at path after ReconcileHooks, and whether that
-// changed it. A LeftAsIsError says that the file cannot take the hooks.
+// changed it. A LeftAsIsError says that the file stays as it is, and changed then
+// that it lacks a wanted hook or has an old one.
 func RenderHooks(path string, want domain.HooksConfig, owned func(command string) bool) (out []byte, changed bool, err error) {
 	data, doc, err := readDocument(path)
 	if err != nil {
-		return data, false, err
+		if doc == nil {
+			return data, len(want) > 0, err
+		}
+		changed, noRoom := ReconcileHooks(doc, want, owned)
+		return data, changed || noRoom != nil, err
 	}
 	changed, err = ReconcileHooks(doc, want, owned)
 	var left *LeftAsIsError
 	if errors.As(err, &left) {
 		left.Path = path
+		return data, true, err
 	}
 	if err != nil || !changed {
 		return data, false, err
@@ -210,13 +220,13 @@ func ReconcileHooks(doc map[string]any, want domain.HooksConfig, owned func(comm
 		if len(want) == 0 {
 			return false, nil
 		}
-		return false, &LeftAsIsError{Reason: `"hooks" is not an object`}
+		return false, noRoom("", `"hooks" is not an object`)
 	}
 	wantedEvents := slices.Sorted(maps.Keys(want))
 	for _, event := range wantedEvents {
 		if value, present := events[event]; present {
 			if _, isList := value.([]any); !isList {
-				return false, &LeftAsIsError{Reason: fmt.Sprintf("%q under \"hooks\" is not a list", event)}
+				return false, noRoom("", fmt.Sprintf("%q under \"hooks\" is not a list", event))
 			}
 		}
 	}

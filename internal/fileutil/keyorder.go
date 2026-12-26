@@ -15,14 +15,20 @@ import (
 type KeyOrder struct {
 	keys     []string
 	children map[string]*KeyOrder
+	mark     string // the byte order mark of the file, on its top level only
 }
 
 // ReadKeyOrder returns the key order of the JSON object in data, or an empty
 // order when data does not hold one.
 func ReadKeyOrder(data []byte) *KeyOrder {
-	o, err := readKeyOrder(json.NewDecoder(bytes.NewReader(data)))
+	rest, marked := bytes.CutPrefix(data, []byte(byteOrderMark))
+	rest, _ = blankNonJSON(rest)
+	o, err := readKeyOrder(json.NewDecoder(bytes.NewReader(rest)))
 	if err != nil {
-		return &KeyOrder{}
+		o = &KeyOrder{}
+	}
+	if marked {
+		o.mark = byteOrderMark
 	}
 	return o
 }
@@ -60,13 +66,18 @@ func readKeyOrder(dec *json.Decoder) (*KeyOrder, error) {
 }
 
 // ReadFileKeyOrder is ReadKeyOrder for the file at path. A missing file has an
-// empty order.
+// empty order. A file that must not be written back is a *JSONProblem, which
+// comes with the order to look at.
 func ReadFileKeyOrder(path string) (*KeyOrder, error) {
 	data, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("read key order: %w", err)
 	}
-	return ReadKeyOrder(data), nil
+	order := ReadKeyOrder(data)
+	if _, err := DecodeJSONObject(data); err != nil {
+		return order, fmt.Errorf("read key order: %w", err)
+	}
+	return order, nil
 }
 
 // Keys returns the keys in order.
@@ -94,6 +105,7 @@ func (o *KeyOrder) Insert(i int, keys ...string) {
 // order; the ones o does not list follow, sorted.
 func (o *KeyOrder) Marshal(doc map[string]any) ([]byte, error) {
 	var compact, out bytes.Buffer
+	out.WriteString(o.mark)
 	if err := o.write(&compact, doc); err != nil {
 		return nil, fmt.Errorf("marshal JSON: %w", err)
 	}

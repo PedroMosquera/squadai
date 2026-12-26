@@ -113,7 +113,7 @@ HTML comment-based marker block system for managing content in shared files:
 
 - `InjectSection(document, sectionID, content)` — inserts or replaces a managed section
 - `ExtractSection(document, sectionID)` — reads content between markers
-- `HasSection(document, sectionID)` — checks if markers exist
+- `HasSection(document, sectionID)`: checks that the section is there exactly once
 
 Marker format:
 ```
@@ -122,7 +122,7 @@ managed content here
 <!-- /squadai:SECTION_ID -->
 ```
 
-Content outside markers is never modified.
+Content outside markers is never modified. A marker counts only when it is alone on its line and the next marker is its other half. Any other marker is text of the user.
 
 ### `internal/planner`
 

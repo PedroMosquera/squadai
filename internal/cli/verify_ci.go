@@ -8,11 +8,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/PedroMosquera/squadai/internal/components/mcp"
+	"github.com/PedroMosquera/squadai/internal/components/permissions"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
+	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/modelcatalog"
 	"github.com/PedroMosquera/squadai/internal/planner"
 	"github.com/PedroMosquera/squadai/internal/verify"
@@ -69,6 +73,53 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 			Message:   ciMessage(a, rel),
 		})
 	}
+	var left []domain.PlannedAction
+	for _, a := range actions {
+		if insideDir(projectDir, a.TargetPath) {
+			left = append(left, a)
+		}
+	}
+	ignored = gitIgnored(projectDir, left)
+	userParts := managed.LeftAsIsResults(projectDir, left, true)
+	for _, a := range serversNotAsSetUp(left) {
+		path := filepath.ToSlash(relPath(projectDir, a.TargetPath))
+		for _, server := range a.Unmet {
+			r := domain.VerifyResult{
+				Check:     mcp.CheckDiffers,
+				Severity:  domain.SeverityError,
+				Component: string(a.Component),
+				Path:      path,
+				Message:   fmt.Sprintf("%s: this is not as in the setup: %s. Put the change into .squadai/project.json, or switch the server off there and keep your own", path, server),
+			}
+			if !slices.Contains(userParts, r) {
+				userParts = append(userParts, r)
+			}
+		}
+	}
+	for _, a := range left {
+		if a.Component != domain.ComponentPermissions {
+			continue
+		}
+		for _, r := range permissions.SetByUser(a.TargetPath, a.Agent) {
+			r.Path = filepath.ToSlash(relPath(projectDir, a.TargetPath))
+			r.Message = strings.ReplaceAll(r.Message, a.TargetPath, r.Path)
+			userParts = append(userParts, r)
+		}
+	}
+	failing := map[string]bool{}
+	for _, a := range drifted {
+		failing[filepath.ToSlash(relPath(projectDir, a.TargetPath))] = true
+	}
+	for _, r := range userParts {
+		if ignored[r.Path] {
+			continue
+		}
+		report.Results = append(report.Results, r)
+		if !r.Passed {
+			failing[r.Path] = true
+			report.AllPass = false
+		}
+	}
 	if len(drifted) == 0 {
 		report.Results = append(report.Results, domain.VerifyResult{
 			Check:     "project-content",
@@ -122,8 +173,13 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 		return errOutsideAllowLists(len(outside))
 	}
 	if !report.AllPass {
+		if len(drifted) == 0 {
+			return exitcode.New(exitcode.Drift, "E-401",
+				fmt.Sprintf("%d project file(s) are not as in the setup, and apply cannot change that", len(failing)),
+				"Settle each failed line above and commit the result.")
+		}
 		return exitcode.New(exitcode.Drift, "E-401",
-			fmt.Sprintf("%d project file(s) differ from what apply would write", len(drifted)),
+			fmt.Sprintf("%d project file(s) differ from what apply would write", len(failing)),
 			"Run 'squadai apply' on a machine with every configured agent and commit the result.")
 	}
 	return nil
@@ -150,7 +206,7 @@ func projectPending(actions []domain.PlannedAction, projectDir string) ([]domain
 	}
 	inSync := make(map[string]bool)
 	for _, a := range actions {
-		if a.Action == domain.ActionSkip && a.TargetPath != "" && insideDir(projectDir, a.TargetPath) && !pendingPaths[a.TargetPath] {
+		if a.Action == domain.ActionSkip && a.Mode != domain.ModeKeptForUser && a.TargetPath != "" && insideDir(projectDir, a.TargetPath) && !pendingPaths[a.TargetPath] {
 			inSync[a.TargetPath] = true
 		}
 	}
@@ -233,14 +289,18 @@ func printCIDiffs(stdout io.Writer, p *planner.Planner, drifted []domain.Planned
 	}
 }
 
-// printGitHubAnnotations emits workflow commands so failures show inline on
-// the pull request. Paths are made relative to GITHUB_WORKSPACE when the
+// printGitHubAnnotations emits workflow commands so failures, and warnings about
+// a file, show inline on the pull request. Paths are made relative to GITHUB_WORKSPACE when the
 // project is a subdirectory of the checkout.
 func printGitHubAnnotations(stdout io.Writer, results []domain.VerifyResult) {
 	workspace := os.Getenv("GITHUB_WORKSPACE")
 	cwd, _ := os.Getwd()
 	for _, r := range results {
-		if r.Passed || r.Severity != domain.SeverityError {
+		level := "error"
+		switch {
+		case r.Severity == domain.SeverityWarning && r.Path != "":
+			level = "warning"
+		case r.Passed || r.Severity != domain.SeverityError:
 			continue
 		}
 		path := r.Path
@@ -253,7 +313,7 @@ func printGitHubAnnotations(stdout io.Writer, results []domain.VerifyResult) {
 			fmt.Fprintf(stdout, "::error title=squadai verify::%s\n", escapeAnnotationData(r.Message))
 			continue
 		}
-		fmt.Fprintf(stdout, "::error file=%s,title=squadai verify::%s\n", escapeAnnotationProperty(path), escapeAnnotationData(r.Message))
+		fmt.Fprintf(stdout, "::%s file=%s,title=squadai verify::%s\n", level, escapeAnnotationProperty(path), escapeAnnotationData(r.Message))
 	}
 }
 

@@ -435,7 +435,7 @@ func (l *leftovers) recognizes(path string) bool {
 				continue
 			}
 			for _, a := range actions {
-				if a.Action == domain.ActionSkip {
+				if a.Action == domain.ActionSkip && a.Mode != domain.ModeKeptForUser {
 					l.recognized[a.TargetPath] = true
 				}
 			}

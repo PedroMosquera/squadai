@@ -10,13 +10,13 @@
 package agent_teams
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	"github.com/PedroMosquera/squadai/internal/adapters/claude"
 	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/managed"
 )
 
 // Installer implements domain.ComponentInstaller for the Agent Teams opt-in.
@@ -45,16 +45,13 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	_, changed, err := claude.RenderAgentTeamsEnv(projectDir, i.desired)
 
 	actionID := "claude-agent-teams"
-	if left := i.leftAsIs(err); left != "" {
-		return []domain.PlannedAction{{
-			ID:          actionID,
-			Agent:       adapter.ID(),
-			Component:   domain.ComponentAgentTeams,
-			Action:      domain.ActionSkip,
-			Mode:        domain.ModeKeptForUser,
-			TargetPath:  settingsPath,
-			Description: left,
-		}}, nil
+	if managed.Unwritable(err) {
+		return []domain.PlannedAction{i.leaveAsIs(domain.PlannedAction{
+			ID:         actionID,
+			Agent:      adapter.ID(),
+			Component:  domain.ComponentAgentTeams,
+			TargetPath: settingsPath,
+		}, err)}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -86,18 +83,14 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	}}, nil
 }
 
-// leftAsIs returns the line that tells the user why the env var is not as the
-// setup wants it, or "" when err does not say that.
-func (i *Installer) leftAsIs(err error) string {
-	var left *claude.LeftAsIsError
-	switch {
-	case !errors.As(err, &left):
-		return ""
-	case i.desired:
-		return left.Error() + ", so SquadAI did not switch on Agent Teams"
-	default:
-		return left.Error() + ", so Agent Teams stays on until you delete it"
+func (i *Installer) leaveAsIs(action domain.PlannedAction, err error) domain.PlannedAction {
+	if i.desired {
+		action.Unmet = []string{claude.AgentTeamsEnvVar + "=1"}
+		return managed.LeaveAsIs(action, err)
 	}
+	action = managed.LeaveAsIs(action, err)
+	action.Description += ", so Agent Teams stays on until you delete it"
+	return action
 }
 
 // Apply toggles the env var to match the desired state. Idempotent.
@@ -119,7 +112,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 	}
 
 	_, _, err := claude.RenderAgentTeamsEnv(projectDir, i.desired)
-	if left := i.leftAsIs(err); left != "" {
+	if managed.Unwritable(err) {
 		severity := domain.SeverityInfo
 		if i.desired {
 			severity = domain.SeverityWarning
@@ -129,7 +122,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 			Passed:    true,
 			Severity:  severity,
 			Component: string(domain.ComponentAgentTeams),
-			Message:   left,
+			Message:   i.leaveAsIs(domain.PlannedAction{TargetPath: filepath.Join(projectDir, ".claude", "settings.json")}, err).Description,
 		}}, nil
 	}
 

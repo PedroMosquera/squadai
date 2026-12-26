@@ -2,12 +2,14 @@ package mcp
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
-	"sort"
+	"strings"
 
+	"github.com/PedroMosquera/squadai/internal/codexconfig"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
@@ -23,12 +25,57 @@ import (
 // override (OverwriteAll) covers every server SquadAI configures.
 func serverKey(rootKey, name string) string { return rootKey + "." + name }
 
-// serverMerge is the outcome of a merge. For each conflict doc holds the
-// user's value.
+// serverMerge is the outcome of a merge. A conflict is a server of which the
+// user's part stays although SquadAI would write another; the review can still
+// replace it.
 type serverMerge struct {
-	doc       map[string]any
-	conflicts []fileutil.MergeConflict
-	owned     []string
+	before, doc map[string]any
+	conflicts   []fileutil.MergeConflict
+	kept        []keptServer
+	owned       map[string]managed.EntryFields
+	unwritable  error // why doc must not be written, see managed.Unwritable
+}
+
+// keptServer is a server that will not be what the setup asks for.
+type keptServer struct {
+	name   string
+	fields []string // where it differs, nil when it is not there
+	whole  bool     // all of it is the user's
+}
+
+func (m serverMerge) changed() bool { return !reflect.DeepEqual(m.before, m.doc) }
+
+func (m serverMerge) unmet() []string {
+	var out []string
+	for _, k := range m.kept {
+		s := k.name + " server"
+		if k.fields != nil {
+			s += " (" + strings.Join(k.fields, ", ") + ")"
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// says names what stays as the user has it, "" for nothing.
+func (m serverMerge) says() string {
+	var own []string
+	var out string
+	for _, k := range m.kept {
+		if k.whole {
+			own = append(own, k.name)
+		} else {
+			out += fmt.Sprintf(", keeping your %s in %s", strings.Join(k.fields, " and "), k.name)
+		}
+	}
+	return withoutServers(own) + out
+}
+
+func withoutServers(kept []string) string {
+	if len(kept) == 0 {
+		return ""
+	}
+	return ", without " + strings.Join(kept, " and ") + " (you have your own)"
 }
 
 // desiredServers returns the configured servers in the adapter's schema,
@@ -46,30 +93,24 @@ func (i *Installer) desiredServers(agent domain.AgentID) (map[string]any, error)
 	return out, nil
 }
 
-// ownedServers returns the server names SquadAI owns in the file, the names it
-// owned but no longer configures (to be removed), and whether it owns the
-// root key. A sidecar written before per-server tracking records only the
+// ownedServers returns the server names SquadAI owns in the file, and the names
+// it owned but no longer configures (to be removed). A sidecar written before per-server tracking records only the
 // root key; then every server SquadAI configures counts as owned and nothing
 // is removed, so the migration never deletes a name SquadAI does not
 // configure.
-func ownedServers(projectDir, path, rootKey string, desired map[string]any) (owned map[string]bool, prunable []string, keyOwned bool, err error) {
+func ownedServers(projectDir, path, rootKey string, desired map[string]any) (owned map[string]bool, prunable []string, err error) {
 	owned = make(map[string]bool)
 	if projectDir == "" {
-		return owned, nil, false, nil
+		return owned, nil, nil
 	}
 	rel := relToProject(projectDir, path)
 	keys, err := managed.ReadManagedKeys(projectDir, rel)
 	if err != nil {
-		return nil, nil, false, fmt.Errorf("read managed keys sidecar: %w", err)
-	}
-	for _, k := range keys {
-		if k == rootKey {
-			keyOwned = true
-		}
+		return nil, nil, fmt.Errorf("read managed keys sidecar: %w", err)
 	}
 	names, tracked, err := managed.ReadManagedEntries(projectDir, rel, rootKey)
 	if err != nil {
-		return nil, nil, false, fmt.Errorf("read managed servers sidecar: %w", err)
+		return nil, nil, fmt.Errorf("read managed servers sidecar: %w", err)
 	}
 	switch {
 	case tracked:
@@ -79,109 +120,313 @@ func ownedServers(projectDir, path, rootKey string, desired map[string]any) (own
 				prunable = append(prunable, n)
 			}
 		}
-	case keyOwned:
+	case slices.Contains(keys, rootKey):
 		for n := range desired {
 			owned[n] = true
 		}
 	}
-	return owned, prunable, keyOwned, nil
+	return owned, prunable, nil
 }
 
 // mergeServers computes the document Apply would write: SquadAI's servers
-// written or updated where it owns them (or overrides grant consent), servers
-// it owned but no longer configures removed, and every other server and
-// top-level key left as found. It reads but never writes.
+// written or updated, servers it owned but no longer configures removed, and
+// every other server and top-level key left as found. A server that is not on
+// record as SquadAI's, or that the user made start something else, is theirs and
+// stays, unless overrides grant consent. It reads but never writes.
 func (i *Installer) mergeServers(agent domain.AgentID, path, projectDir string, overrides []string) (serverMerge, error) {
 	desired, err := i.desiredServers(agent)
 	if err != nil {
 		return serverMerge{}, err
 	}
 	rootKey := i.rootKeyForAgent(agent)
-	existing, err := fileutil.ReadJSONFile(path)
-	if err != nil {
-		return serverMerge{}, fmt.Errorf("read %s: %w", path, err)
+	existing, unwritable := fileutil.ReadJSONFile(path)
+	if unwritable == nil {
+		unwritable = fileutil.CheckObject(existing, rootKey)
 	}
-	owned, prunable, keyOwned, err := ownedServers(projectDir, path, rootKey, desired)
-	if err != nil {
-		return serverMerge{}, err
+	if unwritable != nil && !managed.Unwritable(unwritable) {
+		return serverMerge{}, fmt.Errorf("read %s: %w", path, unwritable)
 	}
-
-	overrideAll := slices.Contains(overrides, rootKey)
-	var consented []string
-	for n := range desired {
-		if overrideAll || slices.Contains(overrides, serverKey(rootKey, n)) {
-			consented = append(consented, n)
-		}
-	}
-
-	current, isMap := existing[rootKey].(map[string]any)
-	if raw, present := existing[rootKey]; present && !isMap {
-		if !keyOwned && !overrideAll {
-			return serverMerge{doc: existing, conflicts: []fileutil.MergeConflict{{Key: rootKey, UserValue: raw, IncomingValue: desired}}}, nil
-		}
-		current = nil
-	}
-
-	ownedList := make([]string, 0, len(owned))
-	for n := range owned {
-		ownedList = append(ownedList, n)
-	}
-	merged, conflicts, claimed, err := fileutil.MergeJSON(current, desired, ownedList, consented)
+	owned, prunable, err := ownedServers(projectDir, path, rootKey, desired)
 	if err != nil {
 		return serverMerge{}, err
 	}
-	sort.Slice(conflicts, func(a, b int) bool { return conflicts[a].Key < conflicts[b].Key })
-	for idx := range conflicts {
-		conflicts[idx].Key = serverKey(rootKey, conflicts[idx].Key)
-	}
-	if merged == nil {
-		merged = make(map[string]any)
-	}
-	for _, n := range prunable {
-		delete(merged, n)
+	var fields map[string]managed.EntryFields
+	recorded := false
+	if projectDir != "" {
+		rel := relToProject(projectDir, path)
+		if fields, err = managed.ReadEntryFields(projectDir, rel, rootKey); err != nil {
+			return serverMerge{}, fmt.Errorf("read managed servers sidecar: %w", err)
+		}
+		keys, err := managed.ReadManagedKeys(projectDir, rel)
+		if err != nil {
+			return serverMerge{}, fmt.Errorf("read managed keys sidecar: %w", err)
+		}
+		recorded = slices.Contains(keys, rootKey)
 	}
 
-	doc := make(map[string]any, len(existing)+1)
-	for k, v := range existing {
-		doc[k] = v
+	cfg := i.agentConfigs[agent]
+	current, _ := existing[rootKey].(map[string]any)
+	servers := make(map[string]any, len(current)+len(desired))
+	maps.Copy(servers, current)
+	m := serverMerge{before: existing, unwritable: unwritable, owned: map[string]managed.EntryFields{}}
+	for _, name := range slices.Sorted(maps.Keys(desired)) {
+		want, _ := desired[name].(map[string]any)
+		have, isMap := current[name].(map[string]any)
+		record, known := fields[name]
+		override := slices.Contains(overrides, rootKey) || slices.Contains(overrides, serverKey(rootKey, name))
+		same := isMap && sameStart(have, want)
+		claimed := owned[name] && (!known || same || isMap && record.Started(have))
+		lost := !recorded && same && namesVersion(have) && namesVersion(want)
+
+		merged := want
+		conflict := false
+		switch {
+		case current[name] == nil:
+			claimed = true
+		case !owned[name] && reflect.DeepEqual(have, want):
+			continue
+		case isMap && (claimed || lost):
+			merged, conflict = cfg.mergeFields(have, want, record, known, override)
+			claimed = claimed || !reflect.DeepEqual(merged, have)
+		case claimed || override:
+			claimed = true
+		default:
+			m.conflicts = append(m.conflicts, fileutil.MergeConflict{Key: serverKey(rootKey, name), UserValue: current[name], IncomingValue: want})
+			m.kept = append(m.kept, keptServer{name, cfg.differences(have, want), true})
+			continue
+		}
+		if conflict {
+			incoming, _ := cfg.mergeFields(have, want, record, known, true)
+			m.conflicts = append(m.conflicts, fileutil.MergeConflict{Key: serverKey(rootKey, name), UserValue: have, IncomingValue: incoming})
+		}
+		if differs := cfg.differences(merged, want); len(differs) > 0 {
+			m.kept = append(m.kept, keptServer{name: name, fields: differs})
+		}
+		servers[name] = merged
+		if claimed {
+			values, written := cfg.fields(want), cfg.fields(merged)
+			maps.DeleteFunc(values, func(field string, v any) bool { return !reflect.DeepEqual(written[field], v) })
+			m.owned[name] = record.With(want, values)
+		}
 	}
-	doc[rootKey] = merged
-	return serverMerge{doc: doc, conflicts: conflicts, owned: claimed}, nil
+	for _, name := range prunable {
+		have, isMap := current[name].(map[string]any)
+		if record, known := fields[name]; !known || !isMap || record.Started(have) {
+			delete(servers, name)
+		}
+	}
+
+	if unwritable != nil {
+		m.kept = nil
+		for _, name := range slices.Sorted(maps.Keys(desired)) {
+			if have, isMap := current[name].(map[string]any); !isMap {
+				m.kept = append(m.kept, keptServer{name: name})
+			} else if differs := cfg.differences(have, desired[name].(map[string]any)); len(differs) > 0 {
+				m.kept = append(m.kept, keptServer{name: name, fields: differs})
+			}
+		}
+	}
+	m.doc = make(map[string]any, len(existing)+1)
+	maps.Copy(m.doc, existing)
+	if len(servers) > 0 || existing[rootKey] != nil {
+		m.doc[rootKey] = servers
+	}
+	return m, nil
 }
 
-// serversCurrent reports whether applying would leave the root key unchanged:
-// every SquadAI server is on disk as configured and none it dropped remains.
-// Servers SquadAI does not own never make this false.
+func sameStart(a, b map[string]any) bool {
+	return slices.Equal(codexconfig.AnyVersion(codexconfig.StartOf(a)), codexconfig.AnyVersion(codexconfig.StartOf(b)))
+}
+
+// namesVersion reports whether server starts a package in a certain version, as
+// SquadAI's do and those that people write rarely do.
+func namesVersion(server map[string]any) bool {
+	start := codexconfig.StartOf(server)
+	return !slices.Equal(start, codexconfig.AnyVersion(start))
+}
+
+// startFields say what a server is. SquadAI writes them together.
+var startFields = []string{"command", "args", "url"}
+
+// fields returns the values of server by name. The entries of its environment
+// and headers count one by one.
+func (cfg agentMCPConfig) fields(server map[string]any) map[string]any {
+	out := map[string]any{}
+	for name, value := range server {
+		entries, isMap := value.(map[string]any)
+		if !isMap || len(entries) == 0 || name != cfg.envKey && name != "headers" {
+			out[name] = value
+			continue
+		}
+		for entry, v := range entries {
+			out[name+"."+entry] = v
+		}
+	}
+	return out
+}
+
+func (cfg agentMCPConfig) differences(have, want map[string]any) []string {
+	a, b := cfg.fields(have), cfg.fields(want)
+	all := maps.Clone(b)
+	maps.Copy(all, a)
+	maps.DeleteFunc(all, func(field string, _ any) bool { return reflect.DeepEqual(a[field], b[field]) })
+	return slices.Sorted(maps.Keys(all))
+}
+
+// mergeFields returns want with what the user has added or changed in have. A
+// value on record is SquadAI's; without a record every one that want has too is.
+// conflict reports whether a value of the user's is in the way of one in want.
+func (cfg agentMCPConfig) mergeFields(have, want map[string]any, record managed.EntryFields, known, override bool) (merged map[string]any, conflict bool) {
+	kindChanged := (have[cfg.urlKey] == nil) != (want[cfg.urlKey] == nil)
+	fits := func(field string) bool {
+		name, _, _ := strings.Cut(field, ".")
+		if want[cfg.urlKey] == nil {
+			return name != "headers" && name != "type"
+		}
+		return !slices.Contains([]string{cfg.envKey, "envFile", "cwd", "type"}, name)
+	}
+	wanted := cfg.fields(want)
+	values := maps.Clone(wanted)
+	for field, value := range cfg.fields(have) {
+		w, isWanted := wanted[field]
+		switch {
+		case slices.Contains(startFields, field), kindChanged && !fits(field), known && record.Wrote(field, value):
+		case !isWanted:
+			values[field] = value
+		case known && !override && !reflect.DeepEqual(w, value):
+			values[field], conflict = value, true
+		}
+	}
+
+	merged = map[string]any{}
+	for _, field := range slices.Sorted(maps.Keys(values)) { // "env" before "env.X"
+		value := values[field]
+		name, entry, _ := strings.Cut(field, ".")
+		_, wasMap := have[name].(map[string]any)
+		_, isMap := want[name].(map[string]any)
+		if entry == "" || !wasMap && !isMap {
+			merged[field] = value
+			continue
+		}
+		entries := map[string]any{entry: value}
+		if others, isMap := merged[name].(map[string]any); isMap {
+			maps.Copy(entries, others)
+		}
+		merged[name] = entries
+	}
+	return merged, conflict
+}
+
+// planServers plans the merge into one JSON file. prefix goes before each
+// description.
+func (i *Installer) planServers(adapter domain.Adapter, targetPath, projectDir, prefix, create string) ([]domain.PlannedAction, error) {
+	if targetPath == "" {
+		return nil, nil
+	}
+	agent := adapter.ID()
+	m, err := i.mergeServers(agent, targetPath, projectDir, i.overrides(agent, targetPath))
+	if err != nil {
+		return nil, err
+	}
+	if len(i.servers) == 0 && m.before[i.rootKeyForAgent(agent)] == nil {
+		return nil, nil
+	}
+	action := domain.PlannedAction{
+		ID:         fmt.Sprintf("%s-mcp", agent),
+		Agent:      agent,
+		Component:  domain.ComponentMCP,
+		TargetPath: targetPath,
+	}
+	if m.before == nil && m.unwritable == nil {
+		action.Action, action.Description = domain.ActionCreate, prefix+create
+	} else {
+		action = m.describe(action, prefix)
+	}
+	return []domain.PlannedAction{managed.LeaveAsIs(action, m.unwritable)}, nil
+}
+
+// describe fills in what the merge makes of a file that is there.
+func (m serverMerge) describe(action domain.PlannedAction, prefix string) domain.PlannedAction {
+	action.Action, action.Description = domain.ActionSkip, prefix+"MCP server configuration already up to date"+m.says()
+	if m.changed() {
+		action.Action, action.Description = domain.ActionUpdate, prefix+"update MCP server configuration"+m.says()
+	}
+	action.Unmet = m.unmet()
+	return action
+}
+
+func (i *Installer) overrides(agent domain.AgentID, path string) []string {
+	return i.policy.EffectiveOverrides(path, []string{i.rootKeyForAgent(agent)})
+}
+
+// WithConsent sets the policy and plans again what it can change: the files with
+// a server of which the user's part would stay.
+func (i *Installer) WithConsent(actions []domain.PlannedAction, policy domain.ApplyPolicy) ([]domain.PlannedAction, error) {
+	i.policy = policy
+	out := slices.Clone(actions)
+	for n, a := range out {
+		if a.Component != domain.ComponentMCP || a.Mode != "" || len(a.Unmet) == 0 {
+			continue
+		}
+		m, err := i.mergeServers(a.Agent, a.TargetPath, i.projectDir, i.overrides(a.Agent, a.TargetPath))
+		if err != nil {
+			return nil, err
+		}
+		out[n] = m.describe(a, "")
+	}
+	return out, nil
+}
+
+// Remember records what SquadAI has in the files that needed no change, so that
+// it can tell later what the user added or changed there.
+func (i *Installer) Remember(actions []domain.PlannedAction) error {
+	for _, a := range actions {
+		if !i.leavesServers(a) || i.projectDir == "" {
+			continue
+		}
+		m, err := i.mergeServers(a.Agent, a.TargetPath, i.projectDir, nil)
+		if err != nil {
+			return err
+		}
+		rel, rootKey := relToProject(i.projectDir, a.TargetPath), i.rootKeyForAgent(a.Agent)
+		keys, err := managed.ReadManagedKeys(i.projectDir, rel)
+		if err != nil {
+			return err
+		}
+		if len(m.owned) == 0 && !slices.Contains(keys, rootKey) {
+			continue
+		}
+		if err := managed.WriteEntryFields(i.projectDir, rel, rootKey, m.owned); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// leavesServers reports whether a is a skip for a JSON file that SquadAI can
+// write, so that only a server of the user's can differ there.
+func (i *Installer) leavesServers(a domain.PlannedAction) bool {
+	return a.Component == domain.ComponentMCP && a.Action == domain.ActionSkip && a.Mode == "" &&
+		!strings.HasPrefix(a.Description, tomlPrefix) && !strings.HasPrefix(a.Description, legacyPrefix)
+}
+
+// serversCurrent reports whether applying would leave the file unchanged. A
+// server of the user's never makes this false.
 func (i *Installer) serversCurrent(agent domain.AgentID, path, projectDir string) (bool, error) {
-	existing, err := fileutil.ReadJSONFile(path)
-	if err != nil || existing == nil {
-		return false, err
-	}
 	m, err := i.mergeServers(agent, path, projectDir, nil)
-	if err != nil || len(m.conflicts) > 0 {
-		return false, err
-	}
-	rootKey := i.rootKeyForAgent(agent)
-	return reflect.DeepEqual(existing[rootKey], m.doc[rootKey]), nil
+	return err == nil && m.unwritable == nil && m.before != nil && !m.changed(), err
 }
 
 // applyServers writes SquadAI's servers into the action's target file and
 // records which server names it now owns.
 func (i *Installer) applyServers(action domain.PlannedAction) error {
 	rootKey := i.rootKeyForAgent(action.Agent)
-	overrides := i.policy.EffectiveOverrides(action.TargetPath, []string{rootKey})
-	m, err := i.mergeServers(action.Agent, action.TargetPath, i.projectDir, overrides)
+	m, err := i.mergeServers(action.Agent, action.TargetPath, i.projectDir, i.overrides(action.Agent, action.TargetPath))
 	if err != nil {
 		return err
 	}
-	if len(m.conflicts) > 0 && !i.policy.KeepUserValues {
-		return &domain.ConflictError{
-			TargetPath: action.TargetPath,
-			Conflicts:  conflictsToDomain(m.conflicts),
-		}
-	}
-	if _, merged := m.doc[rootKey].(map[string]any); !merged {
-		return nil // the user has something else there, and keeps it
+	if m.unwritable != nil {
+		return fmt.Errorf("change %s: %w", action.TargetPath, m.unwritable)
 	}
 
 	if err := os.MkdirAll(filepath.Dir(action.TargetPath), 0755); err != nil {
@@ -194,10 +439,9 @@ func (i *Installer) applyServers(action domain.PlannedAction) error {
 	if _, err := fileutil.WriteAtomic(action.TargetPath, data, 0644); err != nil {
 		return fmt.Errorf("write %s: %w", action.TargetPath, err)
 	}
-
 	if i.projectDir != "" {
 		rel := relToProject(i.projectDir, action.TargetPath)
-		if err := managed.WriteManagedEntries(i.projectDir, rel, rootKey, m.owned); err != nil {
+		if err := managed.WriteEntryFields(i.projectDir, rel, rootKey, m.owned); err != nil {
 			return fmt.Errorf("write managed servers sidecar: %w", err)
 		}
 	}
@@ -206,12 +450,11 @@ func (i *Installer) applyServers(action domain.PlannedAction) error {
 
 // OnlyUserValuesDiffer implements domain.UserValueAware.
 func (i *Installer) OnlyUserValuesDiffer(action domain.PlannedAction, projectDir string) (bool, error) {
-	conflicts, kept, err := i.detectConflicts(action, projectDir)
-	if err != nil || len(conflicts) == 0 {
-		return false, err
+	if !i.leavesServers(action) {
+		return false, nil
 	}
-	existing, err := fileutil.ReadJSONFile(action.TargetPath)
-	return reflect.DeepEqual(existing, kept), err
+	m, err := i.mergeServers(action.Agent, action.TargetPath, projectDir, nil)
+	return err == nil && len(m.conflicts) > 0, err
 }
 
 // renderServersContent computes what applyServers would write, showing

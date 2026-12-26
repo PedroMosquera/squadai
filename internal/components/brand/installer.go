@@ -284,8 +284,6 @@ func InjectContent(document string, agentID domain.AgentID, content string) stri
 	if agentID == "" {
 		return marker.InjectSection(marker.StripScoped(document, SectionID), SectionID, content)
 	}
-	if marker.HasSection(document, SectionID) {
-		document = marker.InjectSection(document, SectionID, "")
-	}
+	document = marker.InjectSection(document, SectionID, "")
 	return marker.InjectSection(document, SectionIDForAgentID(agentID), content)
 }

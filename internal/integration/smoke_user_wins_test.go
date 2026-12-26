@@ -2,7 +2,6 @@ package integration_test
 
 import (
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -217,11 +216,10 @@ func TestUserWinsSmoke_OverrideWritesThrough(t *testing.T) {
 	}
 }
 
-// TestUserWinsSmoke_NoOverrideReturnsConflictError verifies the safety path:
-// with a user-edited unmanaged key and no override, Apply refuses to write
-// and returns a ConflictError wrapping ErrMergeConflict. File and sidecar
-// are left unchanged.
-func TestUserWinsSmoke_NoOverrideReturnsConflictError(t *testing.T) {
+// TestUserWinsSmoke_NoOverrideKeepsTheUsersServer verifies the safety path:
+// with a server of the user's under SquadAI's name and no override, Apply
+// leaves the file and the sidecar unchanged.
+func TestUserWinsSmoke_NoOverrideKeepsTheUsersServer(t *testing.T) {
 	home := t.TempDir()
 	project := t.TempDir()
 
@@ -261,23 +259,10 @@ func TestUserWinsSmoke_NoOverrideReturnsConflictError(t *testing.T) {
 		t.Fatalf("Plan() error: %v", err)
 	}
 
-	var applyErr error
 	for _, a := range actions {
-		if applyErr = installer.Apply(a); applyErr != nil {
-			break
+		if err := installer.Apply(a); err != nil {
+			t.Fatalf("Apply() error: %v", err)
 		}
-	}
-	if applyErr == nil {
-		t.Fatalf("expected conflict error, got nil")
-	}
-	if !errors.Is(applyErr, domain.ErrMergeConflict) {
-		t.Errorf("expected error wrapping ErrMergeConflict, got %v", applyErr)
-	}
-	var cerr *domain.ConflictError
-	if !errors.As(applyErr, &cerr) {
-		t.Errorf("expected *domain.ConflictError, got %T: %v", applyErr, applyErr)
-	} else if cerr.TargetPath != target {
-		t.Errorf("ConflictError.TargetPath = %q, want %q", cerr.TargetPath, target)
 	}
 
 	// File must be untouched.

@@ -114,7 +114,7 @@ func (i *Installer) inspect(path, frontmatter string) (managed.StaleContent, boo
 	keep := keepSections
 	// A populated /squadai-init block holds project-specific content that
 	// AGENTS.md does not have, so it stays where the harness still reads it.
-	if r := marker.ExtractSection(string(data), agents.RefinementSectionID); r != "" && r != agents.RefinementPlaceholder {
+	if agents.ProjectInstructions(string(data)) != "" {
 		keep = append([]string{agents.RefinementSectionID}, keep...)
 	}
 	stale, exists, err := managed.InspectStaleKeeping(i.projectDir, path, keep...)
@@ -161,7 +161,7 @@ func (i *Installer) pending(adapter domain.Adapter, homeDir, projectDir string) 
 }
 
 func importCurrent(doc string) bool {
-	return marker.ExtractSection(doc, ImportSectionID) == importContent
+	return marker.HasSection(doc, ImportSectionID) && marker.ExtractSection(doc, ImportSectionID) == importContent
 }
 
 // Plan emits the import action, then one update per legacy file that still

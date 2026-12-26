@@ -13,6 +13,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/PedroMosquera/squadai/internal/cli"
+	"github.com/PedroMosquera/squadai/internal/components/mcp"
 	"github.com/PedroMosquera/squadai/internal/doctor"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/governance"
@@ -131,11 +132,15 @@ func joinByFile(findings []finding, changed []governance.DriftResult, pending, k
 		out = append(out, finding{status: doctor.CheckFail, text: f.Path + ": " + f.Detail, fix: applyFix})
 	}
 	for _, f := range findings {
+		isKept := slices.ContainsFunc(kept, func(path string) bool { return namesFile(f.text, path) })
+		if isKept && strings.Contains(f.text, mcp.CheckDiffers) {
+			continue
+		}
 		if f.status == doctor.CheckFail {
 			if slices.ContainsFunc(changed, func(c governance.DriftResult) bool { return namesFile(f.text, c.Path) }) {
 				continue
 			}
-			if slices.ContainsFunc(kept, func(path string) bool { return namesFile(f.text, path) }) {
+			if isKept {
 				continue
 			}
 			if slices.ContainsFunc(pending, func(path string) bool { return namesFile(f.text, path) }) {

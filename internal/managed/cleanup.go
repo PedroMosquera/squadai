@@ -26,9 +26,9 @@ type StaleContent struct {
 	Created bool
 	// Kept reports whether a section the caller asked to keep is still there.
 	Kept bool
-	// Unreadable reports whether SquadAI has entries in a JSON file that is not
-	// a plain JSON object, or in a TOML file that cannot be edited safely, so
-	// they cannot be taken out. Problem says more about a TOML file.
+	// Unreadable reports whether SquadAI has entries in a JSON file that cannot
+	// be written back without damage, or in a TOML file that cannot be edited
+	// safely, so they cannot be taken out. Problem says more about a TOML file.
 	Unreadable bool
 	Problem    error
 }
@@ -44,8 +44,8 @@ func (s StaleContent) Deletable() bool {
 // InspectStale computes what removing SquadAI's content from the file at path
 // would leave. Marker blocks (HTML or hash comments) are stripped from any
 // file; for .json files the top-level keys recorded in the sidecar are
-// removed instead. A JSON file that does not parse as an object reports
-// Found=false, so callers keep it. exists is false when path is absent.
+// removed instead. A JSON file that cannot be written back reports Found=false,
+// so callers keep it. exists is false when path is absent.
 func InspectStale(projectRoot, path string) (stale StaleContent, exists bool, err error) {
 	return InspectStaleKeeping(projectRoot, path)
 }
@@ -93,7 +93,10 @@ func inspectStale(projectRoot, path string, only, keep []string) (stale StaleCon
 		}
 		stale.Stripped, stale.Found, stale.OnlySquadAI = stripOwnedJSON(data, entry)
 		obj, err := fileutil.DecodeJSONObject(data)
-		stale.Unreadable = len(entry.ManagedKeys) > 0 && err != nil
+		if err != nil {
+			stale.Unreadable = len(entry.ManagedKeys) > 0 && (stale.Found || obj == nil)
+			stale.Stripped, stale.Found, stale.OnlySquadAI = data, false, false
+		}
 		if stale.Created && len(only) == 0 && err == nil && len(obj) == 0 {
 			stale.Found, stale.OnlySquadAI = true, true
 		}
@@ -120,11 +123,7 @@ func inspectStale(projectRoot, path string, only, keep []string) (stale StaleCon
 	stale.Stripped = []byte(stripped)
 	stale.Found = stripped != string(data)
 	stale.OnlySquadAI = strings.TrimSpace(stripped) == ""
-	for _, id := range keep {
-		if marker.HasSection(stripped, id) {
-			stale.Kept = true
-		}
-	}
+	stale.Kept = slices.ContainsFunc(marker.SectionIDs(stripped), func(id string) bool { return slices.Contains(keep, id) })
 	return stale, true, nil
 }
 
@@ -176,7 +175,7 @@ func RegisterLegacyOwnership(key, marker string, owned func(current any) [][]str
 // Output matches MergeAndWriteJSON's format and keeps the key order of data.
 func stripOwnedJSON(data []byte, entry managedFileEntry) (out []byte, found, empty bool) {
 	obj, err := fileutil.DecodeJSONObject(data)
-	if err != nil || obj == nil {
+	if obj == nil {
 		return data, false, false
 	}
 	keys := slices.Clone(entry.ManagedKeys)
@@ -294,6 +293,7 @@ func ForgetKeys(projectRoot, path string, keys ...string) error {
 	})
 	for _, k := range keys {
 		delete(entry.ManagedEntries, k)
+		delete(entry.EntryFields, k)
 		delete(entry.ManagedPaths, k)
 	}
 	if len(entry.ManagedKeys)+len(entry.Settings) == 0 {

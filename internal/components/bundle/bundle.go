@@ -170,3 +170,31 @@ func Build(cfg *domain.MergedConfig, projectDir string, opts Options) (*Set, err
 
 	return s, nil
 }
+
+// SharedFileInstallers returns the installers that write to a JSON file they
+// share with the user.
+func (s *Set) SharedFileInstallers(cfg *domain.MergedConfig) []domain.ComponentInstaller {
+	var out []domain.ComponentInstaller
+	if s.Settings != nil {
+		out = append(out, s.Settings)
+	}
+	if c := cfg.Components[string(domain.ComponentPermissions)]; c.Enabled && s.Permissions != nil {
+		out = append(out, s.Permissions)
+	}
+	if s.MCP != nil {
+		out = append(out, s.MCP)
+	}
+	if s.Agents != nil {
+		out = append(out, s.Agents)
+	}
+	if s.Plugins != nil {
+		out = append(out, s.Plugins)
+	}
+	if s.AgentTeams != nil {
+		out = append(out, s.AgentTeams)
+	}
+	if s.Hooks != nil {
+		out = append(out, s.Hooks)
+	}
+	return out
+}

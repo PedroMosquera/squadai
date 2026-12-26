@@ -25,11 +25,19 @@ func (entry managedFileEntry) recorded(key string, current any) (paths [][]strin
 		return paths, true
 	}
 	if rule, legacy := legacyOwned[key]; legacy && slices.Contains(entry.ManagedKeys, rule.marker) {
+		if _, isMap := current.(map[string]any); !isMap && !slices.Contains(entry.ManagedKeys, key) {
+			return nil, true // a single value that is not on record is the user's
+		}
 		return rule.owned(current), true
 	}
 	names, narrowed := entry.ManagedEntries[key]
 	texts := entryTexts[key]
+	children, _ := current.(map[string]any)
 	for _, name := range names {
+		fields, known := entry.EntryFields[key][name]
+		if server, isMap := children[name].(map[string]any); known && isMap && !fields.Started(server) {
+			continue // the user made it another server
+		}
 		if text, fixed := texts[name]; fixed {
 			paths = append(paths, []string{name, text})
 		} else {

@@ -334,7 +334,7 @@ func TestApplyAndRemove_NameAJSONFileTheyCannotClean(t *testing.T) {
 			if got := readFile(t, filepath.Join(project, file)); got != body {
 				t.Errorf("%s changed:\n%s", file, got)
 			}
-			if !strings.Contains(out, file) || !strings.Contains(out, "not plain JSON") {
+			if !strings.Contains(out, file) || !strings.Contains(out, "line 1 has a comment") {
 				t.Errorf("the output does not say why %s stays:\n%s", file, out)
 			}
 		})
@@ -547,7 +547,7 @@ func TestApplyAndRemove_NameAHooksFileTheyCannotClean(t *testing.T) {
 			if got := readFile(t, file); got != body {
 				t.Errorf("hooks.json changed:\n%s", got)
 			}
-			if !strings.Contains(out, file) || !strings.Contains(out, "not plain JSON") {
+			if !strings.Contains(out, file) || !strings.Contains(out, "line 1 has a comment") {
 				t.Errorf("the output does not say why hooks.json stays:\n%s", out)
 			}
 		})

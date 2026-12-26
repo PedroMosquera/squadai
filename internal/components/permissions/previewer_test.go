@@ -48,12 +48,9 @@ func TestPreview_Claude_MarkerPresent_SkipWithEmptyDiff(t *testing.T) {
 	inst := New()
 
 	target := filepath.Join(project, ".claude", "settings.json")
-	writeJSON(t, target, map[string]interface{}{
-		metaKey: metaValue,
-		"permissions": map[string]interface{}{
-			"deny": []interface{}{"Read(./.env*)"},
-		},
-	})
+	doc := overlayForAgent(domain.AgentClaudeCode)
+	doc[metaKey] = metaValue
+	writeJSON(t, target, doc)
 
 	entries, err := inst.Preview(claude.New(), home, project)
 	if err != nil {

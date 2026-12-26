@@ -1461,9 +1461,9 @@ func TestRunRemove_StripPreservesUserContent(t *testing.T) {
 
 	// Create a file with user content AND a marker block.
 	userContent := "# My Custom Notes\nThis is user-written content.\n"
-	markerBlock := marker.OpenTag("test-section") + "\n" +
+	markerBlock := marker.OpenTag("memory") + "\n" +
 		"Managed content here.\n" +
-		marker.CloseTag("test-section") + "\n"
+		marker.CloseTag("memory") + "\n"
 	mixed := userContent + "\n" + markerBlock
 
 	mixedFile := filepath.Join(dir, "mixed-file.md")
@@ -1492,7 +1492,7 @@ func TestRunRemove_StripPreservesUserContent(t *testing.T) {
 	if strings.Contains(stripped, "Managed content here") {
 		t.Error("stripped content should not contain managed content")
 	}
-	if strings.Contains(stripped, marker.OpenTag("test-section")) {
+	if strings.Contains(stripped, marker.OpenTag("memory")) {
 		t.Error("stripped content should not contain open marker tag")
 	}
 

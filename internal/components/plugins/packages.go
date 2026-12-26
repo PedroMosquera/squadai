@@ -70,15 +70,16 @@ func packageIdentity(agent domain.AgentID, entry any) string {
 // but never writes.
 func (i *Installer) mergePackages(agent domain.AgentID, path, projectDir string, policy domain.ApplyPolicy) (packageMerge, error) {
 	key := domain.PackageSettingsKey(agent)
-	existing, err := fileutil.ReadJSONFile(path)
-	if err != nil {
-		return packageMerge{}, fmt.Errorf("read %s: %w", path, err)
+	existing, unwritable := fileutil.ReadJSONFile(path)
+	if unwritable != nil && !managed.Unwritable(unwritable) {
+		return packageMerge{}, fmt.Errorf("read %s: %w", path, unwritable)
 	}
-	m := packageMerge{key: key, fileMerge: fileMerge{existing: existing, doc: make(map[string]any, len(existing)+1)}}
+	m := packageMerge{key: key, fileMerge: fileMerge{existing: existing, unwritable: unwritable, doc: make(map[string]any, len(existing)+1)}}
 	for k, v := range existing {
 		m.doc[k] = v
 	}
 	var ownedBefore []string
+	var err error
 	if projectDir != "" {
 		ownedBefore, m.tracked, err = managed.ReadManagedEntries(projectDir, relToProject(projectDir, path), key)
 		if err != nil {
@@ -194,7 +195,15 @@ func (i *Installer) planPackages(adapter domain.Adapter, projectDir string) ([]d
 	default:
 		action.Action = domain.ActionUpdate
 	}
-	return []domain.PlannedAction{action}, nil
+	if m.unwritable != nil {
+		current, _ := m.existing[m.key].([]any)
+		for _, entry := range i.desiredPackages(adapter.ID()) {
+			if !slices.Contains(current, any(entry)) {
+				action.Unmet = append(action.Unmet, m.key+" "+entry)
+			}
+		}
+	}
+	return []domain.PlannedAction{managed.LeaveAsIs(action, m.unwritable)}, nil
 }
 
 func (i *Installer) applyPackages(action domain.PlannedAction) error {
@@ -241,7 +250,10 @@ func (i *Installer) verifyPackages(adapter domain.Adapter, projectDir string) []
 	if path == "" {
 		return nil
 	}
-	doc, _ := fileutil.ReadJSONFile(path)
+	doc, err := fileutil.ReadJSONFile(path)
+	if managed.Unwritable(err) {
+		return nil
+	}
 	list, _ := doc[key].([]any)
 
 	var results []domain.VerifyResult

@@ -46,12 +46,14 @@ func TestDecodeJSONObject_OrdinaryNumbersAreFloat64(t *testing.T) {
 }
 
 func TestDecodeJSONObject_RejectsWhatIsNotOneObject(t *testing.T) {
-	for _, data := range []string{"", "[]", "{} {}", "{", `"x"`} {
-		if doc, err := DecodeJSONObject([]byte(data)); err == nil {
+	for _, data := range []string{"[]", "{} {}", "{", `"x"`} {
+		if doc, err := DecodeJSONObject([]byte(data)); err == nil || doc != nil {
 			t.Errorf("%q decoded to %v, want an error", data, doc)
 		}
 	}
-	if doc, err := DecodeJSONObject([]byte("null")); doc != nil || err != nil {
-		t.Errorf("null decoded to %v, %v, want nil, nil", doc, err)
+	for _, data := range []string{"", "null"} {
+		if doc, err := DecodeJSONObject([]byte(data)); len(doc) != 0 || err != nil {
+			t.Errorf("%q decoded to %v, %v, want no keys", data, doc, err)
+		}
 	}
 }

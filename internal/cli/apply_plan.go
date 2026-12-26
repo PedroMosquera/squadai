@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 
+	"github.com/PedroMosquera/squadai/internal/components/mcp"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
 	"github.com/PedroMosquera/squadai/internal/planner"
@@ -42,10 +43,10 @@ func PendingFiles(homeDir, projectDir string) (pending, kept []string, err error
 	}
 	installers := plan.planner.ComponentInstallers()
 	for _, a := range plan.actions {
-		if a.Action == domain.ActionSkip {
+		if a.Action == domain.ActionSkip && (a.Component != domain.ComponentMCP || a.Mode != "") {
 			continue
 		}
-		if installer, ok := installers[a.Component].(domain.UserValueAware); ok && a.Action == domain.ActionUpdate {
+		if installer, ok := installers[a.Component].(domain.UserValueAware); ok && a.Action != domain.ActionCreate && a.Action != domain.ActionDelete {
 			only, err := installer.OnlyUserValuesDiffer(a, projectDir)
 			if err != nil {
 				return nil, nil, fmt.Errorf("compare %s: %w", a.TargetPath, err)
@@ -55,9 +56,32 @@ func PendingFiles(homeDir, projectDir string) (pending, kept []string, err error
 				continue
 			}
 		}
-		pending = append(pending, a.TargetPath)
+		if a.Action != domain.ActionSkip {
+			pending = append(pending, a.TargetPath)
+		}
 	}
 	return pending, kept, nil
+}
+
+// withConsent returns the actions of plan for what the user agreed to replace.
+func (plan applyPlan) withConsent(policy domain.ApplyPolicy) ([]domain.PlannedAction, error) {
+	servers, ok := plan.planner.ComponentInstallers()[domain.ComponentMCP].(*mcp.Installer)
+	if !ok {
+		return plan.actions, nil
+	}
+	return servers.WithConsent(plan.actions, policy)
+}
+
+// serversNotAsSetUp returns the actions for files that SquadAI can write, but
+// where a server stays as the user has it.
+func serversNotAsSetUp(actions []domain.PlannedAction) []domain.PlannedAction {
+	var out []domain.PlannedAction
+	for _, a := range actions {
+		if a.Component == domain.ComponentMCP && a.Mode == "" && len(a.Unmet) > 0 {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 func planApply(homeDir, projectDir string, opts applyOptions) (applyPlan, error) {

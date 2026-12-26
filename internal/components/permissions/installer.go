@@ -1,6 +1,7 @@
 package permissions
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -41,16 +42,17 @@ var confirmCommands = []string{
 	"dd if=*",
 }
 
-// Installs made before per-path records name these keys whole; removal then
-// strips only the overlay entries the file still holds with the overlay value.
+// A record can name these keys whole: that of a plain value, and any made before
+// per-path records. Removal then strips only what still has the overlay value.
 func init() {
 	for _, agent := range []domain.AgentID{domain.AgentClaudeCode, domain.AgentOpenCode, domain.AgentVSCodeCopilot} {
 		for key, overlay := range overlayForAgent(agent) {
-			if _, isMap := overlay.(map[string]any); isMap {
-				managed.RegisterLegacyOwnership(key, metaKey, func(current any) [][]string {
-					return overlayPathsIn(overlay, current)
-				})
-			}
+			managed.RegisterLegacyOwnership(key, metaKey, func(current any) [][]string {
+				if _, isMap := overlay.(map[string]any); !isMap && reflect.DeepEqual(overlay, current) {
+					return [][]string{{}}
+				}
+				return overlayPathsIn(overlay, current)
+			})
 		}
 	}
 }
@@ -92,51 +94,87 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	agentID := string(adapter.ID())
 	actionID := agentID + "-permissions"
 
-	existing, err := fileutil.ReadJSONFile(targetPath)
-	if err != nil {
+	existing, err := readSettings(targetPath, adapter.ID())
+	if err != nil && !managed.Unwritable(err) {
 		return nil, fmt.Errorf("permissions plan read %s: %w", targetPath, err)
 	}
-
-	if existing != nil && hasPermissionsMarker(existing) {
-		return []domain.PlannedAction{
-			{
-				ID:          actionID,
-				Agent:       adapter.ID(),
-				Component:   domain.ComponentPermissions,
-				Action:      domain.ActionSkip,
-				TargetPath:  targetPath,
-				Description: "permissions overlay already present",
-			},
-		}, nil
+	missing, orderErr := missingRules(existing, targetPath, adapter.ID())
+	if orderErr != nil {
+		return nil, orderErr
 	}
 
-	if why := noRoom(existing, adapter.ID()); why != "" {
-		return []domain.PlannedAction{{
-			ID:          actionID,
-			Agent:       adapter.ID(),
-			Component:   domain.ComponentPermissions,
-			Action:      domain.ActionSkip,
-			Mode:        domain.ModeKeptForUser,
-			TargetPath:  targetPath,
-			Description: leftAsIs(targetPath, why),
-		}}, nil
+	action := domain.PlannedAction{
+		ID:          actionID,
+		Agent:       adapter.ID(),
+		Component:   domain.ComponentPermissions,
+		Action:      domain.ActionUpdate,
+		TargetPath:  targetPath,
+		Description: "merge security permissions overlay",
 	}
-
-	action := domain.ActionUpdate
-	if existing == nil {
-		action = domain.ActionCreate
+	switch {
+	case err != nil:
+		action.Unmet = missing
+	case existing == nil:
+		action.Action = domain.ActionCreate
+	case hasPermissionsMarker(existing) && len(missing) == 0:
+		action.Action, action.Description = domain.ActionSkip, "permissions overlay already present"
 	}
+	if keys := chosenByUser(existing, adapter.ID()); len(keys) > 0 {
+		action.Description += fmt.Sprintf(", without %s (you set it yourself)", strings.Join(keys, " and "))
+	}
+	return []domain.PlannedAction{managed.LeaveAsIs(action, err)}, nil
+}
 
-	return []domain.PlannedAction{
-		{
-			ID:          actionID,
-			Agent:       adapter.ID(),
-			Component:   domain.ComponentPermissions,
-			Action:      action,
-			TargetPath:  targetPath,
-			Description: "merge security permissions overlay",
-		},
-	}, nil
+// readSettings is fileutil.ReadJSONFile, with a *fileutil.JSONProblem also for
+// a file whose permissions have a shape that no rule can be added to.
+func readSettings(path string, agent domain.AgentID) (map[string]any, error) {
+	doc, err := fileutil.ReadJSONFile(path)
+	if err != nil {
+		return doc, err
+	}
+	if why := noRoom(doc, agent); why != "" {
+		return doc, &fileutil.JSONProblem{Reason: why}
+	}
+	return doc, nil
+}
+
+// missingRules names what the overlay would add to doc, read from path. The user
+// can already have decided a rule in another way, which counts as there.
+func missingRules(doc map[string]any, path string, agent domain.AgentID) ([]string, error) {
+	order, err := fileutil.ReadFileKeyOrder(path)
+	if err != nil && !managed.Unwritable(err) {
+		return nil, err
+	}
+	before, merged := withOverlay(doc, order, agent)
+	var missing []string
+	for _, key := range slices.Sorted(maps.Keys(overlayForAgent(agent))) {
+		if _, isMap := merged[key].(map[string]any); !isMap {
+			if _, set := doc[key]; !set {
+				missing = append(missing, fmt.Sprintf("%s: %v", key, merged[key]))
+			}
+			continue
+		}
+		for _, path := range addedPaths(before[key], merged[key]) {
+			missing = append(missing, strings.Join(append([]string{key}, path...), " "))
+		}
+	}
+	return missing, nil
+}
+
+// chosenByUser lists the settings with a single value that the user set to
+// another one than SquadAI would.
+func chosenByUser(doc map[string]any, agent domain.AgentID) []string {
+	var keys []string
+	for key, overlay := range overlayForAgent(agent) {
+		if _, isMap := overlay.(map[string]any); isMap {
+			continue
+		}
+		if value, set := doc[key]; set && !reflect.DeepEqual(value, overlay) {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	return keys
 }
 
 // noRoom says why the overlay cannot go into doc without replacing a value of
@@ -173,10 +211,6 @@ func noRoom(doc map[string]any, agent domain.AgentID) string {
 		}
 	}
 	return ""
-}
-
-func leftAsIs(path, why string) string {
-	return fmt.Sprintf("left %s as it is: %s, so SquadAI did not add its permission rules", path, why)
 }
 
 // Apply executes a single planned action for the permissions component.
@@ -216,6 +250,10 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 		}
 		managedKeys := existing
 		for _, k := range managedKeyNames(action.Agent) {
+			_, isMap := merged[k].(map[string]any)
+			if _, users := before[k]; users && !isMap && k != metaKey {
+				continue
+			}
 			if !slices.Contains(managedKeys, k) {
 				managedKeys = append(managedKeys, k)
 			}
@@ -260,7 +298,10 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 		return nil, nil
 	}
 
-	existing, err := fileutil.ReadJSONFile(targetPath)
+	existing, err := readSettings(targetPath, adapter.ID())
+	if managed.Unwritable(err) {
+		return SetByUser(targetPath, adapter.ID()), nil
+	}
 	if err != nil || existing == nil {
 		return []domain.VerifyResult{
 			{
@@ -273,34 +314,40 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 		}, nil
 	}
 
-	if !hasPermissionsMarker(existing) {
-		if why := noRoom(existing, adapter.ID()); why != "" {
-			return []domain.VerifyResult{{
-				Check:     "permissions-overlay-present",
-				Passed:    true,
-				Severity:  domain.SeverityWarning,
-				Component: string(domain.ComponentPermissions),
-				Message:   leftAsIs(targetPath, why),
-			}}, nil
-		}
-		return []domain.VerifyResult{
-			{
-				Check:     "permissions-overlay-present",
-				Passed:    false,
-				Severity:  domain.SeverityWarning,
-				Component: string(domain.ComponentPermissions),
-				Message:   fmt.Sprintf("security permissions overlay missing from %s", targetPath),
-			},
-		}, nil
+	missing, err := missingRules(existing, targetPath, adapter.ID())
+	if err != nil {
+		return nil, err
 	}
+	present := domain.VerifyResult{Check: "permissions-overlay-present", Passed: true, Severity: domain.SeverityInfo}
+	if len(missing) > 0 || !hasPermissionsMarker(existing) {
+		present.Passed, present.Severity = false, domain.SeverityWarning
+		present.Message = fmt.Sprintf("security permissions overlay missing from %s", targetPath)
+		if len(missing) > 0 {
+			present.Message += ": " + strings.Join(missing, ", ")
+		}
+	}
+	return append([]domain.VerifyResult{present}, SetByUser(targetPath, adapter.ID())...), nil
+}
 
-	return []domain.VerifyResult{
-		{
-			Check:    "permissions-overlay-present",
-			Passed:   true,
-			Severity: domain.SeverityInfo,
-		},
-	}, nil
+// SetByUser warns about each setting in the file at path that has one value, and
+// there another one of the user's than SquadAI would set.
+func SetByUser(path string, agent domain.AgentID) []domain.VerifyResult {
+	doc, err := readSettings(path, agent)
+	if err != nil && !managed.Unwritable(err) {
+		return nil
+	}
+	var results []domain.VerifyResult
+	for _, key := range chosenByUser(doc, agent) {
+		value, _ := json.Marshal(doc[key])
+		results = append(results, domain.VerifyResult{
+			Check:     "permissions-set-by-user",
+			Passed:    true,
+			Severity:  domain.SeverityWarning,
+			Component: string(domain.ComponentPermissions),
+			Message:   fmt.Sprintf("%s keeps your own %s: %s (SquadAI would set %v)", path, key, value, overlayForAgent(agent)[key]),
+		})
+	}
+	return results
 }
 
 // Strip removes the permissions overlay keys from the settings file at path.
@@ -356,7 +403,10 @@ func (i *Installer) RenderContent(action domain.PlannedAction) ([]byte, error) {
 // rendered. before spells out OpenCode's single-word permissions; merged is nil when there is no
 // overlay or no room for it.
 func (i *Installer) merge(action domain.PlannedAction) (before, merged map[string]any, content []byte, err error) {
-	before, err = fileutil.ReadJSONFile(action.TargetPath)
+	before, err = readSettings(action.TargetPath, action.Agent)
+	if managed.Unwritable(err) {
+		return before, nil, nil, nil
+	}
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("read %s: %w", action.TargetPath, err)
 	}
@@ -365,11 +415,23 @@ func (i *Installer) merge(action domain.PlannedAction) (before, merged map[strin
 		return nil, nil, nil, err
 	}
 
-	overlay := overlayForAgent(action.Agent)
-	if overlay == nil || noRoom(before, action.Agent) != "" {
+	if overlayForAgent(action.Agent) == nil {
 		return before, nil, nil, nil
 	}
+	before, merged = withOverlay(before, order, action.Agent)
+	merged[metaKey] = metaValue
+	content, err = order.Marshal(merged)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return before, merged, content, nil
+}
 
+// withOverlay returns doc with the overlay merged in. before is doc with
+// OpenCode's single-word permissions spelled out. order follows what was added.
+func withOverlay(doc map[string]any, order *fileutil.KeyOrder, agent domain.AgentID) (before, merged map[string]any) {
+	overlay := overlayForAgent(agent)
+	before = maps.Clone(doc)
 	// The merge helpers build new maps, so a shallow copy keeps before intact.
 	existing := make(map[string]interface{}, len(before)+len(overlay)+1)
 	for k, v := range before {
@@ -393,16 +455,13 @@ func (i *Installer) merge(action domain.PlannedAction) (before, merged map[strin
 		case "files.readonlyInclude":
 			existing[k] = mergeMissing(existing[k], v)
 		default:
-			existing[k] = v
+			if _, set := existing[k]; !set {
+				existing[k] = v
+			}
 		}
 	}
 
-	existing[metaKey] = metaValue
-	content, err = order.Marshal(existing)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	return before, existing, content, nil
+	return before, existing
 }
 
 // addedPaths lists what after holds that before did not, as sidecar paths:

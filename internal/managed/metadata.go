@@ -3,6 +3,7 @@ package managed
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -49,6 +50,9 @@ type managedFileEntry struct {
 	// recorded before per-entry tracking existed, so callers must not read
 	// its absence as "owns nothing".
 	ManagedEntries map[string][]string `json:"managed_entries,omitempty"`
+	// EntryFields says what SquadAI wrote into those children (MCP servers), by
+	// top-level key and child.
+	EntryFields map[string]map[string]EntryFields `json:"entry_fields,omitempty"`
 	// ManagedPaths narrows ownership of a top-level key to what SquadAI added
 	// beneath it. Each path walks object keys from that key's value; its last
 	// segment names an object child or a string element of an array.
@@ -123,6 +127,7 @@ func WriteManagedKeys(projectRoot, configFile string, keys []string) error {
 	if len(entry.ManagedEntries) == 0 {
 		entry.ManagedEntries = nil
 	}
+	maps.DeleteFunc(entry.EntryFields, func(key string, _ map[string]EntryFields) bool { return !containsString(sorted, key) })
 	for key := range entry.ManagedPaths {
 		if !containsString(sorted, key) {
 			delete(entry.ManagedPaths, key)
@@ -222,6 +227,7 @@ func WriteManagedEntries(projectRoot, configFile, key string, names []string) er
 		entry.ManagedEntries = make(map[string][]string)
 	}
 	entry.ManagedEntries[key] = sorted
+	maps.DeleteFunc(entry.EntryFields[key], func(name string, _ EntryFields) bool { return !containsString(sorted, name) })
 	doc.ManagedFiles[configFile] = entry
 
 	return writeDoc(file, doc)

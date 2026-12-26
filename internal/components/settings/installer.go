@@ -73,7 +73,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 		return nil, nil
 	}
 	m, err := i.merge(adapter.ID(), projectDir, targetPath, domain.ApplyPolicy{})
-	if err != nil {
+	if err != nil && !managed.Unwritable(err) {
 		return nil, err
 	}
 	if m.nothingToSay() {
@@ -94,7 +94,14 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	case m.existing == nil:
 		action.Action, action.Description = domain.ActionCreate, "create settings file with managed keys"
 	}
-	actions := []domain.PlannedAction{action}
+	if err != nil {
+		for _, key := range slices.Sorted(maps.Keys(m.doc)) {
+			if !managedKeysMatch(m.existing, map[string]any{key: m.doc[key]}) {
+				action.Unmet = append(action.Unmet, key)
+			}
+		}
+	}
+	actions := []domain.PlannedAction{managed.LeaveAsIs(action, err)}
 	for id, note := range map[string]string{"kept": m.keptNote(targetPath), "unsure": m.unsureNote(targetPath)} {
 		if note != "" {
 			action.ID, action.Action, action.Mode, action.Description = fmt.Sprintf("%s-settings-%s", adapter.ID(), id), domain.ActionSkip, domain.ModeKeptForUser, note
@@ -236,11 +243,11 @@ func listed(names []string) string {
 }
 
 // merge reads the file at path and works out what the settings for agent make
-// of it.
+// of it, also with an error for which managed.Unwritable is true.
 func (i *Installer) merge(agent domain.AgentID, projectDir, path string, policy domain.ApplyPolicy) (merge, error) {
-	existing, err := fileutil.ReadJSONFile(path)
-	if err != nil {
-		return merge{}, fmt.Errorf("read settings file: %w", err)
+	existing, problem := fileutil.ReadJSONFile(path)
+	if problem != nil && !managed.Unwritable(problem) {
+		return merge{}, fmt.Errorf("read settings file: %w", problem)
 	}
 	whole, owned, err := i.incoming(agent, projectDir, path, existing)
 	if err != nil {
@@ -269,7 +276,7 @@ func (i *Installer) merge(agent domain.AgentID, projectDir, path string, policy 
 			m.doc[key] = value
 		}
 	}
-	return m, nil
+	return m, problem
 }
 
 // incoming returns the top-level keys to write as a whole for agent, and those
@@ -333,6 +340,9 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 	}
 
 	m, err := i.merge(adapter.ID(), projectDir, targetPath, domain.ApplyPolicy{})
+	if managed.Unwritable(err) {
+		return nil, nil
+	}
 	if err != nil || m.existing == nil {
 		return []domain.VerifyResult{{
 			Check:   "settings-file-exists",

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/PedroMosquera/squadai/internal/adapters/claude"
@@ -78,11 +79,8 @@ func TestPlan_SkipsWhenAlreadyApplied(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Pre-seed with marker present.
-	existing := map[string]interface{}{
-		"someUserKey": "value",
-		metaKey:       metaValue,
-	}
+	existing := overlayForAgent(domain.AgentClaudeCode)
+	existing["someUserKey"], existing[metaKey] = "value", metaValue
 	data, _ := json.MarshalIndent(existing, "", "  ")
 	if err := os.WriteFile(filepath.Join(settingsDir, "settings.json"), data, 0644); err != nil {
 		t.Fatal(err)
@@ -321,22 +319,24 @@ func TestVerify_DetectsManaged(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// File with marker present.
-	existing := map[string]interface{}{metaKey: metaValue}
-	data, _ := json.MarshalIndent(existing, "", "  ")
-	if err := os.WriteFile(filepath.Join(settingsDir, "settings.json"), data, 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	results, err := New().Verify(claude.New(), "", projectDir)
-	if err != nil {
-		t.Fatalf("Verify() error: %v", err)
-	}
-	if len(results) == 0 {
-		t.Fatal("expected verify results")
-	}
-	if !results[0].Passed {
-		t.Errorf("expected Passed=true, got false: %s", results[0].Message)
+	existing := overlayForAgent(domain.AgentClaudeCode)
+	existing[metaKey] = metaValue
+	for _, missing := range []string{"", "Read(**/secrets/**)"} {
+		if missing != "" {
+			rules := existing["permissions"].(map[string]any)
+			rules["deny"] = slices.DeleteFunc(rules["deny"].([]any), func(r any) bool { return r == missing })
+		}
+		data, _ := json.MarshalIndent(existing, "", "  ")
+		if err := os.WriteFile(filepath.Join(settingsDir, "settings.json"), data, 0644); err != nil {
+			t.Fatal(err)
+		}
+		results, err := New().Verify(claude.New(), "", projectDir)
+		if err != nil || len(results) != 1 {
+			t.Fatalf("Verify() = %+v, %v, want one result", results, err)
+		}
+		if r := results[0]; r.Passed != (missing == "") || !strings.Contains(r.Message, missing) {
+			t.Errorf("without rule %q: %+v", missing, r)
+		}
 	}
 }
 

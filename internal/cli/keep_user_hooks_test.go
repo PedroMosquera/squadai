@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/exitcode"
 )
 
 const agentTeamsVar = "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"
@@ -183,7 +184,9 @@ func TestUserHooks_CodexFileThatIsNoObjectDoesNotStopTheRest(t *testing.T) {
 			if strings.Contains(said, "Note: left "+filepath.Join(project, rel)) != left {
 				t.Errorf("left alone and named should be %v:\n%s", left, said)
 			}
-			mustRun(t, runVerify)
+			if err := RunVerify(nil, &out); (err != nil) != (content == "[]") {
+				t.Errorf("verify: %v, want an error only for a file that Codex cannot read either", err)
+			}
 			mustRun(t, runRemove, "--force")
 			data, err := os.ReadFile(filepath.Join(project, rel))
 			if err != nil || left && string(data) != content || strings.Contains(string(data), "squadai") {
@@ -270,5 +273,77 @@ func TestAgentTeamsEnv_RecordGoesWhenTheUserTookTheValueOut(t *testing.T) {
 	}
 	if record, _ := os.ReadFile(filepath.Join(project, ".squadai", "managed.json")); strings.Contains(string(record), agentTeamsVar) {
 		t.Errorf("record still names the value:\n%s", record)
+	}
+}
+
+func TestUserHooks_BlankFilesAndByteOrderMarksTakeHooks(t *testing.T) {
+	const bom = "\uFEFF"
+	files := []string{filepath.Join(".claude", "settings.json"), filepath.Join(".codex", "hooks.json")}
+	for name, before := range map[string]string{
+		"empty": "", "whitespace": "\n\n", "mark only": bom, "mark and settings": bom + "{\n  \"model\": \"opus\"\n}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := setupHooksProject(t, map[string]string{files[0]: before, files[1]: before})
+			setAgentTeams(t, project, true)
+			mustRun(t, runApply, "--no-review")
+			first := map[string]string{}
+			for _, rel := range files {
+				now := readFile(t, rel)
+				first[rel] = now
+				if !strings.Contains(now, "squadai budget-hook") || strings.HasPrefix(now, bom) != strings.HasPrefix(before, bom) ||
+					strings.Contains(now, "opus") != strings.Contains(before, "opus") {
+					t.Errorf("%s holds\n%q", rel, now)
+				}
+			}
+			if !strings.Contains(first[files[0]], agentTeamsVar) {
+				t.Error("Agent Teams was not switched on")
+			}
+			mustRun(t, runApply, "--no-review", "--json")
+			for _, rel := range files {
+				if again := readFile(t, rel); again != first[rel] {
+					t.Errorf("a second apply changed %s to\n%s", rel, again)
+				}
+			}
+			mustRun(t, runVerify, "--ci")
+
+			mustRun(t, runRemove, "--force")
+			for _, rel := range files {
+				if now := readFile(t, rel); strings.Contains(now, "squadai") || strings.Contains(now, agentTeamsVar) || strings.Contains(before, "opus") && now != before {
+					t.Errorf("after remove %s holds %q, was %q", rel, now, before)
+				}
+			}
+		})
+	}
+}
+
+func TestUserHooks_CommentedFileFailsCIOnlyWhileTheHooksAreMissing(t *testing.T) {
+	files := []string{filepath.Join(".claude", "settings.json"), filepath.Join(".codex", "hooks.json")}
+	project := setupHooksProject(t, nil)
+	setAgentTeams(t, project, true)
+	mustRun(t, runApply, "--no-review")
+	for _, rel := range files {
+		writeUserFile(t, rel, "// mine\n"+readFile(t, rel))
+	}
+	report := mustRun(t, runVerify, "--ci")
+	for _, rel := range files {
+		if found := linesWith(report, "[WARN]", rel, "line 1", "comment"); len(found) != 1 || strings.Contains(found[0], "missing") {
+			t.Errorf("verify --ci says about %s: %q", rel, found)
+		}
+	}
+
+	for _, rel := range files {
+		writeUserFile(t, rel, "{\n// mine\n}\n")
+	}
+	report, err := runVerifyOutput("--ci")
+	if exitCodeOf(err) != exitcode.Drift {
+		t.Errorf("verify --ci: %v, want exit code %d", err, exitcode.Drift)
+	}
+	for _, rel := range files {
+		if len(linesWith(report, "[FAIL]", rel, "line 2", "missing from it", "SquadAI's hooks")) != 1 {
+			t.Errorf("verify --ci does not say that %s lacks the hooks:\n%s", rel, report)
+		}
+	}
+	if len(linesWith(report, "[FAIL]", files[0], agentTeamsVar)) != 1 {
+		t.Errorf("verify --ci does not say that Agent Teams is missing:\n%s", report)
 	}
 }

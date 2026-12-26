@@ -161,6 +161,9 @@ type PlannedAction struct {
 	Mode string `json:"mode,omitempty"`
 	// Parts limits a cleanup to these marker sections or top-level JSON keys.
 	Parts []string `json:"parts,omitempty"`
+	// Unmet is what the setup asks for and the file will not have, because of
+	// something of the user's in it.
+	Unmet []string `json:"-"`
 	// Digest limits the deletion of a file whose content is not on record to
 	// the content that the plan saw.
 	Digest string `json:"-"`

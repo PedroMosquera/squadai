@@ -74,16 +74,16 @@ func (i *Installer) desiredClaude() (map[string]map[string]any, error) {
 // longer declares removed, and everything else left as found. It reads but
 // never writes.
 func (i *Installer) mergeClaude(path, projectDir string, policy domain.ApplyPolicy) (claudeMerge, error) {
-	existing, err := fileutil.ReadJSONFile(path)
-	if err != nil {
-		return claudeMerge{}, fmt.Errorf("read %s: %w", path, err)
+	existing, unwritable := fileutil.ReadJSONFile(path)
+	if unwritable != nil && !managed.Unwritable(unwritable) {
+		return claudeMerge{}, fmt.Errorf("read %s: %w", path, unwritable)
 	}
 	desired, err := i.desiredClaude()
 	if err != nil {
 		return claudeMerge{}, err
 	}
 
-	m := claudeMerge{fileMerge: fileMerge{existing: existing, doc: make(map[string]any, len(existing)+2)}, owned: map[string][]string{}}
+	m := claudeMerge{fileMerge: fileMerge{existing: existing, unwritable: unwritable, doc: make(map[string]any, len(existing)+2)}, owned: map[string][]string{}}
 	for k, v := range existing {
 		m.doc[k] = v
 	}
@@ -174,7 +174,17 @@ func (i *Installer) planClaudeSettings(adapter domain.Adapter, projectDir string
 	default:
 		action.Action = domain.ActionUpdate
 	}
-	return []domain.PlannedAction{action}, nil
+	if m.unwritable != nil {
+		for _, key := range claudeOwnedKeys {
+			current, _ := m.existing[key].(map[string]any)
+			for _, name := range slices.Sorted(maps.Keys(desired[key])) {
+				if !reflect.DeepEqual(current[name], desired[key][name]) {
+					action.Unmet = append(action.Unmet, key+" "+name)
+				}
+			}
+		}
+	}
+	return []domain.PlannedAction{managed.LeaveAsIs(action, m.unwritable)}, nil
 }
 
 func (i *Installer) applyClaudeSettings(action domain.PlannedAction) error {
@@ -227,7 +237,10 @@ func (i *Installer) verifyClaudeSettings(adapter domain.Adapter, projectDir stri
 	if err != nil || path == "" {
 		return nil, err
 	}
-	doc, _ := fileutil.ReadJSONFile(path)
+	doc, err := fileutil.ReadJSONFile(path)
+	if managed.Unwritable(err) {
+		return nil, nil
+	}
 	enabled, _ := doc[keyEnabledPlugins].(map[string]any)
 	markets, _ := doc[keyMarketplaces].(map[string]any)
 

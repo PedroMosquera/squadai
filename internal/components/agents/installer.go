@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -481,11 +482,23 @@ func (i *Installer) applyContent(action domain.PlannedAction) error {
 // keepRefinement carries what /squadai-init wrote into the file over to its
 // new content.
 func keepRefinement(content, existing string) string {
-	refinement := marker.ExtractSection(existing, refinementSectionID)
+	refinement := ProjectInstructions(existing)
 	if refinement == "" {
 		refinement = refinementPlaceholder
 	}
 	return marker.InjectSection(content, refinementSectionID, refinement)
+}
+
+// ProjectInstructions returns what /squadai-init wrote into text, "" when it
+// wrote nothing yet.
+func ProjectInstructions(text string) string {
+	var written []string
+	for _, s := range marker.ExtractSections(text, refinementSectionID) {
+		if strings.TrimSpace(s) != "" && strings.TrimSpace(s) != refinementPlaceholder && !slices.Contains(written, s) {
+			written = append(written, s)
+		}
+	}
+	return strings.Join(written, "\n\n")
 }
 
 // Verify checks post-apply state for the agents component.

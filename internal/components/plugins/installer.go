@@ -42,9 +42,10 @@ type Installer struct {
 // fileMerge is a settings file before and after SquadAI's entries are merged
 // in. For each conflict doc holds the user's value.
 type fileMerge struct {
-	existing  map[string]any
-	doc       map[string]any
-	conflicts []fileutil.MergeConflict
+	existing   map[string]any
+	doc        map[string]any
+	conflicts  []fileutil.MergeConflict
+	unwritable error // why doc must not be written, see managed.Unwritable
 }
 
 // New returns a plugin installer. cfg may be nil for backward compatibility.

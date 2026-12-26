@@ -28,6 +28,12 @@ func (i *Installer) Preview(adapter domain.Adapter, homeDir, projectDir string) 
 			TargetPath: action.TargetPath,
 		}
 
+		if yours, err := i.OnlyUserValuesDiffer(action, projectDir); err != nil {
+			return nil, err
+		} else if yours {
+			// The review can still replace the server, so it has to show it.
+			action.Action, entry.Action = domain.ActionUpdate, domain.ActionUpdate
+		}
 		if action.Action == domain.ActionSkip {
 			entries = append(entries, entry)
 			continue

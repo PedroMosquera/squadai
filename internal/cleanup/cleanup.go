@@ -44,7 +44,6 @@ const (
 	Changed      = "you changed it after SquadAI wrote it"
 	Instructions = "it holds project instructions from /squadai-init"
 	NoRecord     = "an older version did not record its content, so it may hold changes of yours"
-	NotPlainJSON = "it is not plain JSON, so SquadAI cannot take its entries out"
 	NotPlainTOML = "SquadAI cannot take its MCP servers out of it: "
 	Unreadable   = "it cannot be read"
 )
@@ -100,14 +99,14 @@ func inspect(projectDir, path string, all bool, parts []string) (Removal, error)
 	}
 	if stale.Unreadable {
 		if isJSON {
-			return Removal{Kind: Keep, Why: NotPlainJSON}, nil
+			return notWritable(data), nil
 		}
 		return Removal{Kind: Keep, Why: NotPlainTOML + stale.Problem.Error()}, nil
 	}
 	content, found, empty := stale.Stripped, stale.Found, stale.OnlySquadAI
 	if len(parts) == 0 && isJSON {
 		if hidesHooks(data) {
-			return Removal{Kind: Keep, Why: NotPlainJSON}, nil
+			return notWritable(data), nil
 		}
 		if content, found, empty, err = stripHooks(data, stale); err != nil {
 			return Removal{}, fmt.Errorf("read %s: %w", path, err)
@@ -126,7 +125,7 @@ func inspect(projectDir, path string, all bool, parts []string) (Removal, error)
 // command tells them apart.
 func stripHooks(data []byte, stale managed.StaleContent) (content []byte, found, empty bool, err error) {
 	doc, decodeErr := fileutil.DecodeJSONObject(stale.Stripped)
-	if decodeErr != nil || doc == nil || !hooks.StripOwned(doc) {
+	if decodeErr != nil || !hooks.StripOwned(doc) {
 		return stale.Stripped, stale.Found, stale.OnlySquadAI, nil
 	}
 	content, err = fileutil.ReadKeyOrder(data).Marshal(doc)
@@ -134,10 +133,15 @@ func stripHooks(data []byte, stale managed.StaleContent) (content []byte, found,
 }
 
 // hidesHooks reports whether data holds hooks of SquadAI's that cannot be taken
-// out, because it is not a plain JSON object.
+// out, because it cannot be written back without damage.
 func hidesHooks(data []byte) bool {
 	_, err := fileutil.DecodeJSONObject(data)
 	return err != nil && hooks.MentionsOwned(data)
+}
+
+func notWritable(data []byte) Removal {
+	_, err := fileutil.DecodeJSONObject(data)
+	return Removal{Kind: Keep, Why: fmt.Sprintf("%v, so SquadAI cannot take its entries out", err)}
 }
 
 func inspectWhole(projectDir, path string, component domain.ComponentID, data []byte, all bool) (Removal, error) {
@@ -169,14 +173,13 @@ func Lookup(projectDir, path string, data []byte) (managed.ContentRecord, error)
 // HasInstructions reports whether /squadai-init wrote project instructions
 // into text. They exist nowhere else.
 func HasInstructions(text string) bool {
-	written := strings.TrimSpace(marker.ExtractSection(text, agents.RefinementSectionID))
-	return written != "" && written != agents.RefinementPlaceholder
+	return agents.ProjectInstructions(text) != ""
 }
 
 // squadAIText returns data without the project instructions of a role file,
 // which change without SquadAI and are not an edit by the user either.
 func squadAIText(component domain.ComponentID, data []byte) []byte {
-	if component != domain.ComponentAgents || !marker.HasSection(string(data), agents.RefinementSectionID) {
+	if component != domain.ComponentAgents || !slices.Contains(marker.SectionIDs(string(data)), agents.RefinementSectionID) {
 		return data
 	}
 	return []byte(marker.InjectSection(string(data), agents.RefinementSectionID, agents.RefinementPlaceholder))

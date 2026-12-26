@@ -1,12 +1,42 @@
 package fileutil
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 )
 
-// ReadJSONFile reads a JSON file into a generic map.
-// Returns nil, nil if the file does not exist or is empty.
+const byteOrderMark = "\uFEFF"
+
+// JSONProblem says why SquadAI cannot rewrite a JSON file without damage.
+type JSONProblem struct {
+	Line   int // 0 when Reason names the place
+	Reason string
+	// Broken is false for a file with comments, trailing commas or a key twice,
+	// which VS Code and other tools accept: only writing it back loses something.
+	Broken bool
+}
+
+func (p *JSONProblem) Error() string {
+	if p.Line == 0 {
+		return p.Reason
+	}
+	return fmt.Sprintf("line %d %s", p.Line, p.Reason)
+}
+
+// CheckObject returns a *JSONProblem when doc has something else than an object
+// under key.
+func CheckObject(doc map[string]any, key string) error {
+	if _, ok := doc[key].(map[string]any); ok || doc[key] == nil {
+		return nil
+	}
+	return &JSONProblem{Reason: fmt.Sprintf("%q is not an object", key)}
+}
+
+// ReadJSONFile reads a JSON file into a generic map, nil when there is no file.
+// Its content decides the rest as in DecodeJSONObject.
 func ReadJSONFile(path string) (map[string]interface{}, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -15,15 +45,128 @@ func ReadJSONFile(path string) (map[string]interface{}, error) {
 		}
 		return nil, err
 	}
+	return DecodeJSONObject(data)
+}
 
-	if len(data) == 0 {
-		return nil, nil
+// DecodeJSONObject decodes data into a generic map. A byte order mark is
+// ignored, and blank data is an empty object. Every error is a *JSONProblem.
+// When that is not Broken, the map holds what the data says all the same, to
+// look at but never to write back.
+func DecodeJSONObject(data []byte) (map[string]any, error) {
+	data = bytes.TrimPrefix(data, []byte(byteOrderMark))
+	plain, kept := blankNonJSON(data)
+	content := bytes.TrimSpace(plain)
+	if len(content) == 0 {
+		return map[string]any{}, kept.orNil()
 	}
-
-	result, err := DecodeJSONObject(data)
-	if err != nil {
-		return nil, fmt.Errorf("parse JSON: %w", err)
+	doc, err := decodeExact(plain)
+	if err == nil {
+		if doc == nil {
+			doc = map[string]any{}
+		}
+		if kept == nil {
+			kept = repeatedKey(plain)
+		}
+		return doc, kept.orNil()
 	}
+	problem := &JSONProblem{Reason: "holds no JSON object", Broken: true}
+	at := bytes.Index(plain, content[:1])
+	var syntax *json.SyntaxError
+	if errors.As(err, &syntax) {
+		at = min(int(syntax.Offset), len(bytes.TrimRight(plain, " \t\r\n"))) - 1
+		problem.Reason = fmt.Sprintf("is not valid JSON (%v)", err)
+	}
+	problem.Line = lineOf(plain, at)
+	return nil, problem
+}
 
-	return result, nil
+// repeatedKey finds a key that an object in the valid JSON data has twice. Only
+// the last one is in a map.
+func repeatedKey(data []byte) *JSONProblem {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	var objects []map[string]bool // nil for a list
+	isKey := false
+	for {
+		token, err := dec.Token()
+		if err != nil {
+			return nil
+		}
+		last := len(objects) - 1
+		switch key, isText := token.(string); {
+		case isKey && isText:
+			if objects[last][key] {
+				at := int(dec.InputOffset())
+				return &JSONProblem{Line: lineOf(data, at), Reason: fmt.Sprintf("has the key %q twice, of which rewriting the file would keep one", key)}
+			}
+			objects[last][key] = true
+			isKey = false
+			continue
+		case token == json.Delim('{'):
+			objects = append(objects, map[string]bool{})
+		case token == json.Delim('['):
+			objects = append(objects, nil)
+		case token == json.Delim('}'), token == json.Delim(']'):
+			objects = objects[:last]
+		}
+		isKey = len(objects) > 0 && objects[len(objects)-1] != nil
+	}
+}
+
+func (p *JSONProblem) orNil() error {
+	if p == nil {
+		return nil
+	}
+	return p
+}
+
+func lineOf(data []byte, at int) int { return 1 + bytes.Count(data[:at], []byte("\n")) }
+
+// blankNonJSON replaces comments and trailing commas by spaces, so that what
+// follows keeps its place, and says where the first one is.
+func blankNonJSON(data []byte) ([]byte, *JSONProblem) {
+	plain := bytes.Clone(data)
+	first, reason := len(data), ""
+	blank := func(from, to int, why string) {
+		if from < first {
+			first, reason = from, why
+		}
+		for i := from; i < to; i++ {
+			if plain[i] != '\n' {
+				plain[i] = ' '
+			}
+		}
+	}
+	comma := -1
+	for i := 0; i < len(data); i++ {
+		switch c := data[i]; {
+		case c == '"':
+			comma = -1
+			for i++; i < len(data) && data[i] != '"'; i++ {
+				if data[i] == '\\' {
+					i++
+				}
+			}
+		case c == '/' && i+1 < len(data) && (data[i+1] == '/' || data[i+1] == '*'):
+			end, closing := len(data), "\n"
+			if data[i+1] == '*' {
+				closing = "*/"
+			}
+			if n := bytes.Index(data[i+2:], []byte(closing)); n >= 0 {
+				end = i + 2 + n + len(closing)
+			}
+			blank(i, end, "has a comment, which rewriting the file would delete")
+			i = end - 1
+		case c == ',':
+			comma = i
+		case (c == '}' || c == ']') && comma >= 0:
+			blank(comma, comma+1, "has a comma before a closing bracket, which plain JSON does not allow")
+			comma = -1
+		case c != ' ' && c != '\t' && c != '\r' && c != '\n':
+			comma = -1
+		}
+	}
+	if reason == "" {
+		return plain, nil
+	}
+	return plain, &JSONProblem{Line: lineOf(data, first), Reason: reason}
 }

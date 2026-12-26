@@ -24,6 +24,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/components/workflows"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
+	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/marker"
 )
 
@@ -283,6 +284,7 @@ func (p *Planner) planComponents(cfg *domain.MergedConfig, adapters []domain.Ada
 		actions = append(actions, copilotAction)
 	}
 
+	managed.LeaveUnwritable(actions)
 	return dedupeSharedInstructions(actions, projectDir), nil
 }
 

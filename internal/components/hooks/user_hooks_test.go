@@ -359,8 +359,8 @@ func TestUserHooks_UnusableShapeIsLeftAndNamed(t *testing.T) {
 			"hooks is a list":     {`{"hooks":[]}`, `"hooks" is not an object`},
 			"hooks is text":       {`{"hooks":"x"}`, `"hooks" is not an object`},
 			"event is not a list": {`{"hooks":{"Stop":{"hooks":[]}}}`, `"Stop" under "hooks" is not a list`},
-			"document is a list":  {`[]`, "not a plain JSON object"},
-			"comments":            {"{\n // mine\n \"hooks\": {}}", "not a plain JSON object"},
+			"document is a list":  {`[]`, "line 1 holds no JSON object"},
+			"comments":            {"{\n // mine\n \"hooks\": {}}", "line 2 has a comment"},
 		} {
 			t.Run(h.name+"/"+name, func(t *testing.T) {
 				dir := h.write(t, tc.content)

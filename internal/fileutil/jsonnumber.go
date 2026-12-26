@@ -6,10 +6,10 @@ import (
 	"math/big"
 )
 
-// DecodeJSONObject decodes data into a generic map, nil for null. A number that
+// decodeExact decodes data into a generic map, nil for null. A number that
 // float64 would round stays a json.Number, so that writing the map back does
 // not change it.
-func DecodeJSONObject(data []byte) (map[string]any, error) {
+func decodeExact(data []byte) (map[string]any, error) {
 	// A Decoder ignores what follows the first value, Unmarshal rejects it.
 	var whole json.RawMessage
 	if err := json.Unmarshal(data, &whole); err != nil {

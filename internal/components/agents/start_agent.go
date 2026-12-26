@@ -37,7 +37,7 @@ func (i *Installer) planStartAgent(projectDir string) ([]domain.PlannedAction, e
 	}
 	path := filepath.Join(projectDir, ".claude", "settings.json")
 	doc, err := fileutil.ReadJSONFile(path)
-	if err != nil {
+	if err != nil && !managed.Unwritable(err) {
 		return nil, fmt.Errorf("read claude settings: %w", err)
 	}
 	action := domain.PlannedAction{
@@ -55,7 +55,10 @@ func (i *Installer) planStartAgent(projectDir string) ([]domain.PlannedAction, e
 	case *want && !set, !*want && current == OrchestratorAgent:
 		action.Action = domain.ActionUpdate
 	}
-	return []domain.PlannedAction{action}, nil
+	if err != nil && *want && !set {
+		action.Unmet = []string{StartAgentKey + ": " + OrchestratorAgent}
+	}
+	return []domain.PlannedAction{managed.LeaveAsIs(action, err)}, nil
 }
 
 // startAgentContent returns the settings file with the wanted start agent.

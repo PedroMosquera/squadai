@@ -11,6 +11,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/components/bundle"
 	"github.com/PedroMosquera/squadai/internal/config"
 	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/modelcatalog"
 )
 
@@ -43,6 +44,8 @@ func (v *Verifier) VerifyWithSet(set *bundle.Set, cfg *domain.MergedConfig, adap
 	report := &domain.VerifyReport{
 		AllPass: true,
 	}
+
+	var planned []domain.PlannedAction
 
 	// Verify components for each enabled adapter.
 	for _, adapter := range adapters {
@@ -160,10 +163,30 @@ func (v *Verifier) VerifyWithSet(set *bundle.Set, cfg *domain.MergedConfig, adap
 			collectResults(report, results)
 		}
 
+		if permCfg, ok := cfg.Components[string(domain.ComponentPermissions)]; ok && permCfg.Enabled && set.Permissions != nil {
+			results, err := set.Permissions.Verify(adapter, homeDir, projectDir)
+			if err != nil {
+				return nil, err
+			}
+			tagResults(results, "permissions")
+			collectResults(report, results)
+		}
+
+		for _, inst := range set.SharedFileInstallers(cfg) {
+			actions, err := inst.Plan(adapter, homeDir, projectDir)
+			if err != nil {
+				return nil, fmt.Errorf("plan %s for %s: %w", inst.ID(), adapter.ID(), err)
+			}
+			managed.LeaveUnwritable(actions)
+			planned = append(planned, actions...)
+		}
+
 		if adapter.ID() == domain.AgentCodex {
 			collectResults(report, checkCodexProjectDocSize(adapter, homeDir, projectDir))
 		}
 	}
+
+	collectResults(report, managed.LeftAsIsResults(projectDir, planned, false))
 
 	// Verify copilot instructions.
 	if cfg.Copilot.InstructionsTemplate != "" && set.Copilot != nil {

@@ -10,13 +10,13 @@
 package hooks
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
 	claudeadapter "github.com/PedroMosquera/squadai/internal/adapters/claude"
 	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/managed"
 )
 
 // Installer implements domain.ComponentInstaller for Claude Code hooks.
@@ -50,8 +50,11 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	settingsPath := filepath.Join(projectDir, ".claude", "settings.json")
 
 	data, changed, err := claudeadapter.RenderHooks(settingsPath, i.desired, ownedCommand)
-	if left := leftAsIs(err); left != "" {
-		return keepFile(domain.PlannedAction{ID: actionID, Agent: adapter.ID(), TargetPath: settingsPath}, left, len(i.desired) > 0 || MentionsOwned(data)), nil
+	if managed.Unwritable(err) {
+		if len(i.desired) == 0 && !MentionsOwned(data) {
+			return nil, nil
+		}
+		return []domain.PlannedAction{leaveAsIs(domain.PlannedAction{ID: actionID, Agent: adapter.ID(), TargetPath: settingsPath}, err, changed && len(i.desired) > 0)}, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("check hooks installed: %w", err)
@@ -91,22 +94,12 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	}}, nil
 }
 
-// leftAsIs returns the line that tells the user why SquadAI leaves a file alone,
-// or "" when err does not say that.
-func leftAsIs(err error) string {
-	var left *claudeadapter.LeftAsIsError
-	if !errors.As(err, &left) {
-		return ""
+func leaveAsIs(action domain.PlannedAction, err error, lacksHooks bool) domain.PlannedAction {
+	action.Component = domain.ComponentHooks
+	if lacksHooks {
+		action.Unmet = []string{"SquadAI's hooks"}
 	}
-	return left.Error() + ", so SquadAI's hooks were not added or changed"
-}
-
-func keepFile(action domain.PlannedAction, why string, concernsHooks bool) []domain.PlannedAction {
-	if !concernsHooks {
-		return nil
-	}
-	action.Component, action.Action, action.Mode, action.Description = domain.ComponentHooks, domain.ActionSkip, domain.ModeKeptForUser, why
-	return []domain.PlannedAction{action}
+	return managed.LeaveAsIs(action, err)
 }
 
 // Apply merges the desired hooks into .claude/settings.json.
@@ -136,14 +129,15 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 		return nil, nil
 	}
 
-	_, changed, err := claudeadapter.RenderHooks(filepath.Join(projectDir, ".claude", "settings.json"), i.desired, ownedCommand)
-	if left := leftAsIs(err); left != "" {
+	path := filepath.Join(projectDir, ".claude", "settings.json")
+	_, changed, err := claudeadapter.RenderHooks(path, i.desired, ownedCommand)
+	if managed.Unwritable(err) {
 		return []domain.VerifyResult{{
 			Check:     "hooks-installed",
 			Passed:    true,
 			Severity:  domain.SeverityWarning,
 			Component: string(domain.ComponentHooks),
-			Message:   left,
+			Message:   leaveAsIs(domain.PlannedAction{TargetPath: path}, err, changed).Description,
 		}}, nil
 	}
 	if err != nil {

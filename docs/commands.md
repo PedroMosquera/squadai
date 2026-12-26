@@ -230,6 +230,14 @@ On failure, the output includes the backup ID and instructions for manual restor
 - Nothing outside the project goes because of a symbolic link in it
 - Permission rules stay when you switch the `permissions` part off
 
+**Files you share with SquadAI.** Your text and settings stay in files such as `AGENTS.md`, `.mcp.json` and `.vscode/settings.json`.
+
+- SquadAI does not change a JSON file with a comment, a trailing comma, a key that is there twice, or a mistake in it. `apply` names the file, the line, the reason and what is missing from the file, and does everything else
+- An MCP server of yours with the name of one in `project.json` stays, and SquadAI leaves its own out. A server counts as yours unless `.squadai/managed.json` lists it, or when you made one of SquadAI's start something else. To replace it, choose so in the review or run `apply --overwrite-unmanaged`. Without a record of the file, a server that differs from the setup only in the version of its package is SquadAI's and is updated
+- What you add or change in a server that SquadAI wrote, such as a key in `env` or `headers`, stays when SquadAI updates the server. What SquadAI wrote itself goes when the setup drops it. `.squadai/managed.json` has digests of those values for this, never the values. A record of 0.11 or older has none: run `apply` once before you take a field out of the setup, or delete the field in the file too
+- `chat.tools.autoApprove` in `.vscode/settings.json` keeps the value you set. SquadAI sets it to `false` only when it is missing
+- In Markdown, only an opening marker with its closing one, each alone on its line and with no other marker of SquadAI's between them, belongs to SquadAI. Markers with a name that SquadAI does not use are your text
+
 ---
 
 ## `squadai verify`
@@ -262,6 +270,10 @@ All checks passed.
 
 Failed checks include a message explaining what's wrong.
 
+**Files that SquadAI leaves as they are.** A JSON file with a comment, a trailing comma or a key that is there twice is a warning, because apply can never change that and the tools that allow comments still read the file. The warning names what is missing from it, such as a deny rule, a hook or an MCP server. With `--ci` a file that lacks something fails until you add that by hand. A JSON file that no tool can read always fails until you fix it.
+
+**Your own values.** An MCP server in the setup that you have in another way is a warning in `verify` and a failure in `verify --ci`, because a server is a program that runs on every machine. The message names the file, the server and the fields, not the values. `chat.tools.autoApprove` with another value than `false` is a warning in both.
+
 **CI gate (`--ci`):**
 
 ```sh
@@ -273,7 +285,7 @@ Checks that the committed project files match what `apply` would write for every
 - Agents come from `.squadai/project.json` (and `policy.json`), not from detection. What `apply` would remove, such as files of a tool that is switched off, fails the check too.
 - It plans against an empty scratch home, so `~/.squadai/config.json`, user-level files such as `~/.claude/CLAUDE.md`, agent binaries and environment variables (MCP tokens included) do not affect the result. The same checkout gives the same answer on a laptop and on a runner.
 - Files the project gitignores are skipped and named in a `project-content-gitignored` line, separate from the checked files, since a checkout can never contain them. Outside a git work tree, or without `git` on PATH, nothing is skipped.
-- MCP servers you added yourself to `.mcp.json` and the other MCP files are not drift; only the servers SquadAI owns are compared.
+- MCP servers you added yourself to `.mcp.json` and the other MCP files are not drift, as long as `project.json` has no server of that name. Every server that it does have must be as the setup says (`mcp-server-differs`): put your change into `project.json`, or switch the server off there and keep your own.
 
 Each drifted file is one failed result with a `path`: `project-file-missing` (apply would create it), `project-file-drift` (content differs, the diff is printed after the summary) or `project-file-stale` (apply would remove it). Policy overrides are reported as warnings. With `GITHUB_ACTIONS=true` each failure is also printed as a `::error file=<path>::` annotation, with paths relative to `GITHUB_WORKSPACE`; annotations are not printed with `--json`.
 
@@ -546,12 +558,12 @@ squadai remove --force [--dry-run] [--json]
 The `--force` flag is required to prevent accidental removal. Without it, the command exits with an error.
 
 Behavior:
-- Files that SquadAI wrote as a whole (roles, skills, commands, workflows) are deleted. A file you changed after SquadAI wrote it is kept and named in the output, and with `--json` in `kept`. A JSON file with comments of a tool that is switched off is kept too, because SquadAI cannot take its entries out. For a tool in use, `remove` stops with an error and changes nothing, except for `.codex/hooks.json`, which stays as it is
+- Files that SquadAI wrote as a whole (roles, skills, commands, workflows) are deleted. A file you changed after SquadAI wrote it is kept and named in the output, and with `--json` in `kept`. A JSON file with comments that still has entries of SquadAI is kept and named too, because SquadAI cannot take them out without deleting the comments
 - Project instructions from `/squadai-init`, in roles and in `AGENTS.md`, go too. The output names the files, `--json` lists them in `instructions`, and the backup keeps them
 - Files that also hold your own content (e.g., `AGENTS.md` with notes outside the markers) lose only SquadAI's sections or entries
 - Your own files stay, also when SquadAI would have written a file of the same name. So do your notes in `docs/memory/` and everything outside the project that a symbolic link in it leads to. Only a file with exactly the text SquadAI would write counts as SquadAI's
 - An MCP server, agent setting, plugin or package you already had stays, even when `project.json` declares it with the same value. An entry that an earlier SquadAI release already recorded as its own in `.squadai/managed.json` is still removed
-- If the declared value of such an entry changes later, `apply` asks in its review whether to keep your entry or overwrite it. Without a review (`--no-review`, `--json`, or no terminal) it reports a conflict and writes nothing. Edit your entry to match, or run `apply --overwrite-unmanaged`, which makes the replaced entry SquadAI's. In a review that flag only sets the answers it starts with. For `env`, `permissions` and `hooks` in `.claude/settings.json` there is no such conflict: your value stays, and `apply` says so
+- If the declared value of such an entry changes later, `apply` asks in its review whether to keep your entry or overwrite it. Without a review (`--no-review`, `--json`, or no terminal) an MCP server of yours stays. For any other entry it reports a conflict and writes nothing. Edit your entry to match, or run `apply --overwrite-unmanaged`, which makes the replaced entry SquadAI's. In a review that flag only sets the answers it starts with. For `env`, `permissions` and `hooks` in `.claude/settings.json` there is no such conflict: your value stays, and `apply` says so
 - Of `env`, `permissions` and `hooks` in `.claude/settings.json`, only the variables, rules and hooks that `adapters.claude-code.settings` wrote go, and only while they are as SquadAI wrote them. v0.11.0 and older recorded these keys as a whole. What such a version may have written and the setup no longer asks for stays, and the next `apply` names it once
 - Hooks that `project.json` declares stay in `.claude/settings.json`. Take them out by hand
 - `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`, the switch for Claude Code agent teams in `.claude/settings.json`, goes only when `.squadai/managed.json` has on record that SquadAI set it and it still is `1`. v0.11.0 and older kept no such record, so take out their value by hand. The same holds when you switch agent teams off in the setup
@@ -599,7 +611,7 @@ Dry run: would remove 87 file(s), strip 1 file(s).
 
 Hooks are installed only when `enforcement` is `warn`, `ask` or `block` and at least one token budget is set, and only for the agents enabled in the project. With `enforcement` unset or `off`, nothing is installed, and an earlier install is removed on the next apply. Your own hooks in the same file are kept as they are, whatever fields and values they have. SquadAI adds its hooks in groups of their own and changes or removes only entries whose command starts with `squadai budget-hook` or `squadai memory-hook`.
 
-When the file has no room for them (it has comments, `hooks` is not an object, or an event is not a list), `apply` leaves it as it is, names it in a note, and goes on with the rest. `verify` then shows a warning. The budget is not enforced in that agent until you fix the file and run `apply` again.
+When the file has no room for them (it has comments or a key twice, `hooks` is not an object, or an event is not a list), `apply` leaves it as it is, names it in a note, and goes on with the rest. `verify` then shows a warning, and `verify --ci` fails while the hooks are missing. The budget is not enforced in that agent until you fix the file and run `apply` again.
 
 The table below is for Claude Code. Codex and Pi differences follow it.
 

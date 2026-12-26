@@ -2,9 +2,9 @@ package mcp
 
 import (
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -187,25 +187,18 @@ func TestOwnership_ConsentForOneServerDoesNotCoverAnother(t *testing.T) {
 	path := mcpTarget(adapter, project)
 	fork := map[string]any{"type": "http", "url": "https://user-fork.example.com/mcp"}
 	writeTestJSON(t, path, map[string]any{"mcpServers": map[string]any{"context7": fork, "second": fork}})
-	before, _ := os.ReadFile(path)
+	second := rawServer(t, path, "mcpServers", "second")
 
 	servers := serversWith("https://mcp.context7.com/mcp")
 	servers["second"] = servers["context7"]
 	inst := New(servers)
 	inst.SetApplyPolicy(domain.ApplyPolicy{Overrides: map[string]map[string]bool{path: {"mcpServers.context7": true}}})
-	actions, err := inst.Plan(adapter, t.TempDir(), project)
-	if err != nil || len(actions) != 1 {
-		t.Fatalf("want one planned action, got %v (%v)", actions, err)
+	planAndApply(t, inst, adapter, project)
+	if got := rawServer(t, path, "mcpServers", "second"); string(got) != string(second) {
+		t.Errorf("second is the user's and must stay, got %s", got)
 	}
-	var conflict *domain.ConflictError
-	if err := inst.Apply(actions[0]); !errors.As(err, &conflict) {
-		t.Fatalf("want a ConflictError, got %v", err)
-	}
-	if len(conflict.Conflicts) != 1 || conflict.Conflicts[0].Key != "mcpServers.second" {
-		t.Errorf("want only mcpServers.second to stay blocked, got %+v", conflict.Conflicts)
-	}
-	if after, _ := os.ReadFile(path); string(after) != string(before) {
-		t.Error("a blocked apply must not write the file")
+	if got := rawServer(t, path, "mcpServers", "context7"); strings.Contains(string(got), "user-fork") {
+		t.Errorf("the user agreed to replace context7, got %s", got)
 	}
 }
 
@@ -232,60 +225,145 @@ func TestOwnership_TheReviewKeepsOneServerAndOverwritesAnother(t *testing.T) {
 	}
 }
 
-func TestOwnership_AKeptValueInAnotherFormIsNeverClaimed(t *testing.T) {
+func TestOwnership_AKeyWithNoServersInItLeavesTheFileAsItIs(t *testing.T) {
 	project := t.TempDir()
 	adapter := claude.New()
 	path := mcpTarget(adapter, project)
 	writeTestJSON(t, path, map[string]any{"mcpServers": "none"})
 	before, _ := os.ReadFile(path)
 
-	for range 2 {
+	for _, policy := range []domain.ApplyPolicy{{}, {KeepUserValues: true}, {OverwriteAll: true}} {
 		inst := New(serversWith("https://mcp.context7.com/mcp"))
-		inst.SetApplyPolicy(domain.ApplyPolicy{KeepUserValues: true})
+		inst.SetApplyPolicy(policy)
 		actions, err := inst.Plan(adapter, t.TempDir(), project)
-		if err != nil || len(actions) != 1 {
-			t.Fatalf("want one planned action, got %v (%v)", actions, err)
-		}
-		if only, err := inst.OnlyUserValuesDiffer(actions[0], project); err != nil || !only {
-			t.Errorf("only the user's value differs: %v, %v", only, err)
+		if err != nil || len(actions) != 1 || actions[0].Mode != domain.ModeKeptForUser || !strings.Contains(actions[0].Description, `"mcpServers" is not an object`) {
+			t.Fatalf("want one action that leaves the file and says why, got %+v (%v)", actions, err)
 		}
 		if err := inst.Apply(actions[0]); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if after, _ := os.ReadFile(path); string(after) != string(before) {
-		t.Errorf("the kept value changed to:\n%s", after)
+		t.Errorf("the file changed to:\n%s", after)
 	}
 }
 
-func TestOwnership_UnconsentedConflictBlocksOnlyThatServer(t *testing.T) {
-	project := t.TempDir()
-	adapter := claude.New()
-	path := mcpTarget(adapter, project)
-	writeTestJSON(t, path, map[string]any{
-		"mcpServers": map[string]any{
-			"context7": map[string]any{"type": "http", "url": "https://user-fork.example.com/mcp"},
-		},
-	})
-	before, _ := os.ReadFile(path)
+func TestOwnership_TheUsersServerOfTheSameNameStaysAndIsNeverClaimed(t *testing.T) {
+	for _, adapter := range ownershipAdapters() {
+		t.Run(string(adapter.ID()), func(t *testing.T) {
+			project := t.TempDir()
+			path, rootKey := mcpTarget(adapter, project), adapter.MCPRootKey()
+			writeTestJSON(t, path, map[string]any{rootKey: map[string]any{"context7": userServer}})
+			before := rawServer(t, path, rootKey, "context7")
 
-	inst := New(serversWith("https://mcp.context7.com/mcp"))
-	actions, err := inst.Plan(adapter, t.TempDir(), project)
-	if err != nil {
-		t.Fatal(err)
+			for range 2 {
+				planAndApply(t, New(serversWith("https://mcp.context7.com/mcp", "github")), adapter, project)
+			}
+			if got := rawServer(t, path, rootKey, "context7"); string(got) != string(before) {
+				t.Errorf("the user's server changed to %s", got)
+			}
+			if owned, _, err := managed.ReadManagedEntries(project, relToProject(project, path), rootKey); err != nil || !slices.Equal(owned, []string{"github"}) {
+				t.Errorf("SquadAI owns %v (%v), want only github", owned, err)
+			}
+
+			inst := New(serversWith("https://mcp.context7.com/mcp", "github"))
+			actions, err := inst.Plan(adapter, t.TempDir(), project)
+			if err != nil || len(actions) != 1 || actions[0].Action != domain.ActionSkip || !strings.Contains(actions[0].Description, "without context7") {
+				t.Errorf("want one skip that names context7, got %+v (%v)", actions, err)
+			}
+			if only, err := inst.OnlyUserValuesDiffer(actions[0], project); err != nil || !only {
+				t.Errorf("only the user's value differs: %v, %v", only, err)
+			}
+			results, err := inst.Verify(adapter, t.TempDir(), project)
+			said := false
+			for _, r := range results {
+				if !r.Passed {
+					t.Errorf("verify fails: %+v", r)
+				}
+				said = said || r.Severity == domain.SeverityWarning && strings.Contains(r.Message, "context7 server (")
+			}
+			if err != nil || !said {
+				t.Errorf("verify does not name the server: %+v (%v)", results, err)
+			}
+
+			policy := domain.ApplyPolicy{OverwriteAll: true}
+			actions, err = inst.WithConsent(actions, policy)
+			if err != nil || actions[0].Action != domain.ActionUpdate {
+				t.Fatalf("with consent: %+v (%v), want an update", actions, err)
+			}
+			if err := inst.Apply(actions[0]); err != nil {
+				t.Fatal(err)
+			}
+			if got := rawServer(t, path, rootKey, "context7"); strings.Contains(string(got), "my-private-mcp") {
+				t.Errorf("the user agreed to replace the server, got %s", got)
+			}
+		})
 	}
-	var conflict *domain.ConflictError
-	for _, a := range actions {
-		if err := inst.Apply(a); err != nil && !errors.As(err, &conflict) {
-			t.Fatalf("apply: %v", err)
-		}
-	}
-	if conflict == nil || len(conflict.Conflicts) != 1 || conflict.Conflicts[0].Key != "mcpServers.context7" {
-		t.Fatalf("want ConflictError on mcpServers.context7, got %+v", conflict)
-	}
-	after, _ := os.ReadFile(path)
-	if string(after) != string(before) {
-		t.Error("a blocked apply must not write the file")
+}
+
+func TestOwnership_FieldsTheUserAddedStay(t *testing.T) {
+	for _, adapter := range ownershipAdapters() {
+		t.Run(string(adapter.ID()), func(t *testing.T) {
+			project := t.TempDir()
+			path, rootKey, env := mcpTarget(adapter, project), adapter.MCPRootKey(), adapter.MCPEnvKey()
+			withEnv := func(value string) *Installer {
+				servers := serversWith("https://mcp.context7.com/"+value, "github")
+				github, context7 := servers["github"], servers["context7"]
+				github.Environment = map[string]string{"MODE": value}
+				github.Command = []string{"npx", "github", value}
+				context7.Headers = map[string]string{"X-Mode": value}
+				servers["github"], servers["context7"] = github, context7
+				return New(servers)
+			}
+			planAndApply(t, withEnv("one"), adapter, project)
+
+			change := func(name string, f func(server map[string]any)) {
+				var doc map[string]any
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal(data, &doc); err != nil {
+					t.Fatal(err)
+				}
+				f(doc[rootKey].(map[string]any)[name].(map[string]any))
+				writeTestJSON(t, path, doc)
+			}
+			change("github", func(s map[string]any) { s[env].(map[string]any)["API_KEY"] = "mine"; s["disabled"] = true })
+			change("context7", func(s map[string]any) {
+				s["headers"].(map[string]any)["Authorization"] = "mine"
+				s[env] = map[string]any{"API_KEY": "mine"}
+			})
+			if actions, err := withEnv("one").Plan(adapter, t.TempDir(), project); err != nil || actions[0].Action != domain.ActionSkip {
+				t.Errorf("fields of the user are not a change to undo: %+v (%v)", actions, err)
+			}
+
+			planAndApply(t, withEnv("two"), adapter, project)
+			var github, context7 map[string]any
+			for name, into := range map[string]*map[string]any{"github": &github, "context7": &context7} {
+				if err := json.Unmarshal(rawServer(t, path, rootKey, name), into); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got, want := github[env], any(map[string]any{"MODE": "two", "API_KEY": "mine"}); !reflect.DeepEqual(got, want) {
+				t.Errorf("%s = %v, want %v", env, got, want)
+			}
+			if got, want := context7["headers"], any(map[string]any{"X-Mode": "two", "Authorization": "mine"}); !reflect.DeepEqual(got, want) {
+				t.Errorf("headers = %v, want %v", got, want)
+			}
+			if github["disabled"] != true || !reflect.DeepEqual(context7[env], map[string]any{"API_KEY": "mine"}) {
+				t.Errorf("fields of the user are gone: %v, %v", github, context7)
+			}
+			if raw := string(rawServer(t, path, rootKey, "github")); strings.Contains(raw, "one") {
+				t.Errorf("SquadAI's own fields were not updated: %s", raw)
+			}
+
+			local := serversWith("", "context7")
+			planAndApply(t, New(local), adapter, project)
+			if raw := string(rawServer(t, path, rootKey, "context7")); strings.Contains(raw, "http") || !strings.Contains(raw, `"mine"`) {
+				t.Errorf("a server that became local must lose its address and keep the user's fields: %s", raw)
+			}
+		})
 	}
 }
 
@@ -337,7 +415,7 @@ func TestOwnership_VerifyCleanWithUserAddedServer(t *testing.T) {
 	}
 }
 
-func TestOwnership_VerifyFlagsEditedSquadaiServer(t *testing.T) {
+func TestOwnership_VerifyNamesEditedSquadaiServer(t *testing.T) {
 	for _, adapter := range ownershipAdapters() {
 		t.Run(string(adapter.ID()), func(t *testing.T) {
 			project := t.TempDir()
@@ -359,14 +437,10 @@ func TestOwnership_VerifyFlagsEditedSquadaiServer(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			failed := false
-			for _, r := range results {
-				if !r.Passed {
-					failed = true
-				}
-			}
-			if !failed {
-				t.Errorf("hand-edited squadai server must be reported as drift, got %+v", results)
+			if !slices.ContainsFunc(results, func(r domain.VerifyResult) bool {
+				return r.Check == CheckDiffers && r.Severity == domain.SeverityWarning && strings.Contains(r.Message, "context7 server ("+adapter.MCPURLKey()+")")
+			}) {
+				t.Errorf("a server that the user changed must be named, got %+v", results)
 			}
 		})
 	}

@@ -227,7 +227,8 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			fmt.Fprintln(stdout, "                      Defaults to the profile's usage tier, then the standard-tier model.")
 			fmt.Fprintln(stdout, "  --overwrite-unmanaged  Grant blanket consent to overwrite any user-owned key")
 			fmt.Fprintln(stdout, "                         SquadAI would write. Complements --no-review / CI flows;")
-			fmt.Fprintln(stdout, "                         without this flag non-TTY applies halt on merge conflicts.")
+			fmt.Fprintln(stdout, "                         without this flag MCP servers of yours stay and")
+			fmt.Fprintln(stdout, "                         non-TTY applies halt on other merge conflicts.")
 			fmt.Fprintln(stdout, "                         The review starts with these keys on overwrite; its answers count.")
 			fmt.Fprintln(stdout, "  --agent=<csv>       Explicitly select agents to apply (e.g. opencode,cursor). Bypasses state filter.")
 			fmt.Fprintln(stdout, "  --model=role=tier,... Override model tier per role for this run (in-memory only).")
@@ -285,7 +286,11 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		fmt.Fprintf(warnings, "warning: could not fit within %d tokens even with all truncation. Proceeding with minimal set.\n", plan.tokenCap)
 	}
 
+	applyPolicy := domain.ApplyPolicy{OverwriteAll: overwriteUnmanaged}
 	if dryRun {
+		if actions, err = plan.withConsent(applyPolicy); err != nil {
+			return err
+		}
 		if jsonOut {
 			data, err := json.MarshalIndent(actions, "", "  ")
 			if err != nil {
@@ -308,7 +313,6 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 
 	// Pre-apply review: show the user every file change before touching disk.
 	// Skipped when --no-review, --json, or stdout is not a TTY (CI, pipes).
-	applyPolicy := domain.ApplyPolicy{OverwriteAll: overwriteUnmanaged}
 	if shouldRunReview(noReview, jsonOut) {
 		entries, err := reviewEntries(p, actions, adapters, homeDir, projectDir)
 		if err != nil {
@@ -331,6 +335,9 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			applyPolicy = decision.Policy
 			applyPolicy.KeepUserValues = true
 		}
+	}
+	if actions, err = plan.withConsent(applyPolicy); err != nil {
+		return err
 	}
 	if applyPolicy.OverwriteAll {
 		actions = settings.WithConsent(actions)
@@ -421,6 +428,11 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		if err := managed.RememberPersonalTools(projectDir, personal); err != nil {
 			fmt.Fprintf(warnings, "Warning: could not record the tools of this run: %v\n", err)
 		}
+		if servers, ok := p.ComponentInstallers()[domain.ComponentMCP].(*mcp.Installer); ok {
+			if err := servers.Remember(actions); err != nil {
+				fmt.Fprintf(warnings, "Warning: could not record the MCP servers: %v\n", err)
+			}
+		}
 		if statePath, pathErr := state.DefaultPath(); pathErr == nil {
 			if st, loadErr := state.Load(statePath); loadErr == nil {
 				st.AddAgents(agentIDs)
@@ -477,9 +489,16 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	if note := keptNote(report); note != "" {
 		fmt.Fprintln(stdout, note)
 	}
-	for _, s := range report.Steps {
-		if s.Action.Mode == domain.ModeKeptForUser && s.Action.Component != domain.ComponentCleanup {
-			fmt.Fprintln(stdout, "Note: "+s.Action.Description+".")
+	for _, a := range managed.LeftAsIs(actions) {
+		fmt.Fprintln(stdout, "Note: "+a.Description+".")
+	}
+	said := map[string]bool{}
+	for _, a := range serversNotAsSetUp(actions) {
+		for _, server := range a.Unmet {
+			if note := mcp.KeepsYours(a.TargetPath, server); !said[note] {
+				said[note] = true
+				fmt.Fprintln(stdout, "Note: "+note+".")
+			}
 		}
 	}
 	if note := agentsMDMigrationNote(report); note != "" {
