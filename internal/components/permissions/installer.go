@@ -109,7 +109,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 		Component:   domain.ComponentPermissions,
 		Action:      domain.ActionUpdate,
 		TargetPath:  targetPath,
-		Description: "merge security permissions overlay",
+		Description: planDescription(adapter.ID(), existing),
 	}
 	switch {
 	case err != nil:
@@ -117,10 +117,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	case existing == nil:
 		action.Action = domain.ActionCreate
 	case hasPermissionsMarker(existing) && len(missing) == 0:
-		action.Action, action.Description = domain.ActionSkip, "permissions overlay already present"
-	}
-	if keys := chosenByUser(existing, adapter.ID()); len(keys) > 0 {
-		action.Description += fmt.Sprintf(", without %s (you set it yourself)", strings.Join(keys, " and "))
+		action.Action, action.Description = domain.ActionSkip, "permissions overlay already present"+keptNotes(adapter.ID(), existing)
 	}
 	return []domain.PlannedAction{managed.LeaveAsIs(action, err)}, nil
 }
@@ -146,7 +143,7 @@ func (i *Installer) After(action domain.PlannedAction, content []byte) domain.Pl
 		return action
 	}
 	if len(missingFrom(doc, fileutil.ReadKeyOrder(content), action.Agent)) > 0 {
-		action.Action, action.Description = domain.ActionUpdate, "merge security permissions overlay"
+		action.Action, action.Description = domain.ActionUpdate, planDescription(action.Agent, doc)
 	}
 	return action
 }
@@ -192,6 +189,45 @@ func chosenByUser(doc map[string]any, agent domain.AgentID) []string {
 	}
 	slices.Sort(keys)
 	return keys
+}
+
+func planDescription(agent domain.AgentID, doc map[string]any) string {
+	return "merge security permissions overlay" + keptNotes(agent, doc)
+}
+
+// keptNotes names the values of the user's that decide in place of the overlay
+// or together with it, or returns "".
+func keptNotes(agent domain.AgentID, doc map[string]any) string {
+	var notes []string
+	for _, key := range chosenByUser(doc, agent) {
+		notes = append(notes, fmt.Sprintf("%s=%s kept, you set it yourself", key, jsonNote(doc[key])))
+	}
+	if agent == domain.AgentOpenCode {
+		word := func(name string, value any) {
+			if _, isWord := value.(string); isWord {
+				notes = append(notes, fmt.Sprintf("%s=%s kept as the rule for \"*\"", name, jsonNote(value)))
+			}
+		}
+		word("permission", doc["permission"])
+		sections, _ := overlayForAgent(agent)["permission"].(map[string]any)
+		current, _ := doc["permission"].(map[string]any)
+		for _, name := range slices.Sorted(maps.Keys(sections)) {
+			word("permission."+name, current[name])
+		}
+	}
+	if len(notes) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(notes, ", ") + ")"
+}
+
+// jsonNote renders a value on one line, with control characters escaped.
+func jsonNote(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Sprintf("%q", fmt.Sprint(v))
+	}
+	return string(b)
 }
 
 // noRoom says why the overlay cannot go into doc without replacing a value of
