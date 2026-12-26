@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -481,5 +482,49 @@ func TestDefaultProfile_AfterAnOlderVersion_VerifyPasses(t *testing.T) {
 				passesEveryVerify(t)
 			})
 		}
+	}
+}
+
+func TestApply_AProfileWithoutServersTakesOutOnlyWhatLeftTheSetup(t *testing.T) {
+	for _, limits := range [][]string{{"default"}, {"once", "--profile=cheap"}, {"last server"}, {"last server once", "--profile=cheap"}} {
+		t.Run(limits[0], func(t *testing.T) {
+			home, project := newMachineWithEveryTool(t), t.TempDir()
+			last := strings.HasPrefix(limits[0], "last server")
+			t.Chdir(project)
+			initAndApply(t, "--methodology=tdd", everyTool, "--mcp=context7,github")
+			codex := filepath.Join(home, ".codex", "config.toml")
+			writeUserFile(t, codex, strings.Replace(readFile(t, codex), "[mcp_servers.context7]\n", "[mcp_servers.context7]\nenv = { KEY = \"mine\" }\n", 1))
+			path := filepath.Join(project, ".mcp.json")
+			servers := jsonObject(t, path)
+			object(servers, "mcpServers", "context7")["env"] = map[string]any{"KEY": "mine"}
+			text, err := json.Marshal(servers)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeUserFile(t, path, string(text))
+			editProjectConfig(t, project, func(cfg map[string]any) {
+				delete(object(cfg, "mcp"), "github")
+				if last {
+					cfg["mcp"] = map[string]any{}
+				}
+				if len(limits) == 1 {
+					object(cfg, "context")["default_profile"] = "cheap"
+				}
+			})
+			mustRun(t, runApply, append(limits[1:], "--no-review")...)
+			if last {
+				passesEveryVerify(t)
+			}
+			for _, file := range []string{path, codex} {
+				text, err := os.ReadFile(file)
+				if err != nil && !(last && errors.Is(err, os.ErrNotExist)) {
+					t.Fatal(err)
+				}
+				body := string(text)
+				if strings.Contains(body, "context7") == last || strings.Contains(body, "mine") == last || strings.Contains(body, "github") {
+					t.Errorf("the file must hold the servers of the setup:\n%s", body)
+				}
+			}
+		})
 	}
 }

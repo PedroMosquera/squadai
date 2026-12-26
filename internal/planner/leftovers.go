@@ -64,10 +64,12 @@ type leftovers struct {
 	own   *wholeFiles
 	// only limits the removal to these tools, when not empty.
 	only []string
+	// servers is Options.Servers.
+	servers map[string]domain.MCPServerDef
 }
 
 func (p *Planner) planLeftovers(cfg *domain.MergedConfig, detected []domain.Adapter, actions []domain.PlannedAction, own *wholeFiles, homeDir, projectDir string) ([]domain.PlannedAction, error) {
-	l := leftovers{cfg: cfg, own: own, homeDir: homeDir, projectDir: projectDir, only: p.opts.OnlyAgents, wanted: wantedFiles{}, planned: map[string]bool{}}
+	l := leftovers{cfg: cfg, own: own, homeDir: homeDir, projectDir: projectDir, only: p.opts.OnlyAgents, servers: p.opts.Servers, wanted: wantedFiles{}, planned: map[string]bool{}}
 	for _, a := range actions {
 		l.planned[a.TargetPath] = true
 	}
@@ -338,10 +340,14 @@ func (l *leftovers) noServers() bool {
 	if !l.enabled(domain.ComponentMCP) {
 		return true
 	}
-	if profile := l.cfg.ActiveContextProfile; profile != nil && profile.MCPServers != nil {
-		return false
+	servers := l.servers
+	if servers == nil {
+		if profile := l.cfg.ActiveContextProfile; profile != nil && profile.MCPServers != nil {
+			return false
+		}
+		servers = l.cfg.MCP
 	}
-	for _, server := range l.cfg.MCP {
+	for _, server := range servers {
 		if server.Enabled {
 			return false
 		}

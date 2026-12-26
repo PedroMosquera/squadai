@@ -16,6 +16,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/model"
 	"github.com/PedroMosquera/squadai/internal/modelcatalog"
 	"github.com/PedroMosquera/squadai/internal/planner"
+	"github.com/PedroMosquera/squadai/internal/planner/budget"
 	"github.com/PedroMosquera/squadai/internal/tokenprofile/tokenizer"
 )
 
@@ -177,16 +178,53 @@ func plainForm(base *domain.MergedConfig, adapters []domain.Adapter, homeDir, pr
 	if tokenCap <= 0 {
 		return form, nil
 	}
-	fit, err := fitActions(form.planner, form.merged, form.actions, tokenCap, "", homeDir, projectDir)
+	_, err = form.limit(tokenCap, "", planner.Options{}, base, nil, adapters, homeDir, projectDir)
+	return form, err
+}
+
+// limit leaves out of f what does not fit in tokenCap. What the files already
+// have of that is still kept up to date.
+func (f *setupForm) limit(tokenCap int, model string, options planner.Options, base *domain.MergedConfig, applied *managed.AppliedSetup, adapters []domain.Adapter, homeDir, projectDir string) (*budget.FitResult, error) {
+	fit, err := fitActions(f.planner, f.merged, f.actions, tokenCap, model, homeDir, projectDir)
 	if err != nil {
-		return form, err
+		return nil, err
 	}
-	outdated, err := form.outdatedParts(fit, base, nil, adapters, homeDir, projectDir)
+	if withoutProfile(&options, f.merged.ActiveContextProfile, base.MCP, fit) {
+		f.planner = planner.New(options)
+		if f.actions, err = f.planner.Plan(f.merged, adapters, homeDir, projectDir); err != nil {
+			return nil, exitcode.ErrPlanFailed(err)
+		}
+		if fit, err = fitActions(f.planner, f.merged, f.actions, tokenCap, model, homeDir, projectDir); err != nil {
+			return nil, err
+		}
+	}
+	outdated, err := f.outdatedParts(fit, base, applied, adapters, homeDir, projectDir)
 	if err != nil {
-		return form, err
+		return nil, err
 	}
-	form.actions = append(fit.Actions, outdated...)
-	return form, nil
+	f.actions = append(fit.Actions, outdated...)
+	return fit, nil
+}
+
+// withoutProfile reports whether fit leaves out servers or skills of which the
+// profile takes only some, and sets options to plan with all of them. The files
+// keep theirs then, so the profile has no say about them.
+func withoutProfile(options *planner.Options, profile *domain.ContextProfile, servers map[string]domain.MCPServerDef, fit *budget.FitResult) bool {
+	if profile == nil {
+		return false
+	}
+	for _, d := range fit.Decisions {
+		switch {
+		case d.Mode != budget.ModeOmit:
+		case d.Component == domain.ComponentMCP && profile.MCPServers != nil:
+			if options.Servers = servers; servers == nil {
+				options.Servers = map[string]domain.MCPServerDef{}
+			}
+		case d.Component == domain.ComponentSkills && profile.SkillScopes != nil:
+			options.EverySkill = true
+		}
+	}
+	return options.Servers != nil || options.EverySkill
 }
 
 func (f setupForm) pending(match func(domain.PlannedAction) bool) bool {

@@ -60,6 +60,9 @@ type Options struct {
 	// OverwriteUserFiles replaces roles, skills, commands and workflows that the
 	// user wrote or changed.
 	OverwriteUserFiles bool
+	// Servers and EverySkill are for the options of the same name in bundle.
+	Servers    map[string]domain.MCPServerDef
+	EverySkill bool
 }
 
 // New returns a Planner with default component installers.
@@ -125,6 +128,8 @@ func (p *Planner) Plan(cfg *domain.MergedConfig, adapters []domain.Adapter, home
 func (p *Planner) build(cfg *domain.MergedConfig, projectDir string) error {
 	set, err := bundle.Build(cfg, projectDir, bundle.Options{
 		SetClaudeDefaultAgent: p.opts.SetClaudeDefaultAgent,
+		Servers:               p.opts.Servers,
+		EverySkill:            p.opts.EverySkill,
 	})
 	if err != nil {
 		return err

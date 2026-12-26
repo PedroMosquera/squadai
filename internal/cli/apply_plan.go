@@ -210,7 +210,8 @@ func planApply(homeDir, projectDir string, opts applyOptions) (applyPlan, error)
 		plan.adapters = applyStateFilter(plan.adapters, merged, homeDir)
 	}
 
-	plan.planner = planner.New(planner.Options{SetClaudeDefaultAgent: opts.claudeStartAgent, OnlyAgents: opts.agents, OverwriteUserFiles: opts.overwriteUserFiles})
+	options := planner.Options{SetClaudeDefaultAgent: opts.claudeStartAgent, OnlyAgents: opts.agents, OverwriteUserFiles: opts.overwriteUserFiles}
+	plan.planner = planner.New(options)
 	if plan.actions, err = plan.planner.Plan(merged, plan.adapters, homeDir, projectDir); err != nil {
 		return applyPlan{}, exitcode.ErrPlanFailed(err)
 	}
@@ -218,16 +219,11 @@ func planApply(homeDir, projectDir string, opts applyOptions) (applyPlan, error)
 	if plan.tokenCap = effectiveTokenCap(opts.maxTokens, profile); plan.tokenCap <= 0 {
 		return plan, nil
 	}
-	plan.fit, err = fitActions(plan.planner, merged, plan.actions, plan.tokenCap, opts.fitModel, homeDir, projectDir)
-	if err != nil {
-		return applyPlan{}, err
-	}
 	form := setupForm{merged: merged, planner: plan.planner, actions: plan.actions}
-	outdated, err := form.outdatedParts(plan.fit, &base, departure(plan), plan.adapters, homeDir, projectDir)
-	if err != nil {
+	if plan.fit, err = form.limit(plan.tokenCap, opts.fitModel, options, &base, departure(plan), plan.adapters, homeDir, projectDir); err != nil {
 		return applyPlan{}, err
 	}
-	plan.actions = append(plan.fit.Actions, outdated...)
+	plan.planner, plan.actions = form.planner, form.actions
 	return plan, nil
 }
 
