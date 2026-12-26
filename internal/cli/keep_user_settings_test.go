@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -414,4 +415,120 @@ func TestRemove_WithADeclaredDenyThatWasNeverApplied_LeavesNoRule(t *testing.T) 
 			}
 		})
 	}
+}
+
+func TestPermissions_ADenyOfTheUserStaysWhenTheSetupAddsTheOtherName(t *testing.T) {
+	for name, declared := range map[string][2]map[string]any{
+		"a rule": {{"bash": map[string]any{"git *": "allow"}}, {"bash": map[string]any{"git *": "allow"}, "shell": map[string]any{"git *": "allow"}}},
+		"a word": {{"bash": "allow"}, {"bash": "allow", "shell": "allow"}},
+		"the same deny under both": {
+			{"bash": map[string]any{"git *": "allow", "*prod*": "deny"}},
+			{"bash": map[string]any{"git *": "allow", "*prod*": "deny"}, "shell": map[string]any{"git *": "allow", "*prod*": "deny"}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := setUpTDD(t)
+			path := filepath.Join(project, "opencode.json")
+			declareForOpenCode(t, project, declared[0])
+			mustRun(t, runApply, "--no-review")
+			editJSONRules(t, path, "git push*", "deny")
+			declareForOpenCode(t, project, declared[1])
+			mustRun(t, runApply, "--no-review")
+			effects := openCodeEffects(t, path)
+			for _, want := range []string{"bash git push -f origin: deny", "shell git push -f origin: deny", "shell sudo rm x: ask"} {
+				if !strings.Contains(effects, want) {
+					t.Errorf("want %q in\n%s", want, effects)
+				}
+			}
+			passesEveryVerify(t)
+		})
+	}
+}
+
+func TestPermissions_ADeclaredDenyCountsAfterABroadAllowOfTheUser(t *testing.T) {
+	project := setUpTDD(t)
+	path := filepath.Join(project, "opencode.json")
+	declareForOpenCode(t, project, map[string]any{"webfetch": "ask"})
+	mustRun(t, runApply, "--no-review")
+	editJSONRules(t, path, "sudo *", "allow")
+	declareForOpenCode(t, project, map[string]any{"webfetch": "ask", "bash": map[string]any{"*prod*": "deny"}})
+	mustRun(t, runApply, "--no-review")
+	if effects := openCodeEffects(t, path); !strings.Contains(effects, "bash sudo rm prod: deny") {
+		t.Errorf("the declared deny does not count:\n%s", effects)
+	}
+	passesEveryVerify(t)
+}
+
+// addRules adds rules to the OpenCode file at path. Sections and rules sort by name.
+func addRules(t *testing.T, path string, rules map[string]any) {
+	t.Helper()
+	doc := jsonObject(t, path)
+	for section, rule := range rules {
+		if globs, isMap := rule.(map[string]any); isMap {
+			maps.Copy(object(object(doc, "permission"), section), globs)
+		} else {
+			object(doc, "permission")[section] = rule
+		}
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeUserFile(t, path, string(data))
+}
+
+func TestPermissions_RulesDeclaredOneAfterTheOtherCountAsInANewProject(t *testing.T) {
+	type rules = map[string]any
+	for name, tt := range map[string]struct {
+		mine  rules
+		steps []rules
+	}{
+		"a deny after an allow":  {nil, []rules{{"bash": rules{"ls*": "allow"}}, {"bash": rules{"ls*": "allow", "*prod*": "deny"}}}},
+		"both names after shell": {nil, []rules{{"shell": "ask"}, {"bash": rules{"*prod*": "ask", "sudo *": "deny", "*": "allow"}, "shell": "deny"}}},
+		"an ask after its deny": {rules{"bash": rules{"zip *": "allow", "* origin": "allow"}}, []rules{
+			{"bash": rules{"git push *": "ask"}},
+			{"bash": rules{"git push *": "deny", "*prod*": "deny", "git *": "ask"}},
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			effects := func(steps ...rules) string {
+				project := setUpTDD(t)
+				path := filepath.Join(project, "opencode.json")
+				for i, declared := range steps {
+					declareForOpenCode(t, project, declared)
+					mustRun(t, runApply, "--no-review")
+					if i == 0 && len(steps) > 1 && tt.mine != nil {
+						addRules(t, path, tt.mine)
+					}
+				}
+				passesEveryVerify(t)
+				return openCodeEffects(t, path)
+			}
+			first, later := effects(tt.steps[len(tt.steps)-1]), effects(tt.steps...)
+			if tt.mine != nil {
+				for _, want := range []string{"bash git push -f origin: deny", "shell git push --force prod: deny"} {
+					if !strings.Contains(later, want) {
+						t.Errorf("want %q in\n%s", want, later)
+					}
+				}
+			} else if first != later {
+				t.Errorf("a new project:\n%s\none that had other rules before:\n%s", first, later)
+			}
+		})
+	}
+}
+
+// editJSONRules adds a rule for bash behind the others in the OpenCode file at path.
+func editJSONRules(t *testing.T, path, glob, effect string) {
+	t.Helper()
+	order, doc := fileutil.ReadKeyOrder([]byte(readFile(t, path))), jsonObject(t, path)
+	bash := object(object(doc, "permission"), "bash")
+	bash[glob] = effect
+	at := order.Child("permission").Child("bash")
+	at.Insert(len(at.Keys()), glob)
+	text, err := order.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeUserFile(t, path, string(text))
 }

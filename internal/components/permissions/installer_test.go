@@ -559,3 +559,25 @@ func TestApplyThenStrip_C_2_AC_4_OpenCodeUserRuleInOverlaySectionSurvives(t *tes
 		t.Errorf("strip after apply must keep the user's permission rules\n got: %v\nwant: %v", got, want)
 	}
 }
+
+func TestWeakens(t *testing.T) {
+	type rules = map[string]any
+	for name, tt := range map[string]struct {
+		section          string
+		rules, bash, own any
+		want             bool
+	}{
+		"allow after a deny of the user":          {"shell", rules{"git *": "allow"}, rules{"git *": "allow", "git push*": "deny"}, rules{"git *": "allow"}, true},
+		"ask after a deny of the user":            {"shell", rules{"git push --force*": "ask"}, rules{"git push*": "deny"}, nil, true},
+		"allow for everything":                    {"shell", "allow", rules{"git push*": "deny"}, nil, true},
+		"nothing in common":                       {"shell", rules{"ls *": "allow"}, rules{"git push*": "deny"}, nil, false},
+		"a deny that SquadAI set itself":          {"shell", rules{"git *": "allow"}, rules{"git push*": "deny"}, rules{"git push*": "deny"}, false},
+		"another tool":                            {"webfetch", "allow", rules{"git push*": "deny"}, nil, false},
+		"its own deny, which bash also has":       {"shell", rules{"git *": "allow", "rm *": "deny"}, rules{"git push*": "deny", "rm *": "deny", "rm x*": "allow"}, nil, true},
+		"its own deny, which bash would override": {"shell", rules{"git push -f*": "ask", "ls*": "deny"}, rules{"git push*": "deny", "ls*": "allow"}, rules{"ls*": "allow"}, false},
+	} {
+		if got := Weakens(tt.section, tt.rules, "bash", tt.bash, tt.own); got != tt.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}

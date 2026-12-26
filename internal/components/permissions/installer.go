@@ -872,7 +872,7 @@ func coversSection(name, section string) bool {
 func decides(rules any, section, pattern string) bool {
 	for name, value := range openCodeSection(rules, &fileutil.KeyOrder{}) {
 		for glob, effect := range openCodeSection(value, &fileutil.KeyOrder{}) {
-			if effect != "ask" && coversSection(name, section) && (overlaps(glob, pattern) || overlaps(openCodeVersion(2).glob(glob), openCodeVersion(2).glob(pattern))) {
+			if effect != "ask" && coversSection(name, section) && Overlap(glob, pattern) {
 				return true
 			}
 		}
@@ -932,6 +932,38 @@ func placeRule(sections map[string]map[string]any, order *fileutil.KeyOrder, tar
 
 // Covers reports whether the glob broad matches everything narrow matches. It can miss a pair.
 func Covers(broad, narrow string) bool { return compareGlobs(broad, narrow, false) }
+
+// SameTool reports whether two different names of a section are for one tool.
+func SameTool(a, b string) bool {
+	return a != b && openCodeVersion(2).section(a) == openCodeVersion(2).section(b)
+}
+
+// Overlap reports whether some command matches both patterns, in a version of OpenCode.
+func Overlap(a, b string) bool {
+	return overlaps(a, b) || overlaps(openCodeVersion(2).glob(a), openCodeVersion(2).glob(b))
+}
+
+// Weakens reports whether the rules under the name section, read after those
+// under other, let something through or ask about it that a deny of other that is
+// not in own forbids. It says no when the other way round a deny of rules would
+// be the one to lose.
+func Weakens(section string, rules any, other string, otherRules, own any) bool {
+	if section == other || !coversSection(other, section) {
+		return false
+	}
+	flat := func(rules any) map[string]any { return openCodeSection(rules, &fileutil.KeyOrder{}) }
+	loses := func(denies, later, except map[string]any) bool {
+		for glob, effect := range denies {
+			for pattern, weaker := range later {
+				if effect == "deny" && weaker != "deny" && except[glob] != "deny" && Overlap(glob, pattern) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return loses(flat(otherRules), flat(rules), flat(own)) && !loses(flat(rules), flat(otherRules), flat(otherRules))
+}
 
 // overlaps reports whether some string matches both globs. b has no "?".
 func overlaps(a, b string) bool { return compareGlobs(a, b, true) }
