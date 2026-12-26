@@ -429,6 +429,30 @@ func TestOwnership_WhatTheUserAddedDoesNotGoToAnotherCommand(t *testing.T) {
 	}
 }
 
+func TestOwnership_TheReviewOffersTheValueOfTheSetup(t *testing.T) {
+	db := func(mode string) *Installer {
+		return New(map[string]domain.MCPServerDef{"db": {Type: "local", Command: []string{"npx", "db"}, Environment: map[string]string{"MODE": mode}, Enabled: true}})
+	}
+	adapter, project := claude.New(), t.TempDir()
+	path := mcpTarget(adapter, project)
+	planAndApply(t, db("one"), adapter, project)
+	doc := readTestJSON(t, path)
+	doc["mcpServers"].(map[string]any)["db"].(map[string]any)["env"] = map[string]any{"MODE": "mine", "KEY": "mine"}
+	writeTestJSON(t, path, doc)
+
+	installer := db("two")
+	if _, err := installer.Plan(adapter, t.TempDir(), project); err != nil {
+		t.Fatal(err)
+	}
+	m, err := installer.mergeServers(adapter.ID(), path, project, nil)
+	if err != nil || len(m.conflicts) != 1 {
+		t.Fatalf("conflicts = %v (%v)", m.conflicts, err)
+	}
+	if got := m.conflicts[0].IncomingValue.(map[string]any)["env"]; !reflect.DeepEqual(got, map[string]any{"MODE": "two", "KEY": "mine"}) {
+		t.Errorf("the review offers %v", got)
+	}
+}
+
 func TestOwnership_WithoutARecordOfValuesOnlyTheRestIsTheUsers(t *testing.T) {
 	remote := domain.MCPServerDef{Type: "remote", URL: "https://a", Headers: map[string]string{"X": "1"}, Enabled: true}
 	moved := domain.MCPServerDef{Type: "remote", URL: "https://b", Headers: map[string]string{"X": "2"}, Enabled: true}
