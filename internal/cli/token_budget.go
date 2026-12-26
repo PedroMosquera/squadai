@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/PedroMosquera/squadai/internal/components/agents"
 	"github.com/PedroMosquera/squadai/internal/components/brand"
 	"github.com/PedroMosquera/squadai/internal/components/efficiency"
 	"github.com/PedroMosquera/squadai/internal/components/memory"
@@ -154,6 +155,9 @@ var sectionComponents = map[domain.ComponentID]func(domain.AgentID) []string{
 	},
 	domain.ComponentRules: func(domain.AgentID) []string {
 		return []string{rules.SectionID}
+	},
+	domain.ComponentAgents: func(domain.AgentID) []string {
+		return []string{agents.TeamSectionID}
 	},
 }
 

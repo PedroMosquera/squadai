@@ -528,3 +528,19 @@ func TestApply_AProfileWithoutServersTakesOutOnlyWhatLeftTheSetup(t *testing.T) 
 		})
 	}
 }
+
+func TestDefaultProfile_TextOfTheUserInASharedFile_DoesNotCountTowardsTheCap(t *testing.T) {
+	for _, name := range limitingProfiles {
+		t.Run(name, func(t *testing.T) {
+			project := setUpTDD(t)
+			editProjectConfig(t, project, setDefaultProfileOf(name))
+			mustRun(t, runApply, "--no-review")
+			path := filepath.Join(project, "AGENTS.md")
+			writeUserFile(t, path, readFile(t, path)+"\n"+strings.Repeat("Our own notes for this project.\n", 4000))
+			before := projectFiles(t, project)
+			passesEveryVerify(t)
+			mustRun(t, runApply, "--no-review")
+			sameFiles(t, before, projectFiles(t, project))
+		})
+	}
+}
