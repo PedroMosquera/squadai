@@ -293,17 +293,21 @@ func TestComponentPriority_EfficiencyDropsNearlyLast(t *testing.T) {
 	}
 }
 
-func TestFit_SettingsAndPermissionsStayAndDoNotCount(t *testing.T) {
+func TestFit_WhatTheModelNeverReadsStaysAndDoesNotCount(t *testing.T) {
 	var actions []domain.PlannedAction
-	tokens := map[domain.ComponentID]int{domain.ComponentMCP: 50, domain.ComponentSettings: 400, domain.ComponentPermissions: 400}
-	for _, c := range []domain.ComponentID{domain.ComponentMCP, domain.ComponentSettings, domain.ComponentPermissions} {
+	tokens := map[domain.ComponentID]int{domain.ComponentMCP: 50}
+	unread := []domain.ComponentID{domain.ComponentSettings, domain.ComponentPermissions, domain.ComponentHooks, domain.ComponentAgentTeams, domain.ComponentCleanup}
+	for _, c := range unread {
+		tokens[c] = 400
+	}
+	for _, c := range append(unread, domain.ComponentMCP) {
 		actions = append(actions, domain.PlannedAction{ID: string(c), Component: c, Action: domain.ActionUpdate})
 	}
 	workflow := domain.PlannedAction{ID: "w", Component: domain.ComponentWorkflows, Action: domain.ActionUpdate}
 	if res, err := Fit([]domain.PlannedAction{workflow}, Options{MaxTokens: 1, ComponentTokens: map[domain.ComponentID]int{domain.ComponentWorkflows: 9}}); err != nil || res.TotalTokens != 9 {
 		t.Errorf("a workflow, which the model reads: %+v, %v, want 9 tokens", res, err)
 	}
-	for _, tt := range []struct{ limit, want int }{{100, 3}, {1, 2}} {
+	for _, tt := range []struct{ limit, want int }{{100, 6}, {1, 5}} {
 		res, err := Fit(actions, Options{MaxTokens: tt.limit, ComponentTokens: tokens})
 		if err != nil {
 			t.Fatal(err)

@@ -175,8 +175,8 @@ func Fit(actions []domain.PlannedAction, opts Options) (*FitResult, error) {
 
 	// effective returns the token contribution of a component under its mode.
 	effective := func(c domain.ComponentID) int {
-		if c == domain.ComponentSettings || c == domain.ComponentPermissions {
-			return 0 // the model never reads them
+		if !isContentComponent(c) && c != domain.ComponentWorkflows {
+			return 0 // the model never reads it
 		}
 		switch modeByComp[c] {
 		case ModeOmit:
