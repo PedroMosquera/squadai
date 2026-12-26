@@ -134,7 +134,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 
 	for _, name := range sortedNames(desired) {
 		targetPath := filepath.Join(commandsDir, name+".md")
-		data, err := os.ReadFile(targetPath)
+		data, err := fileutil.ReadText(targetPath)
 		if err != nil {
 			results = append(results, domain.VerifyResult{
 				Check:   fmt.Sprintf("command-%s-exists", name),

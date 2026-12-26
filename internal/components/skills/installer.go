@@ -256,7 +256,7 @@ func (i *Installer) planLegacyRemoval(adapter domain.Adapter, projectDir, skills
 			if link, _ := fileutil.LinkProblem(projectDir, targetPath); link != "" {
 				continue
 			}
-			existing, err := os.ReadFile(targetPath)
+			existing, err := fileutil.ReadText(targetPath)
 			if os.IsNotExist(err) {
 				continue
 			}
@@ -531,7 +531,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 		}
 		def := i.skills[name]
 		targetPath := filepath.Join(skillsDir, name, "SKILL.md")
-		data, err := os.ReadFile(targetPath)
+		data, err := fileutil.ReadText(targetPath)
 		if err != nil {
 			results = append(results, domain.VerifyResult{
 				Check:   fmt.Sprintf("skill-%s-exists", name),
@@ -576,7 +576,7 @@ func (i *Installer) verifyEmbeddedSkill(assetDir, skillsDir, projectDir string) 
 	targetPath := filepath.Join(skillsDir, skillName(relative), "SKILL.md")
 	checkName := fmt.Sprintf("skill-embedded-%s", relative)
 
-	data, err := os.ReadFile(targetPath)
+	data, err := fileutil.ReadText(targetPath)
 	if err != nil {
 		r := domain.VerifyResult{
 			Check:   checkName + "-exists",

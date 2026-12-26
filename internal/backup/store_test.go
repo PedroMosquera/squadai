@@ -596,7 +596,7 @@ func TestRestore_GivesTheModeBack(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			store := NewStore(t.TempDir())
 			path := filepath.Join(t.TempDir(), "x")
-			if err := os.WriteFile(path, []byte("mine"), tt.before); err != nil {
+			if err := os.WriteFile(path, []byte("mine\n"), tt.before); err != nil {
 				t.Fatal(err)
 			}
 			m, err := store.SnapshotFiles("", []string{path}, "apply")
@@ -613,7 +613,7 @@ func TestRestore_GivesTheModeBack(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !tt.gone {
-				if err := os.WriteFile(path, []byte("squadai"), tt.after); err != nil {
+				if err := os.WriteFile(path, []byte("squadai\r\n"), tt.after); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -623,7 +623,7 @@ func TestRestore_GivesTheModeBack(t *testing.T) {
 			if got := modeOf(t, path); got != tt.want {
 				t.Errorf("mode %o, want %o", got, tt.want)
 			}
-			if body, _ := os.ReadFile(path); string(body) != "mine" {
+			if body, _ := os.ReadFile(path); string(body) != "mine\n" {
 				t.Errorf("content %q", body)
 			}
 		})

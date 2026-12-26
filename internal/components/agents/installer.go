@@ -535,7 +535,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 
 	for _, name := range i.customAgentNames(adapter.ID()) {
 		targetPath := filepath.Join(agentsDir, name+".md")
-		data, err := os.ReadFile(targetPath)
+		data, err := fileutil.ReadText(targetPath)
 		if err != nil {
 			results = append(results, domain.VerifyResult{
 				Check:   fmt.Sprintf("agent-%s-exists", name),
@@ -635,7 +635,7 @@ func (i *Installer) verifyTeamAgents(adapter domain.Adapter, homeDir, projectDir
 		if targetPath == "" {
 			return nil, nil
 		}
-		diskContent, err := os.ReadFile(targetPath)
+		diskContent, err := fileutil.ReadText(targetPath)
 		if err != nil {
 			results = append(results, domain.VerifyResult{
 				Check:   "team-orchestrator-file-exists",
@@ -666,7 +666,7 @@ func (i *Installer) verifyTeamAgents(adapter domain.Adapter, homeDir, projectDir
 // from the disk content before comparison so that /squadai-init output does not
 // cause a spurious "content does not match" failure.
 func verifyFileContent(projectDir, path, expected, checkName string) domain.VerifyResult {
-	data, err := os.ReadFile(path)
+	data, err := fileutil.ReadText(path)
 	if err != nil {
 		return domain.VerifyResult{
 			Check:   fmt.Sprintf("%s-exists", checkName),

@@ -402,7 +402,7 @@ func (l *leftovers) action(owner domain.AgentID, path, why string, removal clean
 	}
 	if removal.Kind == cleanup.Unsure {
 		removal.Kind = cleanup.Keep
-		if data, err := os.ReadFile(path); err == nil && l.own.recognizes(path, data) {
+		if data, err := fileutil.ReadText(path); err == nil && l.own.recognizes(path, data) {
 			removal.Kind, a.Digest = cleanup.Delete, managed.Digest(data)
 		}
 	}

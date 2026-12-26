@@ -7,7 +7,6 @@ package efficiency
 
 import (
 	"fmt"
-	"os"
 	"strings"
 	"text/template"
 
@@ -219,7 +218,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 	promptPath := targetPath(adapter, homeDir, projectDir)
 	var results []domain.VerifyResult
 
-	content, err := os.ReadFile(promptPath)
+	content, err := fileutil.ReadText(promptPath)
 	if err != nil {
 		results = append(results, domain.VerifyResult{
 			Check:   "efficiency-file-exists",

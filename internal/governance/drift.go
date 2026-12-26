@@ -66,7 +66,7 @@ func checkManagedFile(projectDir, relPath string) DriftResult {
 			Detail: fmt.Sprintf("unreadable: %v", err)}
 	}
 
-	keys, err := managed.ReadManagedKeys(projectDir, relPath)
+	keys, err := managed.ReadKeysInUse(projectDir, relPath)
 	if err != nil || len(keys) == 0 {
 		return DriftResult{Path: relPath} // nothing to validate
 	}

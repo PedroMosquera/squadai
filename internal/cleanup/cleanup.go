@@ -77,7 +77,7 @@ func inspect(projectDir, path string, all bool, parts []string) (Removal, error)
 	if err != nil || info.IsDir() {
 		return Removal{}, nil
 	}
-	data, err := os.ReadFile(path)
+	data, err := fileutil.ReadText(path)
 	if err != nil {
 		return Removal{Kind: Keep, Why: Unreadable}, nil
 	}
@@ -203,7 +203,7 @@ func Apply(projectDir string, action domain.PlannedAction) error {
 		return err
 	}
 	if removal.Kind == Unsure && action.Digest != "" {
-		data, err := os.ReadFile(path)
+		data, err := fileutil.ReadText(path)
 		if err != nil {
 			return fmt.Errorf("read %s: %w", path, err)
 		}
@@ -250,7 +250,7 @@ func Record(projectDir string, actions []domain.PlannedAction) error {
 		if component == "" || a.Stays() {
 			continue
 		}
-		data, err := os.ReadFile(path)
+		data, err := fileutil.ReadText(path)
 		if os.IsNotExist(err) {
 			continue
 		}

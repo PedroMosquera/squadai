@@ -92,7 +92,7 @@ func Remove(opts RemoveOptions) (RemoveReport, error) {
 	// --- Process managed_files: strip marker blocks ---
 	for _, relPath := range managedFiles {
 		absPath := filepath.Join(projectDir, relPath)
-		data, readErr := os.ReadFile(absPath)
+		data, readErr := fileutil.ReadText(absPath)
 		if readErr != nil {
 			if os.IsNotExist(readErr) {
 				continue
@@ -661,7 +661,7 @@ func planRemoval(projectDir, path string, squadAIs bool, whyKeep func(path strin
 		}
 	}
 	if whole == "" || whole == domain.ComponentAgents {
-		data, err := os.ReadFile(path)
+		data, err := fileutil.ReadText(path)
 		if err != nil {
 			return removal{}, fmt.Errorf("read %s: %w", path, err)
 		}

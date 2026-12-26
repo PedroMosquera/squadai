@@ -32,5 +32,5 @@ func ReadInside(root, path string) ([]byte, error) {
 	if info, err := os.Stat(target); err != nil || !info.Mode().IsRegular() {
 		return nil, ErrNotInside
 	}
-	return os.ReadFile(target)
+	return ReadText(target)
 }

@@ -265,7 +265,7 @@ func (i *Installer) verifySkillFile(adapter domain.Adapter, name string, project
 	targetPath := filepath.Join(skillsDir, name, "SKILL.md")
 	expected := pluginSkillContentFor(name)
 
-	data, err := os.ReadFile(targetPath)
+	data, err := fileutil.ReadText(targetPath)
 	if err != nil {
 		return domain.VerifyResult{
 			Check:     checkName,

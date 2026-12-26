@@ -3,7 +3,6 @@ package copilot
 import (
 	"bytes"
 	"fmt"
-	"os"
 	"path/filepath"
 	"text/template"
 
@@ -104,7 +103,7 @@ func (m *Manager) Verify(projectDir string, cfg domain.CopilotConfig) []domain.V
 	targetPath := filepath.Join(projectDir, CopilotInstructionsPath)
 	var results []domain.VerifyResult
 
-	data, err := os.ReadFile(targetPath)
+	data, err := fileutil.ReadText(targetPath)
 	if err != nil {
 		results = append(results, domain.VerifyResult{
 			Check:   "copilot-file-exists",

@@ -566,7 +566,12 @@ func TestVerifyStrict_JSONIsTheSameCheck(t *testing.T) {
 	p.squadai("apply", "--no-review")
 	reviewer := filepath.Join(p.dir, ".claude", "agents", "reviewer.md")
 	p.write(reviewer, p.read(reviewer)+"more\n", 0644)
-	check("a changed file", 4, ".claude/agents/reviewer.md")
+	check("a role that the user changed", 0, "")
+	rules := filepath.Join(p.dir, "AGENTS.md")
+	text := p.read(rules)
+	contains(t, text, "Project Memory Protocol")
+	p.write(rules, strings.Replace(text, "Project Memory Protocol", "Changed", 1), 0644)
+	check("a changed section", 4, "AGENTS.md")
 	p.squadai("apply", "--no-review")
 	out, code := p.try("env", "TMPDIR="+filepath.Join(p.dir, "none"), "squadai", "verify", "--strict", "--json")
 	if code != 1 {

@@ -12,6 +12,7 @@
 package squadrefine
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -138,9 +139,9 @@ func Save(projectDir string, s *State) error {
 
 // HashContent returns the SHA-256 of content as a "sha256:<hex>" string.
 // Used for both signal hashes and file marker-block hashes so they
-// share one representation.
+// share one representation. Line endings do not count: they depend on the checkout.
 func HashContent(content []byte) string {
-	sum := sha256.Sum256(content)
+	sum := sha256.Sum256(bytes.ReplaceAll(content, []byte("\r\n"), []byte("\n")))
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 

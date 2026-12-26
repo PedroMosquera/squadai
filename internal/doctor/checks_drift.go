@@ -57,7 +57,7 @@ func (d *Doctor) checkDriftFile(relFile string) CheckResult {
 	}
 
 	// Read managed keys to find which sections we own.
-	managedKeys, err := managed.ReadManagedKeys(d.projectDir, relFile)
+	managedKeys, err := managed.ReadKeysInUse(d.projectDir, relFile)
 	if err != nil {
 		return warn(catDrift, name,
 			fmt.Sprintf("%s — could not read managed keys: %v", relFile, err), relFile, "")

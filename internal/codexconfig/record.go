@@ -61,7 +61,7 @@ func PlanFor(path, project string, servers map[string]string) (Plan, error) {
 
 func (p Plan) fill(projectDir string, servers map[string]string) (Plan, error) {
 	path := p.Path
-	data, err := os.ReadFile(path)
+	data, err := fileutil.ReadText(path)
 	if link, _ := fileutil.LinkProblem(projectDir, path); link != "" {
 		data, err = nil, os.ErrNotExist // it cannot be written either
 	}

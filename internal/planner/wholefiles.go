@@ -109,7 +109,7 @@ func (w *wholeFiles) whyKeep(path string, toDelete, overwrite bool) (string, err
 	if overwrite && !toDelete {
 		return "", nil
 	}
-	data, err := os.ReadFile(path)
+	data, err := fileutil.ReadText(path)
 	if os.IsNotExist(err) {
 		return "", nil
 	}

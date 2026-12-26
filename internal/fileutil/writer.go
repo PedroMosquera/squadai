@@ -19,8 +19,9 @@ type WriteResult struct {
 // It creates parent directories as needed. If the file already exists with
 // identical content, it is left untouched (idempotent).
 //
-// An existing file keeps its mode, plus the execute bits of perm. A link stays
-// and the file behind it is written, unless Target returns an error.
+// An existing file keeps its mode, plus the execute bits of perm, and Windows
+// line endings if it has no other. A link stays and the file behind it is
+// written, unless Target returns an error.
 func WriteAtomic(projectDir, path string, content []byte, perm os.FileMode) (WriteResult, error) {
 	path, err := Target(projectDir, path)
 	if err != nil {
@@ -29,6 +30,10 @@ func WriteAtomic(projectDir, path string, content []byte, perm os.FileMode) (Wri
 	if info, err := os.Stat(path); err == nil {
 		mode := info.Mode().Perm()
 		perm = mode | perm&(mode>>2)&0o111 // whoever can read it can run it
+	}
+	// A shell cannot run a script with Windows line endings.
+	if now, err := os.ReadFile(path); err == nil && hasWindowsLines(now) && !bytes.HasPrefix(content, []byte("#!")) {
+		content = bytes.ReplaceAll(plainLines(content), []byte("\n"), []byte("\r\n"))
 	}
 	return replace(path, content, perm)
 }
@@ -95,9 +100,27 @@ func replace(path string, content []byte, perm os.FileMode) (WriteResult, error)
 	return WriteResult{Changed: true, Created: created}, nil
 }
 
-// ReadFileOrEmpty reads a file, returning empty bytes if it doesn't exist.
-func ReadFileOrEmpty(path string) ([]byte, error) {
+// ReadText is os.ReadFile for text that is compared or merged with SquadAI's:
+// when every line ends as on Windows, it returns plain line endings, which
+// WriteAtomic turns back. Git checks files out that way with core.autocrlf.
+func ReadText(path string) ([]byte, error) {
 	data, err := os.ReadFile(path)
+	if err == nil && hasWindowsLines(data) {
+		data = plainLines(data)
+	}
+	return data, err
+}
+
+func hasWindowsLines(data []byte) bool {
+	n := bytes.Count(data, []byte("\n"))
+	return n > 0 && n == bytes.Count(data, []byte("\r\n"))
+}
+
+func plainLines(data []byte) []byte { return bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n")) }
+
+// ReadFileOrEmpty is ReadText, returning empty bytes if the file doesn't exist.
+func ReadFileOrEmpty(path string) ([]byte, error) {
+	data, err := ReadText(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return []byte{}, nil

@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
@@ -46,5 +48,37 @@ func TestVerifyStrict_EntryKeptInTheReviewIsNoDrift(t *testing.T) {
 	}
 	if err := RunVerify([]string{"--strict"}, io.Discard); isDrift(err) {
 		t.Errorf("the kept entry counts as drift: %v", err)
+	}
+}
+
+func TestVerifyStrict_PassesOnceTheLastEntryOfAKeyLeftTheSetup(t *testing.T) {
+	for name, drop := range map[string]func(cfg map[string]any){
+		"plugins":  func(cfg map[string]any) { cfg["plugins"] = map[string]any{} },
+		"servers":  func(cfg map[string]any) { cfg["mcp"] = map[string]any{} },
+		"settings": func(cfg map[string]any) { object(cfg, "adapters", "claude-code")["settings"] = map[string]any{} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			newMachineWithEveryTool(t)
+			project := t.TempDir()
+			t.Chdir(project)
+			initAndApply(t, "--methodology=tdd", everyTool, "--mcp=context7", "--plugins=code-review")
+			setClaudeAdapter(t, project, "settings", map[string]any{"env": map[string]any{"FOO": "1"}})
+			mustRun(t, runApply, "--no-review")
+			mustRun(t, runVerify, "--strict")
+			before := treeOf(t, project)
+
+			editProjectConfig(t, project, drop)
+			mustRun(t, runApply, "--no-review")
+
+			if after := treeOf(t, project); after[".claude/settings.json"] == before[".claude/settings.json"] && after[".mcp.json"] == before[".mcp.json"] {
+				t.Fatal("apply took nothing out, so this test proves nothing")
+			}
+			mustRun(t, runVerify, "--strict")
+			mustRun(t, runVerify, "--ci")
+			var out bytes.Buffer
+			if err := RunDoctor([]string{}, &out); strings.Contains(out.String(), "missing: ") {
+				t.Errorf("doctor (%v) misses a key:\n%s", err, out.String())
+			}
+		})
 	}
 }

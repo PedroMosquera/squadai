@@ -355,6 +355,17 @@ func TestApply_UpdatesFilesOfAnOlderVersion(t *testing.T) {
 				for _, files := range []map[string]string{got, want} {
 					maps.DeleteFunc(files, func(file, _ string) bool { return !strings.HasSuffix(file, ".md") || !strings.HasPrefix(file, ".") })
 				}
+				if name == "line endings" {
+					kept := 0
+					for file, text := range got {
+						if got[file] = strings.ReplaceAll(text, "\r\n", "\n"); text == crlf(got[file]) {
+							kept++
+						}
+					}
+					if kept < len(got)/2 {
+						t.Errorf("only %d of %d files kept their line endings", kept, len(got))
+					}
+				}
 				sameFiles(t, got, want)
 				passesVerify(t)
 			})

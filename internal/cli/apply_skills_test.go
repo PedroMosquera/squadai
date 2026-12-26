@@ -223,7 +223,7 @@ func TestApplySkills_MigrationRemovesStaleCopiesSquadaiCreated(t *testing.T) {
 	project, _, _ := applySkillsProject(t, func(project string) {
 		for rel, text := range map[string]string{
 			".pi/skills/shared/testing/SKILL.md":     stale,
-			".opencode/skills/testing/SKILL.md":      stale,
+			".opencode/skills/testing/SKILL.md":      strings.ReplaceAll(stale, "\n", "\r\n"),
 			".pi/skills/shared/house-style/SKILL.md": "---\ndescription: House style\n---\n\n" + houseStyleSkill,
 			editedCopy:                               edited,
 		} {

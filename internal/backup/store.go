@@ -242,11 +242,14 @@ func restoreFile(backupDir, project string, snap FileSnapshot) error {
 	if err != nil {
 		return fmt.Errorf("read backup: %w", err)
 	}
-	if snap.Mode != 0 {
-		return fileutil.RestoreFile(project, snap.Path, data, snap.Mode)
+	mode := snap.Mode
+	if mode == 0 {
+		mode = 0o644
+		if info, err := os.Stat(snap.Path); err == nil {
+			mode = info.Mode().Perm()
+		}
 	}
-	_, err = fileutil.WriteAtomic(project, snap.Path, data, 0644)
-	return err
+	return fileutil.RestoreFile(project, snap.Path, data, mode)
 }
 
 // writeManifest persists a manifest to disk.

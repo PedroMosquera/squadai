@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
@@ -67,7 +69,8 @@ func collectPreviewEntries(
 	homeDir, projectDir string,
 ) ([]domain.PreviewEntry, error) {
 	var out []domain.PreviewEntry
-	for _, inst := range installers {
+	for _, id := range slices.Sorted(maps.Keys(installers)) {
+		inst := installers[id]
 		pv, ok := inst.(domain.Previewer)
 		if !ok {
 			continue

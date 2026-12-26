@@ -171,7 +171,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 	targetPath := filepath.Join(workflowsDir, filename)
 	checkName := fmt.Sprintf("workflow-%s", filename)
 
-	data, err := os.ReadFile(targetPath)
+	data, err := fileutil.ReadText(targetPath)
 	if err != nil {
 		return []domain.VerifyResult{{
 			Check:     checkName + "-exists",

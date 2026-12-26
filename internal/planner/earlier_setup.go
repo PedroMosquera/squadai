@@ -2,7 +2,6 @@ package planner
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -105,7 +104,7 @@ func (w *wholeFiles) rolesWithoutRecord() map[string]string {
 		if component == "" || fileutil.LeadsOutside(w.projectDir, path) {
 			continue
 		}
-		data, err := os.ReadFile(path)
+		data, err := fileutil.ReadText(path)
 		if err != nil {
 			continue
 		}

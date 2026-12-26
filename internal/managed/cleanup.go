@@ -64,7 +64,7 @@ func InspectStaleParts(projectRoot, path string, parts ...string) (stale StaleCo
 }
 
 func inspectStale(projectRoot, path string, only, keep []string) (stale StaleContent, exists bool, err error) {
-	data, err := os.ReadFile(path)
+	data, err := fileutil.ReadText(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return StaleContent{}, false, nil

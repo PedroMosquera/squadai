@@ -109,7 +109,7 @@ func normalizeJSON(v any) (any, error) {
 // readFileOrEmpty returns the file's bytes or an empty slice if the file
 // does not exist. Non-ENOENT errors are propagated.
 func readFileOrEmpty(path string) ([]byte, error) {
-	data, err := os.ReadFile(path)
+	data, err := fileutil.ReadText(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil

@@ -3,7 +3,6 @@ package rules
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -229,7 +228,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 
 	var results []domain.VerifyResult
 
-	data, err := os.ReadFile(targetPath)
+	data, err := fileutil.ReadText(targetPath)
 	if err != nil {
 		results = append(results, domain.VerifyResult{
 			Check:   "rules-file-exists",
@@ -327,7 +326,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 func resolveContent(cfg domain.RulesConfig, projectDir string) (string, error) {
 	// Inline content takes precedence.
 	if cfg.TeamStandards != "" {
-		return cfg.TeamStandards, nil
+		return strings.TrimRight(cfg.TeamStandards, "\n"), nil
 	}
 
 	// File reference: relative to .squadai/ in projectDir.
@@ -339,7 +338,7 @@ func resolveContent(cfg domain.RulesConfig, projectDir string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("read team standards file: %w", err)
 		}
-		return string(data), nil
+		return strings.TrimRight(string(data), "\n"), nil
 	}
 
 	return "", nil

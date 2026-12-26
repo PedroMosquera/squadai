@@ -104,6 +104,23 @@ func ReadManagedKeys(projectRoot, configFile string) ([]string, error) {
 	return out, nil
 }
 
+// ReadKeysInUse is ReadManagedKeys without the keys under which SquadAI has
+// nothing any more, which the file may lack.
+func ReadKeysInUse(projectRoot, configFile string) ([]string, error) {
+	mu.Lock()
+	defer mu.Unlock()
+
+	doc, _, key, err := loadFor(projectRoot, configFile)
+	if err != nil {
+		return nil, err
+	}
+	entry := doc.ManagedFiles[key]
+	return slices.DeleteFunc(slices.Clone(entry.ManagedKeys), func(k string) bool {
+		names, tracked := entry.ManagedEntries[k]
+		return tracked && len(names) == 0 && len(entry.ManagedPaths[k]) == 0 && !slices.Contains(entry.WholeKeys, k)
+	}), nil
+}
+
 // WriteManagedKeys atomically updates (or creates) the sidecar file so that the
 // entry for configFile contains exactly keys (sorted).
 func WriteManagedKeys(projectRoot, configFile string, keys []string) error {

@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 )
 
 const (
@@ -473,5 +475,27 @@ func TestRelease_LeavesWhatOtherProjectsNeed(t *testing.T) {
 	}
 	if p := apply(t, path, b, one("context7", context7)); !strings.Contains(p.Next, "context7") || strings.Contains(p.Next, "mcp_servers.squadai") {
 		t.Errorf("got:\n%s", p.Next)
+	}
+}
+
+func TestPlanFor_AFileWithWindowsLineEndingsIsUpToDateAfterAnApply(t *testing.T) {
+	path := home(t, "model = \"gpt-5\"\r\n\r\n[mcp_servers.mine]\r\ncommand = \"mine\"\r\n")
+	dir := project(t)
+	p, err := PlanFor(path, dir, one("context7", context7))
+	if err != nil || p.Problem != nil {
+		t.Fatal(err, p.Problem)
+	}
+	if _, err := fileutil.WriteAtomic("", path, []byte(p.Next), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Record(); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if text := string(data); strings.Count(text, "\n") != strings.Count(text, "\r\n") || !strings.Contains(text, "context7-mcp") {
+		t.Errorf("the file has both kinds of line endings, or no server:\n%q", text)
+	}
+	if again, err := PlanFor(path, dir, one("context7", context7)); err != nil || again.Problem != nil || again.Next != again.Now || !again.OnRecord() {
+		t.Errorf("a second apply changes something: %v, %v\n%q\n%q", err, again.Problem, again.Now, again.Next)
 	}
 }
