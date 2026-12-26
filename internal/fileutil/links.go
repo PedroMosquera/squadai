@@ -206,6 +206,20 @@ func Target(projectDir, path string) (string, error) {
 	return realPath(path)
 }
 
+// Follow returns where path, which need not exist, leads when all links are
+// followed. Inside the project the result is relative to it.
+func Follow(projectDir, path string) (string, error) {
+	target, err := realPath(path)
+	if err != nil || projectDir == "" {
+		return target, err
+	}
+	root, err := realPath(projectDir)
+	if err != nil || target != root && !inside(root, target) {
+		return target, err
+	}
+	return filepath.Rel(root, target)
+}
+
 // realPath is filepath.EvalSymlinks for a path that need not exist: what is
 // missing stays as it is, also behind a link.
 func realPath(path string) (string, error) {

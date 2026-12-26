@@ -2,6 +2,7 @@ package backup
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -725,6 +726,9 @@ func TestRestore_OfABackupThatNamesNoProjectFollowsNoLink(t *testing.T) {
 				t.Fatal(err)
 			}
 			m.Project = ""
+			for i := range m.AffectedFiles {
+				m.AffectedFiles[i].Folder = ""
+			}
 			if err := store.writeManifest(m.ID, m); err != nil {
 				t.Fatal(err)
 			}
@@ -801,5 +805,128 @@ func TestRestore_LeavesTheFileBehindALinkThatIsNewer(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestRestore_LeavesFilesThatALaterLinkLeadsTo(t *testing.T) {
+	link := func(t *testing.T, to, path string) {
+		t.Helper()
+		if err := os.RemoveAll(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(to, path); err != nil {
+			t.Skipf("no symbolic links here: %v", err)
+		}
+	}
+	for name, tt := range map[string]struct {
+		path          string
+		before, after func(t *testing.T, dir string)
+		refused       bool
+	}{
+		"second link of a chain moved": {
+			path: "CLAUDE.md",
+			before: func(t *testing.T, dir string) {
+				link(t, "old.md", filepath.Join(dir, "docs", "middle.md"))
+				link(t, "docs/middle.md", filepath.Join(dir, "CLAUDE.md"))
+			},
+			after: func(t *testing.T, dir string) { link(t, "mine.md", filepath.Join(dir, "docs", "middle.md")) },
+		},
+		"file behind the link became a link": {
+			path:   "CLAUDE.md",
+			before: func(t *testing.T, dir string) { link(t, "docs/old.md", filepath.Join(dir, "CLAUDE.md")) },
+			after:  func(t *testing.T, dir string) { link(t, "mine.md", filepath.Join(dir, "docs", "old.md")) },
+		},
+		"folder became a link": {
+			path: "old/mine.md",
+			before: func(t *testing.T, dir string) {
+				if err := os.Mkdir(filepath.Join(dir, "old"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "old", "mine.md"), []byte("old"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			},
+			after:   func(t *testing.T, dir string) { link(t, "docs", filepath.Join(dir, "old")) },
+			refused: true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path, mine := filepath.Join(dir, filepath.FromSlash(tt.path)), filepath.Join(dir, "docs", "mine.md")
+			if err := os.Mkdir(filepath.Dir(mine), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for file, body := range map[string]string{mine: "mine", filepath.Join(dir, "docs", "old.md"): "old"} {
+				if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tt.before(t, dir)
+			store := NewStore(t.TempDir())
+			m, err := store.SnapshotFiles(dir, []string{path}, "apply")
+			if err != nil {
+				t.Fatal(err)
+			}
+			tt.after(t, dir)
+			if err := store.Restore(m.ID); (err != nil) != tt.refused {
+				t.Errorf("restore: %v, want it refused: %v", err, tt.refused)
+			}
+			if body, err := os.ReadFile(mine); err != nil || string(body) != "mine" {
+				t.Errorf("the file of the user holds %q, %v", body, err)
+			}
+			if body, err := os.ReadFile(path); !tt.refused && (err != nil || string(body) != "old") {
+				t.Errorf("the restored file holds %q, %v", body, err)
+			}
+		})
+	}
+}
+
+func TestRestore_KeepsTheLinkWhenTheBackupIsDamaged(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "CLAUDE.md")
+	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	m, err := NewStore(base).SnapshotFiles(dir, []string{path}, "apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.Remove(filepath.Join(base, m.ID, m.AffectedFiles[0].BackupFile)), os.Remove(path)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("AGENTS.md", path); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	if err := NewStore(base).Restore(m.ID); err == nil {
+		t.Error("a backup without the file must fail")
+	}
+	if to, _ := os.Readlink(path); to != "AGENTS.md" {
+		t.Errorf("the link leads to %q", to)
+	}
+}
+
+func TestRestore_OfAProjectThatMovedAndLeftALinkBehind(t *testing.T) {
+	old, moved := filepath.Join(t.TempDir(), "app"), filepath.Join(t.TempDir(), "app")
+	path := filepath.Join(old, "docs", "AGENTS.md")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte("old"), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	store := NewStore(t.TempDir())
+	m, err := store.SnapshotFiles(old, []string{path}, "apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.WriteFile(path, []byte("new"), 0o644), os.Rename(old, moved)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, old); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	if err := store.Restore(m.ID); err != nil {
+		t.Error(err)
+	}
+	if body, err := os.ReadFile(filepath.Join(moved, "docs", "AGENTS.md")); err != nil || string(body) != "old" {
+		t.Errorf("the restored file holds %q, %v", body, err)
 	}
 }

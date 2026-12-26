@@ -550,7 +550,8 @@ squadai restore <backup-id> [--dry-run] [--json]
 Behavior:
 - Files that existed before the backup are restored to their original content
 - Files that were created during the backed-up operation are removed
-- A link you made since the backup goes too, because the backup is of the file that was there before. The file behind the link stays as it is
+- A link you made or changed since the backup goes too, because the backup is of the file that was there before. The file behind the link stays as it is
+- When a folder has become a link since the backup, or leads elsewhere, the files in it stay as they are. The command names them and exits with 1
 
 **Dry run:**
 

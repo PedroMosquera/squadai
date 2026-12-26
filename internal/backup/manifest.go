@@ -30,8 +30,10 @@ type FileSnapshot struct {
 	BackupFile     string `json:"backup_file"` // relative path within backup dir (e.g., "files/0")
 	// Mode is 0 when unknown, as in backups of older versions.
 	Mode os.FileMode `json:"mode,omitempty"`
-	// Link is where Path led when it was a symbolic link.
-	Link string `json:"link,omitempty"`
+	// Folder is where the folder of Path was, links followed, and Target where Path
+	// led when it was a link. Backups of older versions have neither.
+	Folder string `json:"folder,omitempty"`
+	Target string `json:"target,omitempty"`
 }
 
 // project returns the project whose files are in the backup. Older versions did

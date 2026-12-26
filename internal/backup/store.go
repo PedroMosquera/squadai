@@ -72,7 +72,13 @@ func (s *Store) SnapshotFiles(projectDir string, paths []string, command string)
 			Path:       path,
 			BackupFile: fmt.Sprintf("files/%d", i),
 		}
-		snap.Link, _ = os.Readlink(path)
+		if snap.Folder, err = fileutil.Follow(projectDir, filepath.Dir(path)); err == nil && isLink(path) {
+			snap.Target, err = fileutil.Follow(projectDir, path)
+		}
+		if err != nil {
+			os.RemoveAll(backupDir)
+			return nil, err
+		}
 
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -236,21 +242,36 @@ func restoreFile(backupDir, project string, snap FileSnapshot) error {
 			return fmt.Errorf("%s stays as it is: it is a link, and this backup does not say which project it is from", link)
 		}
 	}
-	if link, err := os.Readlink(snap.Path); err == nil && link != snap.Link {
-		// The file behind a newer link is not the one in the backup.
+	folder, err := fileutil.Follow(project, filepath.Dir(snap.Path))
+	if err != nil {
+		return err
+	}
+	if snap.Folder != "" && folder != snap.Folder {
+		return fmt.Errorf("it stays as it is: its folder is %s now and was %s when the backup was made", folder, snap.Folder)
+	}
+	var data []byte
+	if snap.ExistedBefore {
+		if data, err = os.ReadFile(filepath.Join(backupDir, snap.BackupFile)); err != nil {
+			return fmt.Errorf("read backup: %w", err)
+		}
+	}
+	if isLink(snap.Path) {
 		if _, err := fileutil.Target(project, snap.Path); err != nil {
 			return err
 		}
-		if err := os.Remove(snap.Path); err != nil {
+		target, err := fileutil.Follow(project, snap.Path)
+		if err != nil {
 			return err
+		}
+		// The file behind a newer link is not the one in the backup.
+		if target != snap.Target {
+			if err := os.Remove(snap.Path); err != nil {
+				return err
+			}
 		}
 	}
 	if !snap.ExistedBefore {
 		return fileutil.Remove(project, snap.Path)
-	}
-	data, err := os.ReadFile(filepath.Join(backupDir, snap.BackupFile))
-	if err != nil {
-		return fmt.Errorf("read backup: %w", err)
 	}
 	mode := snap.Mode
 	if mode == 0 {
@@ -260,6 +281,11 @@ func restoreFile(backupDir, project string, snap FileSnapshot) error {
 		}
 	}
 	return fileutil.RestoreFile(project, snap.Path, data, mode)
+}
+
+func isLink(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode()&os.ModeSymlink != 0
 }
 
 // writeManifest persists a manifest to disk.

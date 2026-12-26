@@ -212,7 +212,9 @@ func makeOldBackup(t *testing.T, manifest string, record bool) {
 	var kept []any
 	for _, f := range doc["affected_files"].([]any) {
 		file := f.(map[string]any)
-		delete(file, "mode")
+		for _, field := range []string{"mode", "folder", "target"} {
+			delete(file, field)
+		}
 		if record || filepath.Base(filepath.Dir(file["path"].(string))) != ".squadai" {
 			kept = append(kept, file)
 		}
