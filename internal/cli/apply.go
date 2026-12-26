@@ -298,6 +298,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		for _, a := range actions {
 			fmt.Fprintf(stdout, "  %-8s %s\n", a.Action, a.Description)
 		}
+		writeServerNotes(stdout, p)
 		return nil
 	}
 
@@ -482,11 +483,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	if note := claudePluginInstallNote(p.ComponentInstallers()); note != "" {
 		fmt.Fprintln(stdout, note)
 	}
-	if servers, ok := p.ComponentInstallers()[domain.ComponentMCP].(*mcp.Installer); ok {
-		for _, note := range servers.Notes() {
-			fmt.Fprintln(stdout, "Note: "+note)
-		}
-	}
+	writeServerNotes(stdout, p)
 
 	// Repeats on every apply until hooks are installed. Detection errors are
 	// swallowed so the nudge never fails apply or shows outside a git repo.
@@ -500,6 +497,14 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	}
 
 	return nil
+}
+
+func writeServerNotes(stdout io.Writer, p *planner.Planner) {
+	if servers, ok := p.ComponentInstallers()[domain.ComponentMCP].(*mcp.Installer); ok {
+		for _, note := range servers.Notes() {
+			fmt.Fprintln(stdout, "Note: "+note)
+		}
+	}
 }
 
 // keptNote names the files that the setup no longer uses and why they stay, or

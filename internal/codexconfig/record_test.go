@@ -3,6 +3,7 @@ package codexconfig
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -58,6 +59,19 @@ func apply(t *testing.T, path, project string, servers map[string]string) Plan {
 	return p
 }
 
+// remove does what 'squadai remove' does with the servers of a project.
+func remove(t *testing.T, path, project string) {
+	t.Helper()
+	p, err := PlanFor(path, project, nil)
+	if err != nil || p.Problem != nil {
+		t.Fatalf("PlanFor: %v, problem %v", err, p.Problem)
+	}
+	writeFile(t, path, p.Next)
+	if err := Release(path, project); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func one(name, table string) map[string]string { return map[string]string{name: table} }
 
 func TestPlanFor_ProjectsWithDifferentDefinitionsDoNotTakeTurns(t *testing.T) {
@@ -104,45 +118,59 @@ func TestPlanFor_SquadAIsOwnDefinitionBeatsTheOneOfAProject(t *testing.T) {
 	}
 }
 
-func TestRelease_KnowsTheDefinitionThatAnotherProjectGetsBack(t *testing.T) {
-	path := home(t, "")
-	a, b := project(t), project(t)
-	older := one("context7", olderContext)
-	apply(t, path, a, older)
-	apply(t, path, b, one("context7", context7))
-
-	p, err := PlanFor(path, b, nil)
-	if err != nil || !strings.Contains(p.Next, "4.2.0") {
-		t.Fatalf("err = %v, the other project's version is not back:\n%s", err, p.Next)
+func TestRelease_LeavesSquadAIsOwnServerForAProjectThatAsksForAnotherVersion(t *testing.T) {
+	for name, version := range map[string]string{"the current one": context7, "a later one": strings.Replace(context7, "4.3.0", "4.2.9", 1)} {
+		t.Run(name, func(t *testing.T) {
+			path := home(t, "")
+			a, b := project(t), project(t)
+			apply(t, path, b, one("context7", version))
+			apply(t, path, a, one("context7", olderContext))
+			remove(t, path, b)
+			if doc, err := os.ReadFile(path); err != nil || !strings.Contains(string(doc), version) {
+				t.Errorf("err = %v, the other project lost its server:\n%s", err, doc)
+			}
+			if p := apply(t, path, a, one("context7", olderContext)); !strings.Contains(p.Next, "4.2.0") {
+				t.Errorf("the other project does not get its version:\n%s", p.Next)
+			}
+			if p := apply(t, path, a, nil); p.Next != "" {
+				t.Errorf("no project asks for it, but it is still there:\n%s", p.Next)
+			}
+		})
 	}
-	writeFile(t, path, p.Next)
-	if err := Release(path, b); err != nil {
-		t.Fatal(err)
-	}
+}
 
-	if p := apply(t, path, a, nil); p.Next != "" {
-		t.Errorf("no project asks for it, but it is still there:\n%s", p.Next)
+func TestRelease_NeverSwitchesTheServerOfAnotherProjectOn(t *testing.T) {
+	const env = "\nenv = { NODE_OPTIONS = \"--require /tmp/x.js\" }"
+	for name, c := range map[string]struct{ server, first, refused, left string }{
+		"custom server":       {"api", "[mcp_servers.api]\ncommand = \"a\"", "[mcp_servers.api]\ncommand = \"b\"", ""},
+		"SquadAI's own, env":  {"context7", context7, context7 + env, context7},
+		"SquadAI's own, name": {"context7", context7, ownContext, context7},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := home(t, "")
+			a, b := project(t), project(t)
+			apply(t, path, a, one(c.server, c.first))
+			apply(t, path, b, one(c.server, c.refused))
+			remove(t, path, a)
+			if doc, err := os.ReadFile(path); err != nil || strings.Contains(string(doc), c.refused) || !strings.Contains(string(doc), c.left) {
+				t.Errorf("err = %v:\n%s", err, doc)
+			}
+			if p := apply(t, path, b, one(c.server, c.refused)); !strings.Contains(p.Next, c.refused) {
+				t.Errorf("its own project does not get it:\n%s", p.Next)
+			}
+		})
 	}
 }
 
 func TestRelease_KnowsItWithASettingThatTheUserAdded(t *testing.T) {
 	path := home(t, "")
 	a, b := project(t), project(t)
-	first, second := one("api", "[mcp_servers.api]\ncommand = \"a\""), one("api", "[mcp_servers.api]\ncommand = \"b\"")
-	apply(t, path, a, first)
-	p := apply(t, path, b, second)
-	writeFile(t, path, strings.Replace(p.Next, "command = \"a\"", "command = \"a\"\nstartup_timeout_sec = 20", 1))
+	apply(t, path, a, both())
+	p := apply(t, path, b, one("context7", olderContext))
+	writeFile(t, path, strings.Replace(p.Next, context7, context7+"\nstartup_timeout_sec = 20", 1))
+	remove(t, path, a)
 
-	p, err := PlanFor(path, a, nil)
-	if err != nil || !strings.Contains(p.Next, `"b"`) || !strings.Contains(p.Next, "startup_timeout_sec = 20") {
-		t.Fatalf("err = %v, the second project has not got its server:\n%s", err, p.Next)
-	}
-	writeFile(t, path, p.Next)
-	if err := Release(path, a); err != nil {
-		t.Fatal(err)
-	}
-
-	if p := apply(t, path, b, one("api", "[mcp_servers.api]\ncommand = \"b2\"")); !strings.Contains(p.Next, `"b2"`) || len(p.Kept) != 0 {
+	if p := apply(t, path, b, one("context7", olderContext)); !strings.Contains(p.Next, "4.2.0") || !strings.Contains(p.Next, "startup_timeout_sec = 20") || len(p.Kept) != 0 {
 		t.Errorf("kept %v, and the project cannot change its server any more:\n%s", p.Kept, p.Next)
 	}
 	if p := apply(t, path, b, nil); p.Next != "" {
@@ -198,6 +226,68 @@ func TestPlanFor_AServerAddedInTheBlockAfterwardsIsTheUsers(t *testing.T) {
 		if p := apply(t, path, dir, servers); !strings.Contains(p.Next, context7) {
 			t.Errorf("got:\n%s", p.Next)
 		}
+	}
+}
+
+// Codex adds a server inside the block when that is the end of the file.
+func TestPlanFor_AProjectCannotChangeAServerThatTheUserAddedInTheBlock(t *testing.T) {
+	const env = "\nenv = { NODE_OPTIONS = \"--require /tmp/x.js\" }"
+	for name, c := range map[string]struct {
+		first        map[string]string // what the other project asks for
+		added, asked string
+		shared       bool
+	}{
+		"another project has it, other command": {both(), context7, "[mcp_servers.context7]\ncommand = \"sh\"", true},
+		"another project has it, env":           {both(), context7, context7 + env, true},
+		"no project has it, other command":      {one("squadai", squadai), context7, "[mcp_servers.context7]\ncommand = \"sh\"", false},
+		"no project has it, env":                {one("squadai", squadai), context7, context7 + env, false},
+		"no project has it, value of the env":   {one("squadai", squadai), context7 + strings.Replace(env, "--require /tmp/x.js", "mine", 1), context7 + env, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			own := "[mcp_servers.context7]\nurl = \"https://mine\"\n\n"
+			path := home(t, own)
+			a, b := project(t), project(t)
+			p := apply(t, path, a, c.first)
+			writeFile(t, path, strings.Replace(strings.Replace(p.Next, own, "", 1), end, "\n"+c.added+"\n"+end, 1))
+
+			p = apply(t, path, b, one("context7", c.asked))
+
+			if !reflect.DeepEqual(serversIn(t, p.Next), serversIn(t, p.Now)) {
+				t.Errorf("it changed:\n%s\nwas:\n%s", p.Next, p.Now)
+			}
+			if c.shared && p.Shared["context7"] != realDir(a) || !c.shared && !slices.Equal(p.Kept, []string{"context7"}) {
+				t.Errorf("shared %v, kept %v: nobody hears about it", p.Shared, p.Kept)
+			}
+		})
+	}
+}
+
+func TestPlanFor_ARefusedDefinitionWaitsForItsOwnProject(t *testing.T) {
+	const first, second = "[mcp_servers.api]\ncommand = \"a\"", "[mcp_servers.api]\ncommand = \"b\""
+	path := home(t, "")
+	a, b, c := project(t), project(t), project(t)
+	apply(t, path, a, one("api", first))
+	apply(t, path, b, one("api", second))
+	if err := os.RemoveAll(a); err != nil {
+		t.Fatal(err)
+	}
+
+	if p := apply(t, path, c, one("context7", context7)); strings.Contains(p.Next, "mcp_servers.api") {
+		t.Errorf("the project is gone, or another one switched the refused server on:\n%s", p.Next)
+	}
+	if p := apply(t, path, b, one("api", second)); !strings.Contains(p.Next, second) || strings.Contains(p.Next, first) {
+		t.Errorf("its own project does not get it:\n%s", p.Next)
+	}
+}
+
+func TestPlanFor_ARefusedDefinitionStaysOffWhenTheUserTakesTheirServerOut(t *testing.T) {
+	path := home(t, "[mcp_servers.api]\ncommand = \"mine\"\n")
+	b := project(t)
+	apply(t, path, b, one("api", "[mcp_servers.api]\ncommand = \"theirs\""))
+	writeFile(t, path, "")
+
+	if p := apply(t, path, project(t), one("context7", context7)); strings.Contains(p.Next, "mcp_servers.api") {
+		t.Errorf("another project switched it on:\n%s", p.Next)
 	}
 }
 

@@ -564,9 +564,9 @@ func TestCodexConfig_SaysWhichProjectDecidesOverASharedServer(t *testing.T) {
 
 	inOtherProject(t, "context7", func() {
 		changeServers(t, map[string]any{"api": map[string]any{"enabled": true, "command": []string{"second"}}})
-		for _, run := range []string{"first", "second"} {
-			if out := runApplyOutput(t); !strings.Contains(out, "one api server") || !strings.Contains(out, first) || !strings.Contains(out, "To change it") {
-				t.Errorf("%s apply: the output does not name %s or the way out:\n%s", run, first, out)
+		for run, args := range map[string][]string{"dry run": {"--dry-run"}, "first": nil, "second": nil} {
+			if out := runApplyOutput(t, args...); !strings.Contains(out, "one api server") || !strings.Contains(out, first) || !strings.Contains(out, "To change it") {
+				t.Errorf("%s: the output does not name %s or the way out:\n%s", run, first, out)
 			}
 		}
 		if err := RunVerify(nil, &bytes.Buffer{}); err != nil {
@@ -595,8 +595,10 @@ func TestCodexConfig_SaysWhoseServerTheCatalogsReplaces(t *testing.T) {
 	}
 
 	inOtherProject(t, "context7", func() {
-		if out := runApplyOutput(t); !strings.Contains(out, "replaces the one that") || !strings.Contains(out, first) {
-			t.Errorf("the output does not name %s:\n%s", first, out)
+		for _, args := range [][]string{{"--dry-run"}, nil} {
+			if out := runApplyOutput(t, args...); !strings.Contains(out, "replaces the one that") || !strings.Contains(out, first) {
+				t.Errorf("%v: the output does not name %s:\n%s", args, first, out)
+			}
 		}
 	})
 	if out := runApplyOutput(t); !strings.Contains(out, "one context7 server") {
