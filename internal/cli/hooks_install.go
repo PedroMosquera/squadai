@@ -386,7 +386,7 @@ type skippedHook struct {
 // to leave out. It returns an error when those are all of them.
 func RunInstallHooks(args []string, stdout io.Writer) error {
 	jsonOut := false
-	for _, arg := range args {
+	for _, arg := range withoutEmpty(args) {
 		switch arg {
 		case "--json":
 			jsonOut = true

@@ -194,7 +194,7 @@ func RunBackupPrune(args []string, stdout io.Writer) error {
 // RunBackupCreate creates a manual backup snapshot of all managed files.
 func RunBackupCreate(args []string, stdout io.Writer) error {
 	jsonOut := false
-	for _, arg := range args {
+	for _, arg := range withoutEmpty(args) {
 		switch arg {
 		case "--json":
 			jsonOut = true

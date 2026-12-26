@@ -25,7 +25,7 @@ func RunVerify(args []string, stdout io.Writer) error {
 	jsonOut := false
 	strict := false
 	ci := false
-	for _, arg := range args {
+	for _, arg := range withoutEmpty(args) {
 		switch arg {
 		case "--json":
 			jsonOut = true

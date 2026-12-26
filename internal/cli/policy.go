@@ -23,7 +23,7 @@ type validatePolicyResult struct {
 // RunValidatePolicy validates .squadai/policy.json in the current directory.
 func RunValidatePolicy(args []string, stdout io.Writer) error {
 	jsonOut := false
-	for _, arg := range args {
+	for _, arg := range withoutEmpty(args) {
 		switch arg {
 		case "--json":
 			jsonOut = true

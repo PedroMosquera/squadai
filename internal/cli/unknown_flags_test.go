@@ -3,6 +3,8 @@ package cli
 import (
 	"io"
 	"maps"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -65,6 +67,50 @@ func TestFlags_TakeTheirValueAlsoAfterASpace(t *testing.T) {
 	for _, args := range [][]string{{"--methodology"}, {"--methodology", "--json"}} {
 		if err := RunInit(args, io.Discard); err == nil || !strings.Contains(err.Error(), `unknown flag "--methodology"`) {
 			t.Errorf("init %q: want the flag without a value refused, got %v", args, err)
+		}
+	}
+}
+
+// An unset variable in a script leaves an empty argument behind.
+func TestEmptyArgument_StopsOnlyACommandThatDeletes(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not available")
+	}
+	project := setupHooksProject(t, nil)
+	if err := os.Symlink(git, filepath.Join(os.Getenv("PATH"), "git")); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	initGitRepo(t, project)
+	writeUserFile(t, filepath.Join(project, ".squadai", "policy.json"), `{"version":1,"mode":"team"}`)
+	for name, run := range map[string]func() error{
+		"apply":           func() error { return RunApply([]string{"--no-review", ""}, io.Discard) },
+		"plan":            func() error { return RunPlan([]string{""}, io.Discard) },
+		"verify":          func() error { return RunVerify([]string{"--ci", ""}, io.Discard) },
+		"install-hooks":   func() error { return RunInstallHooks([]string{""}, io.Discard) },
+		"backup create":   func() error { return RunBackupCreate([]string{""}, io.Discard) },
+		"validate-policy": func() error { return RunValidatePolicy([]string{""}, io.Discard) },
+	} {
+		if name != "apply" {
+			mustRun(t, runApply, "--no-review")
+		}
+		if err := run(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	before := treeOf(t, project)
+	for name, run := range map[string]func() error{
+		"remove --force":         func() error { return RunRemove([]string{"--force", ""}, io.Discard) },
+		"remove --force --agent": func() error { return RunRemove([]string{"--force", "--agent", ""}, io.Discard) },
+		"remove --agent=":        func() error { return RunRemove([]string{"--force", "--agent="}, io.Discard) },
+		"memory gc":              func() error { return RunMemoryGC([]string{""}) },
+		"backup prune":           func() error { return RunBackupPrune([]string{""}, io.Discard) },
+	} {
+		if err := run(); err == nil {
+			t.Errorf("%s: want the empty argument refused", name)
+		}
+		if !maps.Equal(treeOf(t, project), before) {
+			t.Fatalf("%s changed the project", name)
 		}
 	}
 }

@@ -35,7 +35,7 @@ func RunPlan(args []string, stdout io.Writer) error {
 	dryRun := false
 	jsonOut := false
 	verbose := false
-	for _, arg := range args {
+	for _, arg := range withoutEmpty(args) {
 		switch arg {
 		case "--dry-run":
 			dryRun = true
@@ -160,7 +160,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	flagProfile := ""
 	var explicitAgents []string
 	var modelOverrides []string // raw "role=tier" pairs from --model flag
-	for _, arg := range joinFlagValues(args, "--max-tokens", "--fit-model", "--profile", "--agent", "-a", "--model") {
+	for _, arg := range joinFlagValues(withoutEmpty(args), "--max-tokens", "--fit-model", "--profile", "--agent", "-a", "--model") {
 		switch {
 		case arg == "--dry-run":
 			dryRun = true
