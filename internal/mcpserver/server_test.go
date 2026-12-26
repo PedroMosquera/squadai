@@ -185,6 +185,20 @@ func TestServer_UnknownMethod(t *testing.T) {
 
 // TestSquadInitStatusTool verifies that the squad_init_status MCP tool is
 // registered and returns a valid JSON object with a "status" field.
+func TestServer_AnswersPingAndNoNotification(t *testing.T) {
+	in := `{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}
+{"jsonrpc":"2.0","id":7,"method":"ping"}
+`
+	var out bytes.Buffer
+	if err := newTestServer().Serve(strings.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := out.String(), `{"jsonrpc":"2.0","id":7,"result":{}}`+"\n"; got != want {
+		t.Errorf("got\n%swant\n%s", got, want)
+	}
+}
+
 func TestSquadInitStatusTool(t *testing.T) {
 	s := newTestServer()
 

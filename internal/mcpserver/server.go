@@ -114,8 +114,10 @@ func (s *Server) Serve(r io.Reader, w io.Writer) error {
 			continue
 		}
 
-		resp := s.handle(req)
-		_ = enc.Encode(resp)
+		if len(req.ID) == 0 {
+			continue // a notification, which must not be answered
+		}
+		_ = enc.Encode(s.handle(req))
 	}
 
 	return scanner.Err()
@@ -132,9 +134,8 @@ func (s *Server) handle(req request) response {
 			ServerInfo:      serverInfo{Name: "squadai", Version: s.version},
 		}
 
-	case "initialized":
-		// Notification — no response ID needed.
-		return response{JSONRPC: "2.0"}
+	case "ping":
+		base.Result = struct{}{}
 
 	case "tools/list":
 		base.Result = map[string]any{"tools": s.defs}
