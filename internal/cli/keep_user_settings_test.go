@@ -518,6 +518,88 @@ func TestPermissions_ARuleForOneToolIsNoConsentForAnother(t *testing.T) {
 	}
 }
 
+func TestPermissions_ALaterAllowDoesNotLiftAnAskOfTheUser(t *testing.T) {
+	type rules = map[string]any
+	project := setUpTDD(t)
+	path := filepath.Join(project, "opencode.json")
+	writeUserFile(t, path, `{"permission": {"bash": {"*": "allow", "ls*": "ask", "cat *": "allow"}}}`)
+	declareForOpenCode(t, project, rules{"bash": rules{"*": "allow", "cat *": "allow"}})
+	mustRun(t, runApply, "--no-review")
+	declareForOpenCode(t, project, rules{"bash": rules{"*": "allow", "cat *": "allow", "ls prod*": "allow"}})
+	mustRun(t, runApply, "--no-review", "--overwrite-unmanaged")
+	if effects := openCodeEffects(t, path); !strings.Contains(effects, "bash ls prod: ask") {
+		t.Errorf("the ask of the user is lifted:\n%s", effects)
+	}
+	passesEveryVerify(t)
+}
+
+func TestPermissions_AsksWhenASectionThatGrowsLiftsADenyOfTheUser(t *testing.T) {
+	type rules = map[string]any
+	for _, effect := range []string{"allow", "ask"} {
+		t.Run(effect, func(t *testing.T) {
+			project := setUpTDD(t)
+			path := filepath.Join(project, "opencode.json")
+			declareForOpenCode(t, project, rules{"bash": rules{"git *": "allow"}, "shell": rules{"ls *": "allow"}})
+			mustRun(t, runApply, "--no-review")
+			editJSONRules(t, path, "zip*", "deny")
+			mustRun(t, runApply, "--no-review")
+			before := readFile(t, path)
+			declareForOpenCode(t, project, rules{"bash": rules{"git *": "allow"}, "shell": rules{"ls *": "allow", "zip *": effect}})
+			if err := runApply([]string{"--no-review"}, &bytes.Buffer{}); err == nil || readFile(t, path) != before {
+				t.Errorf("err = %v, want a stop because the deny of the user would lose:\n%s", err, readFile(t, path))
+			}
+			mustRun(t, runApply, "--no-review", "--overwrite-unmanaged")
+			mustRun(t, runApply, "--no-review")
+			passesEveryVerify(t)
+			if got := object(jsonObject(t, path), "permission"); object(got, "bash")["zip*"] != "deny" || object(got, "shell")["zip *"] != effect {
+				t.Errorf("after the consent the rules are %v", got)
+			}
+		})
+	}
+}
+
+func TestPermissions_AsksWhenARoleWouldLoseADenyOfTheUser(t *testing.T) {
+	type rules = map[string]any
+	project := setUpTDD(t)
+	path := filepath.Join(project, "opencode.json")
+	declare := func(shell rules) {
+		editProjectConfig(t, project, func(cfg map[string]any) {
+			object(cfg, "components")["settings"] = rules{"enabled": true}
+			object(object(cfg, "adapters"), "opencode")["settings"] = rules{"agent": rules{"build": rules{"permission": rules{"bash": rules{"git *": "allow"}, "shell": shell}}}}
+		})
+	}
+	declare(rules{"ls *": "allow"})
+	mustRun(t, runApply, "--no-review")
+	writeUserFile(t, path, strings.Replace(readFile(t, path), `"git *": "allow"`, `"git *": "allow", "zip*": "deny"`, 1))
+	mustRun(t, runApply, "--no-review")
+	before := readFile(t, path)
+	declare(rules{"ls *": "allow", "zip *": "allow"})
+	if err := runApply([]string{"--no-review"}, &bytes.Buffer{}); err == nil || readFile(t, path) != before {
+		t.Errorf("err = %v, want a stop because the deny of the user would lose:\n%s", err, readFile(t, path))
+	}
+	mustRun(t, runApply, "--no-review", "--overwrite-unmanaged")
+	mustRun(t, runApply, "--no-review")
+	passesEveryVerify(t)
+}
+
+func TestPermissions_ASectionThatWouldLoseAnAskIsNotPutFirst(t *testing.T) {
+	type rules = map[string]any
+	project := setUpTDD(t)
+	path := filepath.Join(project, "opencode.json")
+	declareForOpenCode(t, project, rules{"bash": rules{"ls*": "allow"}})
+	mustRun(t, runApply, "--no-review")
+	editJSONRules(t, path, "zip*", "deny")
+	declareForOpenCode(t, project, rules{"bash": rules{"ls*": "allow"}, "shell": "ask"})
+	if err := runApply([]string{"--no-review"}, &bytes.Buffer{}); err == nil {
+		t.Errorf("apply did not ask, although no order keeps both the declared ask and the deny of the user:\n%s", openCodeEffects(t, path))
+	}
+	mustRun(t, runApply, "--no-review", "--overwrite-unmanaged")
+	if effects := openCodeEffects(t, path); !strings.Contains(effects, "shell ls: ask") {
+		t.Errorf("the declared ask does not count:\n%s", effects)
+	}
+	passesEveryVerify(t)
+}
+
 // addRules adds rules to the OpenCode file at path. Sections and rules sort by name.
 func addRules(t *testing.T, path string, rules map[string]any) {
 	t.Helper()

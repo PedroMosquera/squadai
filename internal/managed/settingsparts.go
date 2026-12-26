@@ -64,6 +64,15 @@ func (m SettingsMerge) Shared(key string) any {
 	return valueOf(key, slices.Concat(found, older))
 }
 
+// Refuse leaves key as the file and the record have it. value is what it becomes
+// when the user agrees.
+func (m *SettingsMerge) Refuse(key string, value any) {
+	m.Conflicts[key] = value
+	delete(m.Values, key)
+	delete(m.records, key)
+	delete(m.Gone, key)
+}
+
 // MergeSettings merges the values that the setup declares into have, part by
 // part, and takes out those it no longer declares. What the user added stays.
 // So does a part that the user changed when its key is one of yielding, or when

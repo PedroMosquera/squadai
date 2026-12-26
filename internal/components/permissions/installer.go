@@ -945,24 +945,70 @@ func Overlap(a, b string) bool {
 
 // Weakens reports whether the rules under the name section, read after those
 // under other, let something through or ask about it that a deny of other that is
-// not in own forbids. It says no when the other way round a deny of rules would
+// not in own forbids. It says no when the other way round a rule of rules would
 // be the one to lose.
 func Weakens(section string, rules any, other string, otherRules, own any) bool {
 	if section == other || !coversSection(other, section) {
 		return false
 	}
 	flat := func(rules any) map[string]any { return openCodeSection(rules, &fileutil.KeyOrder{}) }
-	loses := func(denies, later, except map[string]any) bool {
-		for glob, effect := range denies {
+	loses := func(rules, later, except map[string]any, least int) bool {
+		for glob, effect := range rules {
+			strength := managed.RuleStrength(effect)
 			for pattern, weaker := range later {
-				if effect == "deny" && weaker != "deny" && except[glob] != "deny" && Overlap(glob, pattern) {
+				if strength >= least && managed.RuleStrength(weaker) < strength && managed.RuleStrength(except[glob]) < strength && Overlap(glob, pattern) {
 					return true
 				}
 			}
 		}
 		return false
 	}
-	return loses(flat(otherRules), flat(rules), flat(own)) && !loses(flat(rules), flat(otherRules), flat(otherRules))
+	return loses(flat(otherRules), flat(rules), flat(own), managed.RuleStrength("deny")) && !loses(flat(rules), flat(otherRules), flat(otherRules), 0)
+}
+
+// Lifts reports whether a rule of before that is in none of own gets a weaker
+// one behind it in after that was not there. OpenCode applies the last match.
+func Lifts(before any, order *fileutil.KeyOrder, after any, next *fileutil.KeyOrder, own []any) bool {
+	was, is := inOrder(before, order), inOrder(after, next)
+	for i, rule := range is {
+		at := slices.Index(was, rule)
+		isOwn := func(rules any) bool {
+			sections, _ := rules.(map[string]any)
+			return openCodeSection(sections[rule.section], &fileutil.KeyOrder{})[rule.glob] != nil
+		}
+		if at < 0 || slices.ContainsFunc(own, isOwn) {
+			continue
+		}
+		for _, later := range is[i+1:] {
+			if later.lifts(rule) && !slices.Contains(was[at+1:], later) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+type rule struct{ section, glob, effect string }
+
+func (r rule) lifts(other rule) bool {
+	return managed.RuleStrength(r.effect) < managed.RuleStrength(other.effect) && Overlap(r.glob, other.glob) &&
+		(coversSection(r.section, other.section) || coversSection(other.section, r.section))
+}
+
+// inOrder lists the rules of a permission value as OpenCode reads them.
+func inOrder(permission any, order *fileutil.KeyOrder) []rule {
+	var rules []rule
+	sections := openCodeSection(permission, order)
+	for _, name := range order.Keys() {
+		globs := order.Child(name)
+		section := openCodeSection(sections[name], globs)
+		for _, glob := range globs.Keys() {
+			if effect, isRule := section[glob].(string); isRule {
+				rules = append(rules, rule{name, glob, effect})
+			}
+		}
+	}
+	return rules
 }
 
 // overlaps reports whether some string matches both globs. b has no "?".

@@ -15,6 +15,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/adapters/vscode"
 	"github.com/PedroMosquera/squadai/internal/adapters/windsurf"
 	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
 )
 
@@ -579,5 +580,37 @@ func TestWeakens(t *testing.T) {
 		if got := Weakens(tt.section, tt.rules, "bash", tt.bash, tt.own); got != tt.want {
 			t.Errorf("%s: %v", name, got)
 		}
+	}
+}
+
+func TestLifts(t *testing.T) {
+	for name, tt := range map[string]struct {
+		before, after, own string
+		want               bool
+	}{
+		"weaker behind it":        {`{"bash":{"git *":"deny"}}`, `{"bash":{"git *":"deny","git log*":"allow"}}`, `{}`, true},
+		"weaker ahead of it":      {`{"bash":{"git *":"deny"}}`, `{"bash":{"git log*":"allow","git *":"deny"}}`, `{}`, false},
+		"under the other name":    {`{"bash":{"git *":"deny"}}`, `{"bash":{"git *":"deny"},"shell":"ask"}`, `{}`, true},
+		"a rule for every tool":   {`{"*":"ask"}`, `{"*":"ask","webfetch":"allow"}`, `{}`, true},
+		"another tool":            {`{"bash":"deny"}`, `{"bash":"deny","webfetch":"allow"}`, `{}`, false},
+		"other commands":          {`{"bash":{"git *":"deny"}}`, `{"bash":{"git *":"deny","ls":"allow"}}`, `{}`, false},
+		"a rule that is not mine": {`{"bash":{"git *":"deny"}}`, `{"bash":{"git *":"deny","git log*":"allow"}}`, `{"bash":{"git *":"deny"}}`, false},
+		"lost before":             {`{"bash":{"git *":"deny","git log*":"allow"}}`, `{"bash":{"git *":"deny","git log*":"allow","ls":"allow"}}`, `{}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			read := func(text string) (any, *fileutil.KeyOrder) {
+				doc, err := fileutil.DecodeJSONObject([]byte(text))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return doc, fileutil.ReadKeyOrder([]byte(text))
+			}
+			before, order := read(tt.before)
+			after, next := read(tt.after)
+			own, _ := read(tt.own)
+			if got := Lifts(before, order, after, next, []any{own}); got != tt.want {
+				t.Errorf("Lifts = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

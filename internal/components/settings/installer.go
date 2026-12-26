@@ -299,10 +299,50 @@ func (i *Installer) merge(agent domain.AgentID, projectDir, path string, policy 
 		}
 		m.doc["permission"], m.rules, m.parts.Gone = rules, next, map[string][][]string{"permission": gone}
 	}
+	if problem == nil && agent == domain.AgentOpenCode {
+		if err := m.keepWhatWouldLose(agent, projectDir, path, policy); err != nil {
+			return merge{}, err
+		}
+	}
 	for _, key := range slices.Sorted(maps.Keys(parts.Conflicts)) {
 		m.conflicts = append(m.conflicts, fileutil.MergeConflict{Key: key, UserValue: existing[key], IncomingValue: parts.Conflicts[key]})
 	}
 	return m, problem
+}
+
+// keepWhatWouldLose makes it a conflict when a rule that only the user has would
+// lose to a weaker one in another section, which no place in the file can prevent.
+func (m *merge) keepWhatWouldLose(agent domain.AgentID, projectDir, path string, policy domain.ApplyPolicy) error {
+	was, err := fileutil.ReadFileKeyOrder(projectDir, path)
+	if err != nil {
+		return err
+	}
+	order, err := m.order(agent, projectDir, path, m.doc)
+	if err != nil {
+		return err
+	}
+	for _, set := range managed.RuleSets(m.existing) {
+		key := set[0]
+		if m.parts.Conflicts[key] != nil || policy.AllowOverride(path, key) {
+			continue
+		}
+		before, next := was, order
+		for _, name := range set {
+			before, next = before.Child(name), next.Child(name)
+		}
+		var own []any
+		for _, rules := range []any{m.parts.Wrote(key), m.parts.Shared(key), treeOf(m.parts.Others[key])} {
+			own = append(own, valueAt(map[string]any{key: rules}, set))
+		}
+		if permissions.Lifts(valueAt(m.existing, set), before, valueAt(m.doc, set), next, own) {
+			m.parts.Refuse(key, m.doc[key])
+			m.doc[key] = m.existing[key]
+			if key == "permission" {
+				m.rules = nil
+			}
+		}
+	}
+	return nil
 }
 
 // render returns doc, one of m, as the content of the file at path.
@@ -339,8 +379,8 @@ func (m merge) order(agent domain.AgentID, projectDir, path string, doc map[stri
 // placeRules gives the rules that order lacks a place. OpenCode applies the last
 // one that matches: a rule of the setup goes after those it asks for that sort
 // before it, the general ones, and after each that it restricts, but ahead of a
-// deny that is not its own and that it is weaker than, and of each stricter one
-// of the setup that sorts after it.
+// deny that is not its own and that it is weaker than, of a stricter rule that
+// only the user has, and of each stricter one of the setup that sorts after it.
 func placeRules(order *fileutil.KeyOrder, rules, own, shared, overlay any) {
 	all, _ := rules.(map[string]any)
 	mine, _ := own.(map[string]any)
@@ -362,8 +402,11 @@ func placeRules(order *fileutil.KeyOrder, rules, own, shared, overlay any) {
 			if stricter >= 0 {
 				at = min(at, stricter)
 			}
+			_, isRule := all[name].(string)
 			theirs := slices.IndexFunc(keys, func(key string) bool {
-				return mine[key] == nil && all[key] == "deny" || permissions.Weakens(name, all[name], key, all[key], mine[key])
+				usersOnly := mine[key] == nil && both[key] == nil && asks[key] == nil
+				return mine[key] == nil && all[key] == "deny" || permissions.Weakens(name, all[name], key, all[key], mine[key]) ||
+					isRule && usersOnly && managed.RuleStrength(all[key]) > strength && permissions.Overlap(key, name)
 			})
 			if theirs >= 0 && all[name] != "deny" {
 				at = min(at, theirs)

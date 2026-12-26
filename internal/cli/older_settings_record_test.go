@@ -293,6 +293,29 @@ func TestOlderRecord_ARuleAddedToADeclaredOneCountsAsInANewProject(t *testing.T)
 	}
 }
 
+func TestOlderRecord_TheSetupCanAddAnAllowBelowItsOwnAsk(t *testing.T) {
+	type rules = map[string]any
+	for name, steps := range map[string][]rules{
+		"in one section": {{"bash": rules{"*": "ask"}}, {"bash": rules{"*": "ask", "ls*": "allow"}}, {"bash": rules{"*": "ask", "ls*": "allow", "rm x*": "allow"}}},
+		"for one tool":   {{"*": "ask"}, {"*": "ask", "webfetch": "allow"}},
+		"from a word":    {{"bash": "ask"}, {"bash": rules{"*": "ask", "ls*": "allow"}}},
+		"the other name": {{"bash": "ask"}, {"bash": "ask", "shell": "allow"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := setUpTDD(t)
+			declareForOpenCode(t, project, steps[0])
+			mustRun(t, runApply, "--no-review")
+			asRecordedBy0_11(t, project, "opencode.json")
+			mustRun(t, runApply, "--no-review")
+			for _, next := range steps[1:] {
+				declareForOpenCode(t, project, next)
+				mustRun(t, runApply, "--no-review")
+				passesEveryVerify(t)
+			}
+		})
+	}
+}
+
 func TestApply_AConflictNamesTheWayOut(t *testing.T) {
 	for _, args := range [][]string{{"--no-review"}, {"--no-review", "--json"}} {
 		project := setUpTDD(t)
