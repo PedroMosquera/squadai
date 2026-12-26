@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/exitcode"
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 )
 
 // RunSchema handles the `squadai schema` subcommand group.
@@ -81,11 +82,8 @@ func RunSchemaExport(args []string, stdout io.Writer) error {
 		}
 		if outDir != "" {
 			dest := filepath.Join(outDir, f.name)
-			if err := os.MkdirAll(outDir, 0755); err != nil {
-				return exitcode.ErrPermission(outDir, err)
-			}
-			if err := os.WriteFile(dest, data, 0644); err != nil {
-				return exitcode.ErrPermission(dest, err)
+			if err := writeSchema(dest, data); err != nil {
+				return err
 			}
 			fmt.Fprintf(stdout, "wrote %s\n", dest)
 		} else {
@@ -94,6 +92,28 @@ func RunSchemaExport(args []string, stdout io.Writer) error {
 			}
 			fmt.Fprintln(stdout, string(data))
 		}
+	}
+	return nil
+}
+
+// writeSchema follows no link out of the project for a file in it.
+func writeSchema(dest string, data []byte) error {
+	project, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("resolve working directory: %w", err)
+	}
+	path, err := filepath.Abs(dest)
+	if err != nil {
+		return fmt.Errorf("resolve %s: %w", dest, err)
+	}
+	if rel, err := filepath.Rel(project, path); err != nil || !filepath.IsLocal(rel) {
+		project = ""
+	}
+	if _, err := fileutil.Target(project, path); err != nil {
+		return err
+	}
+	if _, err := fileutil.WriteAtomic(project, path, data, 0644); err != nil {
+		return exitcode.ErrPermission(dest, err)
 	}
 	return nil
 }

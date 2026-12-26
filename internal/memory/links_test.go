@@ -109,3 +109,39 @@ func TestGC_NeverLeavesTheProject(t *testing.T) {
 		}
 	})
 }
+
+func TestIndexes_NeverReadOutsideTheProject(t *testing.T) {
+	for _, name := range []string{"docs/memory/decisions/note.md", "docs"} {
+		t.Run(name, func(t *testing.T) {
+			project, outside := newLinkedProject(t, name)
+			write(t, filepath.Join(outside, "memory", "decisions", "deep.md"), "mine too\n")
+			if name != "docs" {
+				write(t, filepath.Join(project, "docs", "memory", "decisions", "ours.md"), "ours\n")
+			}
+			if _, err := Reindex(project); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ReindexTFIDF(project); err != nil {
+				t.Fatal(err)
+			}
+			for _, index := range []string{"memory-index.json", "memory-tfidf.json"} {
+				data, err := os.ReadFile(filepath.Join(project, ".squadai", index))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(string(data), "mine") {
+					t.Errorf("%s holds text from outside the project: %s", index, data)
+				}
+				if name != "docs" && !strings.Contains(string(data), "ours") {
+					t.Errorf("%s lacks the project's own note: %s", index, data)
+				}
+			}
+			for query, want := range map[string]int{"mine": 0, "ours": 1} {
+				results, err := Search(project, query)
+				if err != nil || name != "docs" && len(results) != want {
+					t.Errorf("search for %q finds %v, %v", query, results, err)
+				}
+			}
+		})
+	}
+}

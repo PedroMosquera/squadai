@@ -63,7 +63,12 @@ func buildTFIDFIndex(projectDir string) (*tfidfIndex, error) {
 			return nil
 		}
 
-		data, readErr := os.ReadFile(path)
+		rel, relErr := filepath.Rel(projectDir, path)
+		if relErr != nil {
+			return nil
+		}
+		// The index is shown to agents, and a cloned project can hold links to private files.
+		data, readErr := fileutil.ReadInside(projectDir, rel)
 		if readErr != nil {
 			return nil
 		}
@@ -71,11 +76,6 @@ func buildTFIDFIndex(projectDir string) (*tfidfIndex, error) {
 		body := stripFrontmatter(string(data))
 		firstLine := firstNonEmptyLine(body)
 		words := tokenize(body)
-
-		rel, relErr := filepath.Rel(projectDir, path)
-		if relErr != nil {
-			rel = path
-		}
 
 		tf := make(map[string]float64, len(words))
 		for _, w := range words {
