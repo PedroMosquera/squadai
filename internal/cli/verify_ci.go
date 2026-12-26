@@ -145,7 +145,7 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 			Message:   fmt.Sprintf(message, len(files)) + ": " + strings.Join(files, ", "),
 		})
 	}
-	names("project-files-unused", "%d file(s) stay although the setup no longer uses them, because they hold something SquadAI did not write. A tool may still read them", files.unused)
+	names("project-files-unused", "%d file(s) stay although the setup no longer uses them, because they may be yours. A tool may still read them", files.unused)
 	names("project-instructions", "%d file(s) have project instructions from /squadai-init, which are not compared", files.instructed)
 	recordConflict := false
 	if inSync > 0 {

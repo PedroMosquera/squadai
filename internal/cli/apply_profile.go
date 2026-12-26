@@ -131,7 +131,7 @@ func applyProfileToConfig(merged *domain.MergedConfig, name string, prof *domain
 				filtered[k] = v
 			}
 		}
-		merged.MCP, merged.EveryServer = filtered, merged.MCP
+		merged.MCP = filtered
 	}
 
 	if prof.MemoryScope == memory.ScopeNone {

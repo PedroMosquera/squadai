@@ -137,7 +137,6 @@ func TestServerFields_ValueTheUserChangedStaysAndIsNamed(t *testing.T) {
 	})
 }
 
-// A file with tokens is often not committed, while the record is.
 func TestServerFields_OfTheUserDoNotGoToAnotherCommand(t *testing.T) {
 	inEveryServerFile(t, func(t *testing.T, file, envKey string) {
 		setServer(t, "local", localServer(map[string]any{"MODE": "a"}, "x", "x@1.0.0"))
@@ -166,6 +165,7 @@ func TestServerFields_OfTheUserDoNotGoToAnotherCommand(t *testing.T) {
 	})
 }
 
+// A file with tokens is often not committed, while the record is.
 func TestServerFields_FileOlderThanTheRecordFollowsTheSetup(t *testing.T) {
 	inEveryServerFile(t, func(t *testing.T, file, envKey string) {
 		setServer(t, "local", localServer(map[string]any{"TOKEN": "t1", "OLD": "1"}, "x"))

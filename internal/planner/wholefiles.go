@@ -219,7 +219,6 @@ func (w *wholeFiles) texts(setup *domain.MergedConfig) map[string]bool {
 	if more.MCP == nil {
 		more.MCP = map[string]domain.MCPServerDef{}
 	}
-	maps.Copy(more.MCP, setup.EveryServer)
 	more.MCP["context7"] = domain.MCPServerDef{Enabled: true}
 	setups := []*domain.MergedConfig{setup, &more}
 	for _, setup := range setups {

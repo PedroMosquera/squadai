@@ -373,7 +373,6 @@ func recordFits(t *testing.T, project string) {
 	}
 }
 
-// A teammate without Claude Code applies first after an upgrade.
 func TestApply_KnowsTheOrchestratorOfASetupThatHadContext7(t *testing.T) {
 	for _, version := range []string{"0.10.0-tdd", "0.9.0-sdd"} {
 		t.Run(version, func(t *testing.T) {
@@ -402,6 +401,7 @@ func TestApply_KnowsTheOrchestratorOfASetupThatHadContext7(t *testing.T) {
 	}
 }
 
+// A teammate without Claude Code applies first after an upgrade.
 func TestApply_RecordsRolesOfAToolThatIsNotOnThisMachine(t *testing.T) {
 	makeCheck := func(cfg map[string]any) { object(cfg, "meta")["test_command"] = "make check" }
 	for _, editedFirst := range []bool{false, true} {
