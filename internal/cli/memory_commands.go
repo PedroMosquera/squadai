@@ -244,7 +244,7 @@ func RunMemoryGC(args []string) error {
 	}
 
 	days, err := strconv.Atoi(strings.TrimSuffix(olderThanStr, "d"))
-	if err != nil {
+	if err != nil || days < 0 {
 		return fmt.Errorf("invalid --older-than value %q (expected e.g. 180d)", olderThanStr)
 	}
 

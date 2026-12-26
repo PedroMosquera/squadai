@@ -114,3 +114,10 @@ func TestEmptyArgument_StopsOnlyACommandThatDeletes(t *testing.T) {
 		}
 	}
 }
+
+func TestMemoryGC_RefusesANegativeAge(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := RunMemoryGC([]string{"--older-than=-1d", "--dry-run"}); err == nil || !strings.Contains(err.Error(), "-1d") {
+		t.Errorf("want a refusal that names the value, got %v", err)
+	}
+}
