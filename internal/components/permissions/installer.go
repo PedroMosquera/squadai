@@ -1,6 +1,7 @@
 package permissions
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -50,6 +51,8 @@ func init() {
 				managed.RegisterLegacyOwnership(key, metaKey, func(current any) [][]string {
 					return overlayPathsIn(overlay, current)
 				})
+			} else {
+				managed.RegisterRestorable(key)
 			}
 		}
 	}
@@ -122,7 +125,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 			Component:   domain.ComponentPermissions,
 			Action:      action,
 			TargetPath:  targetPath,
-			Description: "merge security permissions overlay",
+			Description: planDescription(adapter.ID(), existing),
 		},
 	}, nil
 }
@@ -171,13 +174,24 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 		if err := managed.WriteManagedKeys(i.projectDir, relPath, managedKeys); err != nil {
 			return fmt.Errorf("write permissions managed keys sidecar: %w", err)
 		}
-		// The user may own these keys too, so record only what this merge added.
+		// The user may own these keys too, so record only what this merge added,
+		// or record their previous value when a non-map key was already set.
 		for k, v := range overlayForAgent(action.Agent) {
-			if _, isMap := v.(map[string]any); !isMap {
+			if _, isMap := v.(map[string]any); isMap {
+				if err := managed.AddManagedPaths(i.projectDir, relPath, k, addedPaths(before[k], merged[k])); err != nil {
+					return fmt.Errorf("write permissions managed paths sidecar: %w", err)
+				}
 				continue
 			}
-			if err := managed.AddManagedPaths(i.projectDir, relPath, k, addedPaths(before[k], merged[k])); err != nil {
-				return fmt.Errorf("write permissions managed paths sidecar: %w", err)
+			if slices.Contains(existing, k) {
+				// A previous apply owns this key, so its current value is SquadAI's
+				// own. Recording it would restore SquadAI's value as the user's.
+				continue
+			}
+			if prev, existed := before[k]; existed {
+				if err := managed.RecordRestoreValue(i.projectDir, relPath, k, prev); err != nil {
+					return fmt.Errorf("write permissions restore value sidecar: %w", err)
+				}
 			}
 		}
 	}
@@ -521,6 +535,82 @@ func mergeClaudePermissions(existing interface{}, overlay interface{}) interface
 		result[key] = out
 	}
 	return result
+}
+
+// planDescription builds the plan action description, naming any user values
+// that Apply keeps and any scalar values that Apply overwrites.
+func planDescription(agent domain.AgentID, existing map[string]interface{}) string {
+	const base = "merge security permissions overlay"
+	if existing == nil {
+		return base
+	}
+	overlay := overlayForAgent(agent)
+	if overlay == nil {
+		return base
+	}
+
+	keys := make([]string, 0, len(overlay))
+	for k := range overlay {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+
+	var notes []string
+	for _, k := range keys {
+		overlayVal := overlay[k]
+		cur, exists := existing[k]
+		if !exists {
+			continue
+		}
+		switch k {
+		case "permission":
+			if cur == nil {
+				continue
+			}
+			curMap, isMap := cur.(map[string]interface{})
+			if !isMap {
+				// OpenCode reads a single word as the rule for "*".
+				notes = append(notes, fmt.Sprintf("permission=%s kept (single word = rule for \"*\")", jsonNote(cur)))
+				continue
+			}
+			overlayMap, _ := overlayVal.(map[string]interface{})
+			sections := make([]string, 0, len(overlayMap))
+			for sec := range overlayMap {
+				sections = append(sections, sec)
+			}
+			slices.Sort(sections)
+			for _, sec := range sections {
+				secVal, ok := curMap[sec]
+				if !ok || secVal == nil {
+					continue
+				}
+				if _, isMap := secVal.(map[string]interface{}); !isMap {
+					notes = append(notes, fmt.Sprintf("permission.%s=%s kept (single word = rule for \"*\")", sec, jsonNote(secVal)))
+				}
+			}
+		default:
+			if _, isMap := overlayVal.(map[string]interface{}); isMap {
+				continue
+			}
+			if !reflect.DeepEqual(cur, overlayVal) {
+				notes = append(notes, fmt.Sprintf("%s: %s -> %s", k, jsonNote(cur), jsonNote(overlayVal)))
+			}
+		}
+	}
+	if len(notes) == 0 {
+		return base
+	}
+	return fmt.Sprintf("%s (%s)", base, strings.Join(notes, ", "))
+}
+
+// jsonNote renders one config value for the plan description: a single line
+// with control characters escaped.
+func jsonNote(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Sprintf("%v", v)
+	}
+	return string(b)
 }
 
 // openCodeVersion is how one major version of OpenCode reads its permission file: 2 renamed

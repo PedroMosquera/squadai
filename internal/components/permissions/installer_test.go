@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/PedroMosquera/squadai/internal/adapters/claude"
@@ -557,5 +558,274 @@ func TestApplyThenStrip_C_2_AC_4_OpenCodeUserRuleInOverlaySectionSurvives(t *tes
 	want := map[string]any{"permission": map[string]any{"bash": map[string]any{"rm -rf *": "deny"}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("strip after apply must keep the user's permission rules\n got: %v\nwant: %v", got, want)
+	}
+}
+
+func TestApplyThenStrip_OpenCodeScalarSectionSurvives(t *testing.T) {
+	got := applyThenInspect(t, opencode.New(), "opencode.json",
+		`{"permission": {"bash": "ask", "edit": "deny"}}`)
+	// Sections the overlay extends are spelled out as "*" rules; sections the
+	// overlay leaves alone keep their scalar.
+	want := map[string]any{"permission": map[string]any{"bash": map[string]any{"*": "ask"}, "edit": "deny"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("strip after apply must preserve opencode scalar permission sections\n got: %v\nwant: %v", got, want)
+	}
+}
+
+func TestApplyThenStrip_VSCodeAutoApproveTrueRestored(t *testing.T) {
+	projectDir := t.TempDir()
+	path := filepath.Join(projectDir, ".vscode", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"chat.tools.autoApprove": true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	inst := New()
+	actions, err := inst.Plan(vscode.New(), "", projectDir)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if len(actions) != 1 {
+		t.Fatalf("expected 1 action, got %d", len(actions))
+	}
+	if !strings.Contains(actions[0].Description, "true") {
+		t.Errorf("plan Description should name previous value 'true', got %q", actions[0].Description)
+	}
+	if err := inst.Apply(actions[0]); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+
+	applied := readJSON(t, path)
+	if applied["chat.tools.autoApprove"] != false {
+		t.Errorf("after apply: chat.tools.autoApprove = %v, want false", applied["chat.tools.autoApprove"])
+	}
+
+	stale, _, err := managed.InspectStale(projectDir, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stripped map[string]any
+	if err := json.Unmarshal(stale.Stripped, &stripped); err != nil {
+		t.Fatalf("stripped content is not JSON: %v\n%s", err, stale.Stripped)
+	}
+	want := map[string]any{"chat.tools.autoApprove": true}
+	if !reflect.DeepEqual(stripped, want) {
+		t.Errorf("strip after apply must restore user chat.tools.autoApprove=true\n got: %v\nwant: %v", stripped, want)
+	}
+}
+
+func TestApplyThenStrip_VSCodeNoPriorAutoApproveRemovesKey(t *testing.T) {
+	got := applyThenInspect(t, vscode.New(), filepath.Join(".vscode", "settings.json"),
+		`{"editor.fontSize": 14}`)
+	if _, exists := got["chat.tools.autoApprove"]; exists {
+		t.Errorf("expected chat.tools.autoApprove to be removed when user had no prior value, got %v", got)
+	}
+	want := map[string]any{"editor.fontSize": float64(14)}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("strip after apply must leave only user keys\n got: %v\nwant: %v", got, want)
+	}
+}
+
+func TestPlan_DescriptionNamesChangedOrKeptValues(t *testing.T) {
+	t.Run("vscode autoApprove changed", func(t *testing.T) {
+		projectDir := t.TempDir()
+		path := filepath.Join(projectDir, ".vscode", "settings.json")
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(`{"chat.tools.autoApprove": true}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		actions, err := New().Plan(vscode.New(), "", projectDir)
+		if err != nil {
+			t.Fatalf("plan: %v", err)
+		}
+		if len(actions) != 1 {
+			t.Fatalf("expected 1 action, got %d", len(actions))
+		}
+		desc := actions[0].Description
+		if !strings.Contains(desc, "chat.tools.autoApprove") || !strings.Contains(desc, "true") || !strings.Contains(desc, "false") {
+			t.Errorf("vscode Description = %q, want it to name chat.tools.autoApprove, true, and false", desc)
+		}
+	})
+
+	t.Run("opencode scalar section kept", func(t *testing.T) {
+		projectDir := t.TempDir()
+		path := filepath.Join(projectDir, "opencode.json")
+		if err := os.WriteFile(path, []byte(`{"permission": {"bash": "ask", "edit": "deny"}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		actions, err := New().Plan(opencode.New(), "", projectDir)
+		if err != nil {
+			t.Fatalf("plan: %v", err)
+		}
+		if len(actions) != 1 {
+			t.Fatalf("expected 1 action, got %d", len(actions))
+		}
+		desc := actions[0].Description
+		if !strings.Contains(desc, "bash") || !strings.Contains(desc, "ask") {
+			t.Errorf("opencode Description = %q, want it to name bash and ask", desc)
+		}
+	})
+}
+
+// TestApply_OpenCodeStringPermissionKeepsSafetyRules covers review item 1: a
+// bare word permission is read by OpenCode as a rule for "*", so the merge
+// keeps the word and adds SquadAI's rules without weakening a deny.
+func TestApply_OpenCodeStringPermissionKeepsSafetyRules(t *testing.T) {
+	applyPlan := func(t *testing.T, projectDir string) {
+		inst := New()
+		actions, err := inst.Plan(opencode.New(), "", projectDir)
+		if err != nil {
+			t.Fatalf("plan: %v", err)
+		}
+		for _, a := range actions {
+			if err := inst.Apply(a); err != nil {
+				t.Fatalf("apply: %v", err)
+			}
+		}
+	}
+
+	t.Run("allow word keeps the safety rules", func(t *testing.T) {
+		projectDir := t.TempDir()
+		path := filepath.Join(projectDir, "opencode.json")
+		if err := os.WriteFile(path, []byte(`{"permission": {"bash": "allow"}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		applyPlan(t, projectDir)
+		perm := readJSON(t, path)["permission"]
+		sections, _ := perm.(map[string]interface{})
+		if len(sections) == 0 {
+			t.Fatalf("permission = %v, want a rule map", perm)
+		}
+		keys := map[string]bool{}
+		for _, value := range sections {
+			if rules, isMap := value.(map[string]interface{}); isMap {
+				for rule := range rules {
+					keys[rule] = true
+				}
+			}
+		}
+		if !keys["git push --force*"] || !keys["./.env*"] {
+			t.Errorf("safety rules missing after apply: %v", sections)
+		}
+	})
+
+	t.Run("deny word does not get weaker ask rules", func(t *testing.T) {
+		projectDir := t.TempDir()
+		path := filepath.Join(projectDir, "opencode.json")
+		if err := os.WriteFile(path, []byte(`{"permission": "deny"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		applyPlan(t, projectDir)
+		perm, err := json.Marshal(readJSON(t, path)["permission"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(perm), "ask") {
+			t.Errorf("an ask rule must not follow a deny: %s", perm)
+		}
+	})
+}
+
+// TestPlan_DescriptionEscapesMultiLineValues covers review item 2: a config
+// value with control characters must stay on one line in the plan
+// description, escaped.
+func TestPlan_DescriptionEscapesMultiLineValues(t *testing.T) {
+	t.Run("opencode section value", func(t *testing.T) {
+		projectDir := t.TempDir()
+		path := filepath.Join(projectDir, "opencode.json")
+		// The JSON escape \n in the seed is a real newline in the value.
+		seed := `{"permission": {"bash": "ask\n  update   run: some command"}}`
+		if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		actions, err := New().Plan(opencode.New(), "", projectDir)
+		if err != nil {
+			t.Fatalf("plan: %v", err)
+		}
+		desc := actions[0].Description
+		if strings.Contains(desc, "\n") {
+			t.Errorf("Description must stay one line, got %q", desc)
+		}
+		if !strings.Contains(desc, `\n`) {
+			t.Errorf("Description must escape the newline, got %q", desc)
+		}
+	})
+
+	t.Run("vscode scalar value", func(t *testing.T) {
+		projectDir := t.TempDir()
+		path := filepath.Join(projectDir, ".vscode", "settings.json")
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		seed := `{"chat.tools.autoApprove": "a\nb"}`
+		if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		actions, err := New().Plan(vscode.New(), "", projectDir)
+		if err != nil {
+			t.Fatalf("plan: %v", err)
+		}
+		if strings.Contains(actions[0].Description, "\n") {
+			t.Errorf("Description must stay one line, got %q", actions[0].Description)
+		}
+	})
+}
+
+// TestApplyThenStrip_VSCodeReapplyDoesNotClaimSquadAIValue covers review item
+// 3: a reapply after the marker was deleted must not record SquadAI's own
+// value as the user's previous value.
+func TestApplyThenStrip_VSCodeReapplyDoesNotClaimSquadAIValue(t *testing.T) {
+	projectDir := t.TempDir()
+	rel := filepath.Join(".vscode", "settings.json")
+	path := filepath.Join(projectDir, rel)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"editor.fontSize": 14}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	inst := New()
+	applyPlan := func() {
+		actions, err := inst.Plan(vscode.New(), "", projectDir)
+		if err != nil {
+			t.Fatalf("plan: %v", err)
+		}
+		for _, a := range actions {
+			if err := inst.Apply(a); err != nil {
+				t.Fatalf("apply: %v", err)
+			}
+		}
+	}
+	applyPlan()
+
+	// Delete only the marker, keep the rest of the file, then apply again.
+	doc := readJSON(t, path)
+	delete(doc, "_squadai_permissions")
+	updated, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, updated, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	applyPlan()
+
+	stale, _, err := managed.InspectStale(projectDir, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stripped map[string]any
+	if err := json.Unmarshal(stale.Stripped, &stripped); err != nil {
+		t.Fatalf("stripped content is not JSON: %v\n%s", err, stale.Stripped)
+	}
+	if _, exists := stripped["chat.tools.autoApprove"]; exists {
+		t.Errorf("strip must not rewrite SquadAI's value as the user's: %v", stripped)
 	}
 }

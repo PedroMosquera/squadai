@@ -155,7 +155,19 @@ func RegisterLegacyOwnership(key, marker string, owned func(current any) [][]str
 	legacyOwned[key] = legacyRule{marker: marker, owned: owned}
 }
 
+var restorableKeys = map[string]bool{}
+
+// RegisterRestorable marks key as one whose recorded previous value in
+// restore_values may be written back on removal. A restore_values entry
+// for any other key is ignored, so a committed .squadai/managed.json cannot
+// restore a value SquadAI never wrote. Not safe for concurrent use: call it
+// from init.
+func RegisterRestorable(key string) {
+	restorableKeys[key] = true
+}
+
 // stripOwnedJSON removes SquadAI's content from a JSON object: the recorded
+// previous user value for keys registered as restorable (restore_values), the recorded
 // nested paths for keys SquadAI merged into (permissions), the named children
 // or string array elements for keys with per-entry ownership (MCP servers,
 // plugin packages), a string while it still is the recorded one, the legacy
@@ -171,6 +183,11 @@ func stripOwnedJSON(data []byte, entry managedFileEntry) (out []byte, found, emp
 	for _, key := range entry.ManagedKeys {
 		val, ok := obj[key]
 		if !ok {
+			continue
+		}
+		if prev, restore := entry.RestoreValues[key]; restore && restorableKeys[key] {
+			obj[key] = prev
+			found = true
 			continue
 		}
 		paths, perPath := entry.ManagedPaths[key]
