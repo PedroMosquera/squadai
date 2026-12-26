@@ -247,3 +247,25 @@ func TestLoad_RefusesControlCharactersInNames_AC_3(t *testing.T) {
 		t.Errorf("a prompt with several lines: %v", err)
 	}
 }
+
+func TestLoad_SaysWhatIsWrongInTheFile(t *testing.T) {
+	for content, wrong := range map[string]string{
+		"{\n  \"version\": 1,\n<<<<<<< HEAD\n}\n": "line 3: invalid character '<'",
+		"{\n  \"version\": 1":                     "line 2: unexpected end",
+		"{\"adapters\": \"claude-code\"}":         `"adapters" is a string, which does not fit`,
+		"[]":                                      "no JSON object",
+	} {
+		project := t.TempDir()
+		path := ProjectConfigPath(project)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := LoadProject(project)
+		if err == nil || !strings.Contains(err.Error(), wrong) || !strings.Contains(err.Error(), path) {
+			t.Errorf("%s\nwant %q, got %v", content, wrong, err)
+		}
+	}
+}

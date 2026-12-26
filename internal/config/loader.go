@@ -52,6 +52,23 @@ func PolicyConfigPath(projectDir string) string {
 	return filepath.Join(projectDir, ProjectConfigDir, PolicyConfigFile)
 }
 
+// notReadable says in plain words what keeps the file at path from being read.
+func notReadable(path string, data []byte, err error) error {
+	issue := err.Error()
+	var syntax *json.SyntaxError
+	var kind *json.UnmarshalTypeError
+	switch {
+	case errors.As(err, &syntax):
+		read := data[:min(int(syntax.Offset), len(data))]
+		issue = fmt.Sprintf("line %d: %v", 1+bytes.Count(read, []byte("\n")), err)
+	case errors.As(err, &kind) && kind.Field == "":
+		issue = "it holds no JSON object"
+	case errors.As(err, &kind):
+		issue = fmt.Sprintf("%q is a %s, which does not fit", kind.Field, kind.Value)
+	}
+	return &domain.ValidationError{Source: path, Issues: []string{issue}}
+}
+
 // LoadUser reads and parses the user config from ~/.squadai/config.json.
 // Returns domain.ErrConfigNotFound if the file does not exist.
 func LoadUser(homeDir string) (*domain.UserConfig, error) {
@@ -66,10 +83,7 @@ func LoadUser(homeDir string) (*domain.UserConfig, error) {
 
 	var cfg domain.UserConfig
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return nil, &domain.ValidationError{
-			Source: path,
-			Issues: []string{err.Error()},
-		}
+		return nil, notReadable(path, data, err)
 	}
 
 	// Auto-migrate deprecated "hybrid" mode to "team" or "personal"
@@ -118,10 +132,7 @@ func loadProject(projectDir string, unchecked map[string]bool) (*domain.ProjectC
 
 	var cfg domain.ProjectConfig
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return nil, &domain.ValidationError{
-			Source: path,
-			Issues: []string{err.Error()},
-		}
+		return nil, notReadable(path, data, err)
 	}
 
 	values := []string{string(cfg.Methodology), string(cfg.Preset), cfg.Context.DefaultProfile, cfg.Rules.TeamStandardsFile, cfg.Meta.Language}
@@ -169,10 +180,7 @@ func loadPolicy(projectDir string, unchecked map[string]bool) (*domain.PolicyCon
 
 	var cfg domain.PolicyConfig
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return nil, &domain.ValidationError{
-			Source: path,
-			Issues: []string{err.Error()},
-		}
+		return nil, notReadable(path, data, err)
 	}
 
 	values := []string{string(cfg.Mode), cfg.Required.Rules.TeamStandardsFile}

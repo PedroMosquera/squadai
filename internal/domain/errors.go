@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 var (
@@ -82,7 +83,7 @@ type ValidationError struct {
 }
 
 func (e *ValidationError) Error() string {
-	return fmt.Sprintf("validation failed for %s: %d issue(s)", e.Source, len(e.Issues))
+	return fmt.Sprintf("validation failed for %s: %s", e.Source, strings.Join(e.Issues, "; "))
 }
 
 func (e *ValidationError) Unwrap() error {
