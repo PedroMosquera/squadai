@@ -320,10 +320,10 @@ func RunRemove(args []string, stdout io.Writer) error {
 		}
 		fmt.Fprintf(stdout, "Dry run: would remove %d file(s), strip %d file(s).\n", len(result.Deleted), len(result.Stripped))
 		for _, p := range result.Deleted {
-			fmt.Fprintf(stdout, "  delete:  %s\n", p)
+			fmt.Fprintf(stdout, "  delete:  %s\n", domain.OneLine(p))
 		}
 		for _, p := range result.Stripped {
-			fmt.Fprintf(stdout, "  strip:   %s (user content preserved)\n", p)
+			fmt.Fprintf(stdout, "  strip:   %s (user content preserved)\n", domain.OneLine(p))
 		}
 		printStaying(stdout, stay, result)
 		return nil
@@ -385,10 +385,10 @@ func RunRemove(args []string, stdout io.Writer) error {
 		}
 		fmt.Fprintf(stdout, "Removed %d files, stripped markers from %d files.\n", len(result.Deleted), len(result.Stripped))
 		for _, p := range result.Deleted {
-			fmt.Fprintf(stdout, "  deleted: %s\n", p)
+			fmt.Fprintf(stdout, "  deleted: %s\n", domain.OneLine(p))
 		}
 		for _, p := range result.Stripped {
-			fmt.Fprintf(stdout, "  stripped: %s (user content preserved)\n", p)
+			fmt.Fprintf(stdout, "  stripped: %s (user content preserved)\n", domain.OneLine(p))
 		}
 		printStaying(stdout, stay, result)
 	}
@@ -729,18 +729,18 @@ func printRemoveJSON(w io.Writer, result removeResult) error {
 
 func printStaying(w io.Writer, stay []string, result removeResult) {
 	for _, line := range stay {
-		fmt.Fprintf(w, "  kept:    %s\n", line)
+		fmt.Fprintf(w, "  kept:    %s\n", domain.OneLine(line))
 	}
 	if len(result.UserFields) > 0 {
 		fmt.Fprintln(w, "Note: you added something to these MCP servers of SquadAI, which goes with them. The backup keeps it.")
 		for _, path := range slices.Sorted(maps.Keys(result.UserFields)) {
-			fmt.Fprintf(w, "  %s: %s\n", path, strings.Join(result.UserFields[path], ", "))
+			fmt.Fprintf(w, "  %s: %s\n", domain.OneLine(path), strings.Join(result.UserFields[path], ", "))
 		}
 	}
 	if instructions := result.Instructions; len(instructions) > 0 {
 		fmt.Fprintln(w, "Note: these files hold project instructions from /squadai-init, which go too. The backup keeps them.")
 		for _, path := range instructions {
-			fmt.Fprintf(w, "  %s\n", path)
+			fmt.Fprintf(w, "  %s\n", domain.OneLine(path))
 		}
 	}
 }

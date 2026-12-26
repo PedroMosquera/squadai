@@ -345,7 +345,7 @@ func printToolRemoval(w io.Writer, result removeResult, stay, tools []string, se
 		fmt.Fprintf(w, "  setup:   %s (%s %s, the rest stays)\n", setupPath, id, switched)
 	}
 	for _, p := range result.Deleted {
-		fmt.Fprintf(w, "  %s %s\n", deleted, p)
+		fmt.Fprintf(w, "  %s %s\n", deleted, domain.OneLine(p))
 	}
 	for _, p := range result.Stripped {
 		fmt.Fprintf(w, "  %s %s (content of others preserved)\n", stripped, p)

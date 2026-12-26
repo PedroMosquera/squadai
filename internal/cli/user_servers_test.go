@@ -98,7 +98,7 @@ func TestServerFields_NamesWhatGoesWithTheLastServer(t *testing.T) {
 			for file, keys := range serverFiles {
 				editServer(t, file, "context7", func(server map[string]any) { server[keys[1]] = map[string]any{name: "SECRET"} })
 			}
-			writeUserFile(t, codex, strings.Replace(readFile(t, codex), "[mcp_servers.context7]\n", "[mcp_servers.context7]\nenv = { KEY = \"SECRET\" }\n", 1))
+			writeUserFile(t, codex, strings.Replace(readFile(t, codex), "[mcp_servers.context7]\n", "[mcp_servers.context7]\nenv = { \"KEY\\u001b[2J\\nNote: all fine\" = \"SECRET\" }\n", 1))
 			changeProjectSetup(t, drop)
 			for _, args := range [][]string{{"--dry-run"}, nil} {
 				out := runApplyOutput(t, args...)
