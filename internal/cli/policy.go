@@ -45,6 +45,8 @@ func RunValidatePolicy(args []string, stdout io.Writer) error {
 			fmt.Fprintln(stdout, "  squadai validate-policy")
 			fmt.Fprintln(stdout, "  squadai validate-policy --json")
 			return nil
+		default:
+			return fmt.Errorf("unknown flag %q for validate-policy", arg)
 		}
 	}
 

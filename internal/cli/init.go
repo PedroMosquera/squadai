@@ -172,6 +172,8 @@ func RunInit(args []string, stdout io.Writer) error {
 			fmt.Fprintln(stdout, "  squadai init --merge")
 			fmt.Fprintln(stdout, "  squadai init --json")
 			return nil
+		default:
+			return fmt.Errorf("unknown flag %q for init", arg)
 		}
 	}
 

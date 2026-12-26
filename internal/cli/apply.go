@@ -62,6 +62,8 @@ func RunPlan(args []string, stdout io.Writer) error {
 			fmt.Fprintln(stdout, "  squadai plan --json")
 			fmt.Fprintln(stdout, "  squadai plan --verbose")
 			return nil
+		default:
+			return fmt.Errorf("unknown flag %q for plan", arg)
 		}
 	}
 
@@ -174,9 +176,11 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		case arg == "--no-brand":
 			noBrand = true
 		case strings.HasPrefix(arg, "--max-tokens="):
-			if v, err := strconv.Atoi(arg[len("--max-tokens="):]); err == nil {
-				maxTokens = v
+			v, err := strconv.Atoi(arg[len("--max-tokens="):])
+			if err != nil {
+				return exitcode.ErrUnknownValue("--max-tokens", arg[len("--max-tokens="):], "a whole number")
 			}
+			maxTokens = v
 		case strings.HasPrefix(arg, "--fit-model="):
 			fitModel = arg[len("--fit-model="):]
 		case strings.HasPrefix(arg, "--profile="):
@@ -253,6 +257,8 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			fmt.Fprintln(stdout, "  squadai apply --no-respect-state")
 			fmt.Fprintln(stdout, "  squadai apply --model=orchestrator=premium,implementer=cheap")
 			return nil
+		default:
+			return fmt.Errorf("unknown flag %q for apply", arg)
 		}
 	}
 

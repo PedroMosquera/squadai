@@ -212,6 +212,8 @@ func RunBackupCreate(args []string, stdout io.Writer) error {
 			fmt.Fprintln(stdout, "  squadai backup create")
 			fmt.Fprintln(stdout, "  squadai backup create --json")
 			return nil
+		default:
+			return fmt.Errorf("unknown flag %q for backup create", arg)
 		}
 	}
 

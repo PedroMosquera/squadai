@@ -412,6 +412,8 @@ func RunInstallHooks(args []string, stdout io.Writer) error {
 			fmt.Fprintln(stdout, "Flags:")
 			fmt.Fprintln(stdout, "  --json  Output the result as JSON.")
 			return nil
+		default:
+			return fmt.Errorf("unknown flag %q for install-hooks", arg)
 		}
 	}
 

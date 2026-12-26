@@ -68,6 +68,8 @@ func RunDoctorWithReader(args []string, stdout io.Writer, stdin io.Reader) error
 			fmt.Fprintln(stdout, "  squadai doctor --category=mcp")
 			fmt.Fprintln(stdout, "  squadai doctor --check=mcp.github")
 			return nil
+		default:
+			return fmt.Errorf("unknown flag %q for doctor", arg)
 		}
 	}
 

@@ -63,6 +63,8 @@ func RunVerify(args []string, stdout io.Writer) error {
 			fmt.Fprintln(stdout, "  squadai verify --strict")
 			fmt.Fprintln(stdout, "  squadai verify --ci")
 			return nil
+		default:
+			return fmt.Errorf("unknown flag %q for verify", arg)
 		}
 	}
 
