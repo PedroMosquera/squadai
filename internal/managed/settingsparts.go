@@ -30,8 +30,6 @@ type SettingsOptions struct {
 	// Elsewhere reports whether another component looks after a hook command or
 	// a variable without a record.
 	Elsewhere func(text string) bool
-	// Covers reports whether the pattern broad of a rule matches all that narrow does.
-	Covers func(broad, narrow string) bool
 }
 
 type SettingsMerge struct {
@@ -45,6 +43,9 @@ type SettingsMerge struct {
 	// Kept names the user's values that stand where the setup wants another,
 	// Unsure those the setup dropped and SquadAI may not have written.
 	Kept, Unsure []string
+	// Others holds the parts of each key that other components have on record,
+	// as paths beneath it.
+	Others map[string][][]string
 
 	records map[string]settingsRecord
 }
@@ -64,7 +65,7 @@ func MergeSettings(projectRoot, configFile string, yielding []string, want, have
 		return SettingsMerge{}, err
 	}
 	entry := doc.ManagedFiles[rel]
-	m := SettingsMerge{Values: make(map[string]any), Conflicts: make(map[string]any), records: make(map[string]settingsRecord)}
+	m := SettingsMerge{Values: make(map[string]any), Conflicts: make(map[string]any), Others: make(map[string][][]string), records: make(map[string]settingsRecord)}
 	keys := slices.Concat(yielding, slices.Collect(maps.Keys(want)), slices.Collect(maps.Keys(entry.Settings)))
 	for _, key := range union(keys, nil) {
 		_, declared := want[key]
@@ -159,17 +160,6 @@ func (m *SettingsMerge) merge(key string, want, have any, entry managedFileEntry
 			found = append(found, p)
 		}
 	}
-	// An ask of the permissions component would let through what the setup denies.
-	for _, p := range wanted {
-		if current, state := p.find(doc); opts.Covers == nil || state != present || !same(current, p.value) {
-			continue
-		}
-		for _, q := range partsOf(key, doc[key]) {
-			if !mine[q.id] && q.among(paths) && q.weakens(p.value) && p.ruleCovers(q, opts.Covers) {
-				q.drop(doc)
-			}
-		}
-	}
 	for _, p := range foundParts {
 		if current, state := p.find(doc); !asked[p.id] && state == present && same(current, p.value) {
 			m.Unsure = append(m.Unsure, p.label())
@@ -200,7 +190,7 @@ func (m *SettingsMerge) merge(key string, want, have any, entry managedFileEntry
 			m.Unsure = append(m.Unsure, p.label())
 		}
 	}
-	m.records[key] = next
+	m.records[key], m.Others[key] = next, paths
 	if same(doc[key], have) {
 		m.Values[key] = inFile
 		return

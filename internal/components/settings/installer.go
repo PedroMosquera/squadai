@@ -273,7 +273,6 @@ func (i *Installer) merge(agent domain.AgentID, projectDir, path string, policy 
 	parts, err := managed.MergeSettings(projectDir, path, yieldingKeys(agent), want, existing, managed.SettingsOptions{
 		Overwrite: policy.EffectiveOverrides(path, slices.Concat(slices.Collect(maps.Keys(want)), yieldingKeys(agent))),
 		Elsewhere: func(text string) bool { return text == claude.AgentTeamsEnvVar || hooks.MentionsOwned([]byte(text)) },
-		Covers:    permissions.Covers,
 	})
 	if err != nil {
 		return merge{}, fmt.Errorf("read what the settings set: %w", err)
@@ -286,6 +285,15 @@ func (i *Installer) merge(agent domain.AgentID, projectDir, path string, policy 
 			delete(m.doc, key)
 		}
 	}
+	if problem == nil && agent == domain.AgentOpenCode && m.doc["permission"] != nil {
+		order, err := m.order(agent, projectDir, path, m.doc)
+		if err != nil {
+			return merge{}, err
+		}
+		if m.doc["permission"], err = permissions.GiveWay(m.doc["permission"], want["permission"], order.Child("permission"), parts.Others["permission"]); err != nil {
+			return merge{}, err
+		}
+	}
 	for _, key := range slices.Sorted(maps.Keys(parts.Conflicts)) {
 		m.conflicts = append(m.conflicts, fileutil.MergeConflict{Key: key, UserValue: existing[key], IncomingValue: parts.Conflicts[key]})
 	}
@@ -294,6 +302,15 @@ func (i *Installer) merge(agent domain.AgentID, projectDir, path string, policy 
 
 // render returns doc, one of m, as the content of the file at path.
 func (m merge) render(agent domain.AgentID, projectDir, path string, doc map[string]any) ([]byte, error) {
+	order, err := m.order(agent, projectDir, path, doc)
+	if err != nil {
+		return nil, err
+	}
+	return order.Marshal(doc)
+}
+
+// order returns the order of the file at path, with a place for what doc adds.
+func (m merge) order(agent domain.AgentID, projectDir, path string, doc map[string]any) (*fileutil.KeyOrder, error) {
 	order, err := fileutil.ReadFileKeyOrder(projectDir, path)
 	if err != nil {
 		return nil, err
@@ -307,7 +324,7 @@ func (m merge) render(agent domain.AgentID, projectDir, path string, doc map[str
 			placeRules(at, valueAt(doc, path), valueAt(map[string]any{path[0]: m.parts.Wrote(path[0])}, path))
 		}
 	}
-	return order.Marshal(doc)
+	return order, nil
 }
 
 // placeRules gives the rules that order lacks a place. OpenCode applies the last

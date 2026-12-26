@@ -252,9 +252,16 @@ func TestPermissions_OwnAskGivesWayToADeclaredDenyAndComesBack(t *testing.T) {
 			passesEveryVerify(t)
 		})
 	}
-	declare(map[string]any{"bash": "allow"})
-	if bash, _ := rules().(map[string]any); bash["*"] != "allow" || bash["sudo rm*"] != "ask" {
-		t.Errorf("the ask of SquadAI must stay next to a declared allow: %v", rules())
+	for name, declared := range map[string]map[string]any{
+		"allow":                     {"bash": "allow"},
+		"deny with a section apart": {"*": "deny", "bash": map[string]any{"*": "ask"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			declare(declared)
+			if bash, _ := rules().(map[string]any); bash["*"] == nil || bash["sudo rm*"] != "ask" {
+				t.Errorf("the ask of SquadAI must stay: %v", rules())
+			}
+			passesEveryVerify(t)
+		})
 	}
-	passesEveryVerify(t)
 }

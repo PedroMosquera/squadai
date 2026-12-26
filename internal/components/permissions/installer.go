@@ -741,6 +741,67 @@ func mergeOpenCodePermission(existing, overlay any, order *fileutil.KeyOrder) (u
 	return before, after
 }
 
+// GiveWay returns rules, which has OpenCode's in order, without the asks of the
+// overlay in recorded that a deny of declared is for. One that Apply would add
+// again stays.
+func GiveWay(rules, declared any, order *fileutil.KeyOrder, recorded [][]string) (any, error) {
+	current, _ := rules.(map[string]any)
+	left := make(map[string]any, len(current))
+	for name, value := range current {
+		if section, isMap := value.(map[string]any); isMap {
+			value = maps.Clone(section)
+		}
+		left[name] = value
+	}
+	var taken [][]string
+	for _, path := range recorded {
+		if len(path) != 2 || !denies(declared, path[0], path[1]) {
+			continue
+		}
+		if section, _ := left[path[0]].(map[string]any); section[path[1]] == "ask" {
+			taken = append(taken, path)
+			if delete(section, path[1]); len(section) == 0 {
+				delete(left, path[0])
+			}
+		}
+	}
+	if len(taken) == 0 {
+		return rules, nil
+	}
+	text, err := order.Marshal(left)
+	if err != nil {
+		return nil, err
+	}
+	_, again := mergeOpenCodePermission(left, overlayForAgent(domain.AgentOpenCode)["permission"], fileutil.ReadKeyOrder(text))
+	added, _ := again.(map[string]any)
+	for _, path := range taken {
+		if section, _ := added[path[0]].(map[string]any); section[path[1]] == nil {
+			continue
+		}
+		section, _ := left[path[0]].(map[string]any)
+		if section == nil {
+			section = make(map[string]any)
+			left[path[0]] = section
+		}
+		section[path[1]] = "ask"
+	}
+	return left, nil
+}
+
+// denies reports whether rules have a deny for all that pattern matches in section.
+func denies(rules any, section, pattern string) bool {
+	for name, value := range openCodeSection(rules, &fileutil.KeyOrder{}) {
+		for glob, effect := range openCodeSection(value, &fileutil.KeyOrder{}) {
+			for _, v := range []openCodeVersion{1, 2} {
+				if effect == "deny" && Covers(v.section(name), v.section(section)) && Covers(v.glob(glob), v.glob(pattern)) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // openCodeSection returns a permission value as rules by key. A single word means a rule for "*".
 func openCodeSection(value any, order *fileutil.KeyOrder) map[string]any {
 	if word, ok := value.(string); ok {
