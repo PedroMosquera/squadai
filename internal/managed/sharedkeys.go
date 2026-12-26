@@ -52,7 +52,20 @@ func changedRule(rules any, path []string) bool {
 	sections, _ := rules.(map[string]any)
 	section, _ := sections[path[0]].(map[string]any)
 	word, present := section[path[1]]
-	return present && word != map[string]string{"bash": "ask", "shell": "ask", "read": "deny"}[path[0]]
+	return present && word != ownRules[path[0]]
+}
+
+// ownRules holds what the permissions component writes in each section.
+var ownRules = map[string]string{"bash": "ask", "shell": "ask", "read": "deny"}
+
+// ruleBelow returns the rule of the permissions component that p replaced, ""
+// when there is none.
+func (entry managedFileEntry) ruleBelow(p part) string {
+	path := p.path[1:]
+	if p.path[0] != rulesKey || !slices.ContainsFunc(entry.ManagedPaths[rulesKey], func(q []string) bool { return slices.Equal(q, path) }) {
+		return ""
+	}
+	return ownRules[path[0]]
 }
 
 // notCertain returns what stays of a key claimed as a whole: its deny and ask

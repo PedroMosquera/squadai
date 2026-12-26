@@ -271,7 +271,7 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 			if err != nil {
 				return fmt.Errorf("read what the settings set: %w", err)
 			}
-			own := append(addedPaths(before[k], merged[k]), overlayPathsIn(v, merged[k])...)
+			own := append(addedPaths(before[k], merged[k]), addedPaths(nil, v)...)
 			paths := slices.DeleteFunc(addedPaths(others, merged[k]), func(p []string) bool {
 				return !slices.ContainsFunc(own, func(q []string) bool { return slices.Equal(p, q) })
 			})
@@ -743,7 +743,7 @@ func placeRule(sections map[string]map[string]any, order *fileutil.KeyOrder, tar
 		place, denied, weakens, reached := 0, false, false, false
 		for _, name := range order.Keys() {
 			reached = reached || name == target
-			if !covers(v.section(name), v.section(target)) {
+			if !Covers(v.section(name), v.section(target)) {
 				continue
 			}
 			for i, glob := range order.Child(name).Keys() {
@@ -754,7 +754,7 @@ func placeRule(sections map[string]map[string]any, order *fileutil.KeyOrder, tar
 				case !isRule:
 				case glob == pattern && effect != want:
 					return 0, false
-				case covers(v.glob(glob), v.glob(pattern)):
+				case Covers(v.glob(glob), v.glob(pattern)):
 					denied = effect == "deny"
 					weakens = denied && (!reached || name == target)
 					if name == target {
@@ -774,9 +774,8 @@ func placeRule(sections map[string]map[string]any, order *fileutil.KeyOrder, tar
 	return at, ok
 }
 
-// covers reports whether the glob broad matches everything narrow matches. It can miss a pair,
-// which makes the overlay rule weaker or leaves it out.
-func covers(broad, narrow string) bool { return compareGlobs(broad, narrow, false) }
+// Covers reports whether the glob broad matches everything narrow matches. It can miss a pair.
+func Covers(broad, narrow string) bool { return compareGlobs(broad, narrow, false) }
 
 // overlaps reports whether some string matches both globs. b has no "?".
 func overlaps(a, b string) bool { return compareGlobs(a, b, true) }

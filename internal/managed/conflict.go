@@ -144,8 +144,9 @@ func (f EntryFields) and(other EntryFields) EntryFields {
 
 // and keeps a part that either side found: there it can be the user's.
 func (r settingsRecord) and(key string, other settingsRecord) settingsRecord {
-	wrote, found := r.parts(key)
-	otherWrote, otherFound := other.parts(key)
+	forms := inOneForm(key, r.Wrote, r.Found, other.Wrote, other.Found)
+	wrote, found := settingsRecord{Wrote: forms[0], Found: forms[1]}.parts(key)
+	otherWrote, otherFound := settingsRecord{Wrote: forms[2], Found: forms[3]}.parts(key)
 	known := make(map[string]bool)
 	first := func(parts []part) []part {
 		return slices.DeleteFunc(parts, func(p part) bool {

@@ -302,3 +302,124 @@ func TestApply_OpenCodeRulesOfTheUserKeepTheLastWord(t *testing.T) {
 		})
 	}
 }
+
+func TestApply_ACommandLineIsOneValue(t *testing.T) {
+	const written = `{"formatter":{"f":{"command":["npx","-y","fmt@1","-e","A","-e","B","$FILE"],"extensions":[]}}}`
+	const changed = `{"formatter":{"f":{"command":["npx","-y","fmt@2","-e","A","-e","B","$FILE"],"extensions":[]}}}`
+	p := declaredProject{t, t.TempDir(), opencode.New()}
+	p.mustApply(written, false)
+	p.expect("first", written, "formatter")
+	p.mustApply(changed, false)
+	p.expect("another version", changed, "formatter")
+	p.mustApply(`{"formatter":{"f":{"extensions":[]}}}`, false)
+	p.expect("dropped", `{"formatter":{"f":{"extensions":[]}}}`, "formatter")
+}
+
+func TestApply_AStricterRuleInAnotherFormStays(t *testing.T) {
+	for name, tc := range map[string]struct{ declared, user, later, afterLater, afterEnd string }{
+		"rules for a word": {
+			`{"permission":{"edit":"allow"}}`,
+			`{"permission":{"edit":{"*":"allow","secrets/**":"deny"}}}`,
+			`{"permission":{"edit":"ask"}}`,
+			`{"permission":{"edit":{"*":"ask","secrets/**":"deny"}}}`,
+			`{"permission":{"edit":{"secrets/**":"deny"}}}`,
+		},
+		"a word for rules": {
+			`{"permission":{"edit":{"*":"allow"}}}`,
+			`{"permission":{"edit":"deny"}}`,
+			`{"permission":{"edit":{"*":"ask"}}}`,
+			`{"permission":{"edit":"deny"}}`,
+			`{"permission":{"edit":"deny"}}`,
+		},
+		"one role": {
+			`{"agent":{"build":{"permission":{"edit":"ask"}}}}`,
+			`{"agent":{"build":{"permission":{"edit":"deny","webfetch":"deny"}}}}`,
+			`{"agent":{"build":{"permission":{"edit":"allow"}}}}`,
+			`{"agent":{"build":{"permission":{"edit":"deny","webfetch":"deny"}}}}`,
+			`{"agent":{"build":{"permission":{"edit":"deny","webfetch":"deny"}}}}`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := declaredProject{t, t.TempDir(), opencode.New()}
+			p.mustApply(tc.declared, false)
+			p.expect("first", tc.declared, "permission", "agent")
+			p.write(tc.user)
+			p.mustApply(tc.declared, false)
+			p.expect("same setup", tc.user, "permission", "agent")
+			p.mustApply(tc.later, false)
+			p.expect("changed setup", tc.afterLater, "permission", "agent")
+			p.mustApply(`{}`, false)
+			p.expect("no setup", tc.afterEnd, "permission", "agent")
+		})
+	}
+}
+
+// OpenCode applies the last rule that matches.
+func TestApply_ADeclaredDenyGoesAfterTheRulesItRestricts(t *testing.T) {
+	for name, tc := range map[string]struct{ first, file, declared, want string }{
+		"rules": {
+			`{}`, `{"permission":{"bash":{"ls *":"allow","*":"allow","curl local*":"allow"}}}`,
+			`{"permission":{"bash":{"curl *":"deny"}}}`,
+			`{"permission":{"bash":{"ls *":"allow","*":"allow","curl *":"deny","curl local*":"allow"}}}`,
+		},
+		"a word for the section": {
+			`{}`, `{"permission":{"bash":"allow"}}`,
+			`{"permission":{"bash":{"curl *":"deny"}}}`,
+			`{"permission":{"bash":{"*":"allow","curl *":"deny"}}}`,
+		},
+		"a word for everything": {
+			`{}`, `{"permission":"allow"}`,
+			`{"permission":{"bash":{"curl *":"deny"},"webfetch":"ask"}}`,
+			`{"permission":{"*":"allow","bash":{"curl *":"deny"},"webfetch":"ask"}}`,
+		},
+		"added later": {
+			`{"permission":{"webfetch":"allow"}}`,
+			`{"permission":{"webfetch":"allow","bash":"allow"}}`,
+			`{"permission":{"webfetch":"allow","bash":{"curl *":"deny"}}}`,
+			`{"permission":{"webfetch":"allow","bash":{"*":"allow","curl *":"deny"}}}`,
+		},
+		"one role": {
+			`{}`, `{"agent":{"build":{"permission":{"bash":{"*":"allow"}}}}}`,
+			`{"agent":{"build":{"permission":{"bash":{"curl *":"deny"}}}}}`,
+			`{"agent":{"build":{"permission":{"bash":{"*":"allow","curl *":"deny"}}}}}`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := declaredProject{t, t.TempDir(), opencode.New()}
+			p.mustApply(tc.first, false)
+			p.write(tc.file)
+			if err := p.apply(tc.declared, false, domain.ApplyPolicy{OverwriteAll: true}); err != nil {
+				t.Fatal(err)
+			}
+			p.expect("file", tc.want, "permission", "agent")
+		})
+	}
+}
+
+func TestApply_SquadAIsOwnRuleGivesWayToTheSetup(t *testing.T) {
+	for _, word := range []string{"deny", "allow"} {
+		p := declaredProject{t, t.TempDir(), opencode.New()}
+		declared := `{"permission":{"bash":{"git rebase*":"` + word + `"}}}`
+		rule := func() any {
+			doc, err := fileutil.DecodeJSONObject([]byte(p.text()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return doc["permission"].(map[string]any)["bash"].(map[string]any)["git rebase*"]
+		}
+		p.mustApply(`{}`, true)
+		if rule() != "ask" {
+			t.Fatal("precondition: SquadAI has no such rule")
+		}
+		for range 2 {
+			p.mustApply(declared, true)
+			if rule() != word {
+				t.Errorf("%s: the rule says %v", declared, rule())
+			}
+		}
+		p.mustApply(`{}`, true)
+		if rule() != "ask" {
+			t.Errorf("without %s the rule says %v, want SquadAI's own", declared, rule())
+		}
+	}
+}

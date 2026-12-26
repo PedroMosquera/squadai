@@ -204,3 +204,19 @@ func TestPermissions_OfAnotherShapeStayAndAreNamed(t *testing.T) {
 		})
 	}
 }
+
+func TestSettings_DeclaredStartAgentReplacesTheOneOfSquadAI(t *testing.T) {
+	project := setupHooksProject(t, nil)
+	editProjectConfig(t, project, func(cfg map[string]any) {
+		cfg["claude"] = map[string]any{"start_with_orchestrator": true}
+	})
+	mustRun(t, runApply, "--no-review")
+	if got := claudeDoc(t, project)["agent"]; got != "orchestrator" {
+		t.Fatalf("precondition: agent = %v", got)
+	}
+	setClaudeAdapter(t, project, "settings", map[string]any{"agent": "mine"})
+	mustRun(t, runApply, "--no-review")
+	if got := claudeDoc(t, project)["agent"]; got != "mine" {
+		t.Errorf("agent = %v, want the declared one", got)
+	}
+}

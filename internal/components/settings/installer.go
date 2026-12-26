@@ -11,6 +11,7 @@ import (
 
 	"github.com/PedroMosquera/squadai/internal/adapters/claude"
 	"github.com/PedroMosquera/squadai/internal/components/hooks"
+	"github.com/PedroMosquera/squadai/internal/components/permissions"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
@@ -265,17 +266,11 @@ func (i *Installer) merge(agent domain.AgentID, projectDir, path string, policy 
 	if problem != nil && !managed.Unwritable(problem) {
 		return merge{}, fmt.Errorf("read settings file: %w", problem)
 	}
-	want, have := maps.Clone(i.adapterSettings[string(agent)]), maps.Clone(existing)
+	want := maps.Clone(i.adapterSettings[string(agent)])
 	if agent == domain.AgentOpenCode && len(want) > 0 {
 		want["$schema"] = "https://opencode.ai/config.json"
-		if rules, declared := want[openCodeRules]; declared {
-			want[openCodeRules] = spelledOut(rules, rules)
-			if own, present := have[openCodeRules]; present {
-				have[openCodeRules] = spelledOut(own, want[openCodeRules])
-			}
-		}
 	}
-	parts, err := managed.MergeSettings(projectDir, path, yieldingKeys(agent), want, have, managed.SettingsOptions{
+	parts, err := managed.MergeSettings(projectDir, path, yieldingKeys(agent), want, existing, managed.SettingsOptions{
 		Overwrite: policy.EffectiveOverrides(path, slices.Concat(slices.Collect(maps.Keys(want)), yieldingKeys(agent))),
 		Elsewhere: func(text string) bool { return text == claude.AgentTeamsEnvVar || hooks.MentionsOwned([]byte(text)) },
 	})
@@ -286,44 +281,14 @@ func (i *Installer) merge(agent domain.AgentID, projectDir, path string, policy 
 	m := merge{existing: existing, doc: make(map[string]any), declared: len(want) > 0, parts: parts}
 	maps.Copy(m.doc, existing)
 	for key, value := range parts.Values {
-		switch {
-		case value == nil:
+		if m.doc[key] = value; value == nil {
 			delete(m.doc, key)
-		case parts.Wrote(key) != nil || !managedKeysMatch(have, map[string]any{key: value}):
-			m.doc[key] = value
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(parts.Conflicts)) {
 		m.conflicts = append(m.conflicts, fileutil.MergeConflict{Key: key, UserValue: existing[key], IncomingValue: parts.Conflicts[key]})
 	}
 	return m, problem
-}
-
-const openCodeRules = "permission"
-
-// spelledOut returns OpenCode's permission rules with a single word for all of
-// them, for bash or for read as a rule for "*", where like has one too or says
-// something about it. The permissions component does the same to add its rules.
-func spelledOut(rules, like any) any {
-	all := func(value any) any {
-		if word, isWord := value.(string); isWord {
-			return map[string]any{"*": word}
-		}
-		return value
-	}
-	rules = all(rules)
-	object, isMap := rules.(map[string]any)
-	sections, _ := all(like).(map[string]any)
-	if !isMap {
-		return rules
-	}
-	object = maps.Clone(object)
-	for _, name := range []string{"bash", "read"} {
-		if _, both := sections[name]; both && object[name] != nil {
-			object[name] = all(object[name])
-		}
-	}
-	return object
 }
 
 // render returns doc, one of m, as the content of the file at path.
@@ -333,22 +298,30 @@ func (m merge) render(agent domain.AgentID, projectDir, path string, doc map[str
 		return nil, err
 	}
 	if agent == domain.AgentOpenCode {
-		placeRules(order.Child(openCodeRules), doc[openCodeRules], m.parts.Wrote(openCodeRules))
+		for _, path := range managed.RuleSets(doc) {
+			at := order
+			for _, name := range path {
+				at = at.Child(name)
+			}
+			placeRules(at, valueAt(doc, path), valueAt(map[string]any{path[0]: m.parts.Wrote(path[0])}, path))
+		}
 	}
 	return order.Marshal(doc)
 }
 
 // placeRules gives the rules that order lacks a place. OpenCode applies the last
 // one that matches: a rule of the setup goes after those of its own that sort
-// before it, the general ones, but ahead of a deny that is not its own.
+// before it, the general ones, and after each that it restricts, but ahead of a
+// deny that is not its own.
 func placeRules(order *fileutil.KeyOrder, rules, own any) {
 	all, _ := rules.(map[string]any)
 	mine, _ := own.(map[string]any)
 	for _, name := range slices.Sorted(maps.Keys(all)) {
 		if keys := order.Keys(); !slices.Contains(keys, name) {
-			at := 0
+			at, strength := 0, managed.RuleStrength(all[name])
 			for i, key := range keys {
-				if mine[key] != nil && mine[name] != nil && key < name {
+				general := mine[key] != nil && mine[name] != nil && key < name
+				if general || permissions.Covers(key, name) && managed.RuleStrength(all[key]) < strength {
 					at = i + 1
 				}
 			}
@@ -360,6 +333,15 @@ func placeRules(order *fileutil.KeyOrder, rules, own any) {
 		}
 		placeRules(order.Child(name), all[name], mine[name])
 	}
+}
+
+func valueAt(doc map[string]any, path []string) any {
+	var value any = doc
+	for _, name := range path {
+		object, _ := value.(map[string]any)
+		value = object[name]
+	}
+	return value
 }
 
 // conflictsToDomain adapts fileutil merge conflicts into domain.Conflict.

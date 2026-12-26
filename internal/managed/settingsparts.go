@@ -1,7 +1,6 @@
 package managed
 
 import (
-	"fmt"
 	"maps"
 	"slices"
 )
@@ -76,6 +75,9 @@ func MergeSettings(projectRoot, configFile string, yielding []string, want, have
 }
 
 func (m *SettingsMerge) merge(key string, want, have any, entry managedFileEntry, record settingsRecord, onRecord, firm bool, opts SettingsOptions) {
+	forms := inOneForm(key, want, have, record.Wrote, record.Found)
+	inFile := have
+	want, have, record.Wrote, record.Found = forms[0], forms[1], forms[2], forms[3]
 	doc := map[string]any{key: clone(have)}
 	if have == nil {
 		delete(doc, key)
@@ -103,14 +105,26 @@ func (m *SettingsMerge) merge(key string, want, have any, entry managedFileEntry
 		return before
 	})
 	for _, p := range wroteParts {
-		if current, state := p.find(doc); !asked[p.id] && state == present && same(current, p.value) && !p.among(paths) {
+		current, state := p.find(doc)
+		if asked[p.id] || state != present || !same(current, p.value) || p.among(paths) {
+			continue
+		}
+		if rule := entry.ruleBelow(p); rule != "" {
+			p.value = rule
+			p.set(doc, nil)
+		} else {
 			p.drop(doc)
 		}
 	}
+	paths, _ = entry.recorded(key, doc[key])
 
 	// A new rule can weaken those that the user had first, wherever it goes.
-	rulesFirst := key == rulesKey && record.Wrote == nil && !entry.whole(key) &&
-		slices.ContainsFunc(partsOf(key, have), func(p part) bool { return !p.among(paths) })
+	rulesFirst := func(p part) bool {
+		set := ruleSet(p.path)
+		beside := func(q part) bool { return slices.Equal(ruleSet(q.path), set) }
+		return set != nil && !entry.whole(key) && !slices.ContainsFunc(wroteParts, beside) &&
+			slices.ContainsFunc(partsOf(key, have), func(q part) bool { return beside(q) && !q.among(paths) })
+	}
 	agreed := slices.Contains(opts.Overwrite, key)
 	var wrote, found, clashes []part
 	mine := make(map[string]bool)
@@ -118,12 +132,15 @@ func (m *SettingsMerge) merge(key string, want, have any, entry managedFileEntry
 		current, state := p.find(doc)
 		before, wasMine := recorded[p.id]
 		claimed := wasMine || !onRecord && entry.whole(key)
+		there := p
+		there.value = current
 		switch {
 		case state == present && same(current, p.value):
 			mine[p.id] = wasMine && same(before, current) || !onRecord && entry.whole(key) && !p.protects()
 		case agreed && (firm || state != blocked),
-			state == absent && !rulesFirst,
+			state == absent && !rulesFirst(p),
 			state == present && wasMine && same(before, current),
+			firm && state == present && there.among(paths),
 			firm && claimed && !p.weakens(current):
 			mine[p.id] = true
 			p.set(doc, func(id string) bool { return mine[id] })
@@ -171,25 +188,11 @@ func (m *SettingsMerge) merge(key string, want, have any, entry managedFileEntry
 		}
 	}
 	m.records[key] = next
-	m.Values[key] = doc[key]
-	m.Changed = m.Changed || !same(doc[key], have)
-}
-
-// protects reports whether p is a rule whose loss would let something through.
-func (p part) protects() bool {
-	if p.path[0] == rulesKey {
-		return p.kind == child && ruleStrength(p.value) > 0
+	if same(doc[key], have) {
+		m.Values[key] = inFile
+		return
 	}
-	return p.kind == element && len(p.path) == 2 && (p.path[1] == "deny" || p.path[1] == "ask")
-}
-
-// weakens reports whether p would replace current by a rule that lets more through.
-func (p part) weakens(current any) bool {
-	return p.path[0] == rulesKey && ruleStrength(p.value) < ruleStrength(current)
-}
-
-func ruleStrength(rule any) int {
-	return slices.Index([]string{"allow", "ask", "deny"}, fmt.Sprint(rule))
+	m.Values[key], m.Changed = doc[key], true
 }
 
 // among reports whether one of paths, as in ManagedPaths, names p or an object

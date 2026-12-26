@@ -69,10 +69,13 @@ func randomFirm(r *rand.Rand, prefix string) map[string]any {
 		doc["sandbox"] = map[string]any{prefix + "on": r.Intn(2) == 0, "net": map[string]any{prefix + "hosts": []any{fmt.Sprint(r.Intn(3)), "x"}}}
 	}
 	if r.Intn(2) == 0 {
-		doc["list"] = []any{prefix + fmt.Sprint(r.Intn(3)), prefix + "x"}
+		doc["plugin"] = []any{prefix + fmt.Sprint(r.Intn(3)), prefix + "x"}
 	}
 	if r.Intn(2) == 0 {
-		doc[prefix+"kind"] = []any{"text", 1.0, map[string]any{"a": 1.0}, map[string]any{"a": map[string]any{"b": 1.0}}, []any{"a"}}[r.Intn(5)]
+		doc["formatter"] = map[string]any{prefix: []any{"-e", fmt.Sprint(r.Intn(3)), "-e", "x"}}
+	}
+	if r.Intn(2) == 0 {
+		doc[prefix+"kind"] = []any{"text", 1.0, []any{}, map[string]any{"a": 1.0}, map[string]any{"a": map[string]any{"b": 1.0}}, []any{"a"}}[r.Intn(6)]
 	}
 	return doc
 }

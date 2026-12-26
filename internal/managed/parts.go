@@ -25,14 +25,24 @@ const (
 	hook
 )
 
-const (
-	hooksKey = "hooks"
-	rulesKey = "permission" // OpenCode's: the last rule that matches applies
-)
+const hooksKey = "hooks"
 
 // onlyListed are lists that rule out what is not in them. An addition of the
 // user would undo them, so they have one owner.
 var onlyListed = []string{"availableModels", "enabled_providers"}
+
+// sets are where each entry of a list stands for itself. Any other list is one
+// value: a command line breaks when a repeated word goes or a new one comes last.
+var sets = [][]string{
+	{hooksKey}, {"permissions"}, {"sandbox"}, {"enabledMcpjsonServers"}, {"disabledMcpjsonServers"},
+	{"instructions"}, {"plugin"}, {"disabled_providers"}, {"watcher"},
+}
+
+func isSet(path []string) bool {
+	return path[len(path)-1] != "args" && slices.ContainsFunc(sets, func(set []string) bool {
+		return len(set) <= len(path) && slices.Equal(set, path[:len(set)])
+	})
+}
 
 type partState int
 
@@ -70,17 +80,19 @@ func partsOf(key string, value any) []part {
 }
 
 func walk(value any, path []string) (out []part) {
-	switch v := value.(type) {
-	case map[string]any:
-		for _, name := range slices.Sorted(maps.Keys(v)) {
-			out = append(out, walk(v[name], append(slices.Clone(path), name))...)
+	object, isMap := value.(map[string]any)
+	list, isList := value.([]any)
+	switch {
+	case isMap:
+		for _, name := range slices.Sorted(maps.Keys(object)) {
+			out = append(out, walk(object[name], append(slices.Clone(path), name))...)
 		}
-	case []any:
-		for _, e := range v {
+	case isList && isSet(path):
+		for _, e := range list {
 			out = append(out, part{kind: element, path: path, id: idOf(path, textOf(e)), value: e})
 		}
 	default:
-		out = append(out, part{kind: child, path: path, id: idOf(path), value: v})
+		out = append(out, part{kind: child, path: path, id: idOf(path), value: value})
 	}
 	return out
 }
@@ -314,11 +326,16 @@ func valueOf(key string, parts []part) any {
 }
 
 func without(key string, value, recorded any) any {
-	doc := map[string]any{key: clone(value)}
-	for _, p := range partsOf(key, recorded) {
+	forms := inOneForm(key, value, recorded)
+	doc, dropped := map[string]any{key: forms[0]}, false
+	for _, p := range partsOf(key, forms[1]) {
 		if current, state := p.find(doc); state == present && same(current, p.value) {
 			p.drop(doc)
+			dropped = true
 		}
+	}
+	if !dropped {
+		return value
 	}
 	return doc[key]
 }
