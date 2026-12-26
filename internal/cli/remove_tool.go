@@ -101,7 +101,7 @@ func removeTools(tools []string, homeDir, projectDir string, dryRun, jsonOut boo
 		result.Deleted = append(result.Deleted, dryRunEmptyManagedDirs(projectDir, slices.Clone(result.Deleted))...)
 	} else if toBackup := slices.Concat(result.Deleted, result.Stripped, result.Updated); len(toBackup)+len(on) > 0 {
 		store := backup.NewStore(backup.ResolveBackupDir(merged.Paths.BackupDir, homeDir))
-		manifest, err := store.SnapshotFiles(projectDir, append(toBackup, setupPath, managed.SidecarPath(projectDir)), "remove")
+		manifest, err := store.SnapshotFiles(projectDir, slices.Concat(toBackup, codexRecord(result), []string{setupPath, managed.SidecarPath(projectDir)}), "remove")
 		if err != nil {
 			return fmt.Errorf("create backup: %w", err)
 		}
@@ -353,7 +353,7 @@ func printToolRemoval(w io.Writer, result removeResult, stay, tools []string, se
 	for _, p := range result.Updated {
 		fmt.Fprintf(w, "  %s %s (worded for the tools that are left)\n", updated, p)
 	}
-	printStaying(w, stay, result.Instructions)
+	printStaying(w, stay, result)
 	if !leftOn {
 		fmt.Fprintln(w, "No tool is on after this. The setup stays in .squadai. To take that out too, run: squadai remove --force")
 	}

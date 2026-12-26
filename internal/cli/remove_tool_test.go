@@ -392,3 +392,26 @@ func TestRemoveOneTool_WithoutASetup_SaysWhatRemainsToBeDone(t *testing.T) {
 		t.Errorf("remove made a setup (%v)", err)
 	}
 }
+
+func TestRemove_NamesWhatTheUserAddedToAServer(t *testing.T) {
+	newMachineWithEveryTool(t)
+	project := t.TempDir()
+	t.Chdir(project)
+	initAndApply(t, "--methodology=tdd", "--agents=cursor,claude-code", "--mcp=context7")
+	path := filepath.Join(project, ".cursor", "mcp.json")
+	doc := jsonObject(t, path)
+	server := object(object(doc, "mcpServers"), "context7")
+	server["env"], server["timeout"] = map[string]any{"K": "1"}, 5
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeUserFile(t, path, string(data))
+
+	for _, flags := range [][]string{{"--dry-run"}, {"--dry-run", "--agent=cursor"}, {"--force", "--agent=cursor"}} {
+		out := mustRun(t, runRemove, flags...)
+		if len(linesWith(out, filepath.Join(".cursor", "mcp.json"), "context7 (env.K, timeout)")) != 1 || strings.Contains(out, ".mcp.json: ") {
+			t.Errorf("remove %v does not name the fields that go too:\n%s", flags, out)
+		}
+	}
+}

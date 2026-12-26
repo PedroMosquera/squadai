@@ -4,10 +4,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/codexconfig"
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 )
 
 // startField is the name on record for what a server starts.
@@ -101,4 +104,59 @@ func WriteEntryFields(projectRoot, configFile, key string, entries map[string]En
 	entry.EntryFields[key] = entries
 	doc.ManagedFiles[configFile] = entry
 	return writeDoc(projectRoot, file, doc)
+}
+
+// UserFields names what the user added to or changed in the children that
+// SquadAI wrote into the file at path, as in "context7 (env.KEY, timeout)".
+func UserFields(projectRoot, path string) ([]string, error) {
+	mu.Lock()
+	defer mu.Unlock()
+
+	doc, _, configFile, err := loadFor(projectRoot, path)
+	if err != nil {
+		return nil, err
+	}
+	entry := doc.ManagedFiles[configFile]
+	if len(entry.EntryFields) == 0 {
+		return nil, nil
+	}
+	file, err := fileutil.ReadJSONTarget(projectRoot, path)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	var out []string
+	for _, key := range slices.Sorted(maps.Keys(entry.EntryFields)) {
+		children, _ := file[key].(map[string]any)
+		for _, name := range slices.Sorted(maps.Keys(entry.EntryFields[key])) {
+			child, _ := children[name].(map[string]any)
+			record := entry.EntryFields[key][name]
+			if !record.Started(child) {
+				continue
+			}
+			if added := record.notWritten(child); len(added) > 0 {
+				out = append(out, fmt.Sprintf("%s (%s)", name, strings.Join(added, ", ")))
+			}
+		}
+	}
+	return out, nil
+}
+
+func (f EntryFields) notWritten(child map[string]any) []string {
+	var out []string
+	for field, value := range child {
+		if f.Wrote(field, value) {
+			continue
+		}
+		entries, _ := value.(map[string]any)
+		for entry, v := range entries {
+			if !f.Wrote(field+"."+entry, v) {
+				out = append(out, field+"."+entry)
+			}
+		}
+		if len(entries) == 0 {
+			out = append(out, field)
+		}
+	}
+	slices.Sort(out)
+	return out
 }

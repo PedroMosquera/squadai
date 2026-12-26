@@ -499,6 +499,9 @@ func TestCodexConfig_RestoreBringsBackTheFileAndItsRecord(t *testing.T) {
 			return RunApply([]string{"--json"}, out)
 		},
 		"remove": func(out *bytes.Buffer) error { return RunRemove([]string{"--force", "--json"}, out) },
+		"remove one tool": func(out *bytes.Buffer) error {
+			return RunRemove([]string{"--force", "--json", "--agent=codex"}, out)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer

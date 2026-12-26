@@ -153,6 +153,9 @@ type removeResult struct {
 	Kept []string `json:"kept"`
 	// Instructions are the files whose project instructions go too.
 	Instructions []string `json:"instructions"`
+	// UserFields are the values the user added to a server of SquadAI's, by file.
+	// They go with the server.
+	UserFields map[string][]string `json:"user_fields"`
 	// SwitchedOff are the tools that remove --agent turned off in the setup.
 	SwitchedOff []string `json:"switched_off"`
 	// Updated are the files whose text depends on which tools are left.
@@ -322,7 +325,7 @@ func RunRemove(args []string, stdout io.Writer) error {
 		for _, p := range result.Stripped {
 			fmt.Fprintf(stdout, "  strip:   %s (user content preserved)\n", p)
 		}
-		printStaying(stdout, stay, result.Instructions)
+		printStaying(stdout, stay, result)
 		return nil
 	}
 
@@ -337,11 +340,7 @@ func RunRemove(args []string, stdout io.Writer) error {
 		}
 		settings = append(settings, files...)
 	}
-	if record, err := codexconfig.RecordPath(); err == nil && slices.ContainsFunc(slices.Concat(result.Deleted, result.Stripped), codexconfig.IsConfig) {
-		if _, err := os.Stat(record); err == nil {
-			settings = append(settings, record)
-		}
-	}
+	settings = append(settings, codexRecord(result)...)
 	var backupID string
 	if toBackup := slices.Concat(result.Deleted, result.Stripped, settings); len(toBackup) > 0 {
 		manifest, err := store.SnapshotFiles(projectDir, toBackup, "remove")
@@ -391,7 +390,7 @@ func RunRemove(args []string, stdout io.Writer) error {
 		for _, p := range result.Stripped {
 			fmt.Fprintf(stdout, "  stripped: %s (user content preserved)\n", p)
 		}
-		printStaying(stdout, stay, result.Instructions)
+		printStaying(stdout, stay, result)
 	}
 
 	agentIDs := make([]string, 0, len(adapters))
@@ -516,6 +515,7 @@ type removal struct {
 	link    string // the link out of the project that keeps SquadAI's content there
 
 	instructions bool
+	userFields   []string
 	left         string // of removalStrip: what may be SquadAI's too
 }
 
@@ -583,9 +583,19 @@ func applyRemovals(projectDir string, removals []removal) error {
 	return nil
 }
 
+// codexRecord returns what a backup needs along with Codex's own configuration.
+func codexRecord(result removeResult) []string {
+	if record, err := codexconfig.RecordPath(); err == nil && slices.ContainsFunc(slices.Concat(result.Deleted, result.Stripped), codexconfig.IsConfig) {
+		if _, err := os.Stat(record); err == nil {
+			return []string{record}
+		}
+	}
+	return nil
+}
+
 // summarize lists what removals do, and why each file that stays does.
 func summarize(removals []removal) (result removeResult, stay []string) {
-	result = removeResult{Deleted: []string{}, Stripped: []string{}, Kept: []string{}, Instructions: []string{}, SwitchedOff: []string{}, Updated: []string{}}
+	result = removeResult{Deleted: []string{}, Stripped: []string{}, Kept: []string{}, Instructions: []string{}, SwitchedOff: []string{}, Updated: []string{}, UserFields: map[string][]string{}}
 	behind := map[string]int{}
 	for _, r := range removals {
 		if r.link != "" {
@@ -617,6 +627,9 @@ func summarize(removals []removal) (result removeResult, stay []string) {
 		}
 		if r.instructions {
 			result.Instructions = append(result.Instructions, r.path)
+		}
+		if len(r.userFields) > 0 {
+			result.UserFields[r.path] = r.userFields
 		}
 	}
 	return result, stay
@@ -665,6 +678,11 @@ func planRemoval(projectDir, path string, squadAIs bool, whyKeep func(path strin
 			return r, nil
 		}
 	}
+	if strings.EqualFold(filepath.Ext(path), ".json") {
+		if r.userFields, err = managed.UserFields(projectDir, path); err != nil {
+			return removal{}, err
+		}
+	}
 	if whole == "" || whole == domain.ComponentAgents {
 		data, err := fileutil.ReadText(path)
 		if err != nil {
@@ -709,11 +727,17 @@ func printRemoveJSON(w io.Writer, result removeResult) error {
 	return nil
 }
 
-func printStaying(w io.Writer, stay, instructions []string) {
+func printStaying(w io.Writer, stay []string, result removeResult) {
 	for _, line := range stay {
 		fmt.Fprintf(w, "  kept:    %s\n", line)
 	}
-	if len(instructions) > 0 {
+	if len(result.UserFields) > 0 {
+		fmt.Fprintln(w, "Note: you added something to these MCP servers of SquadAI, which goes with them. The backup keeps it.")
+		for _, path := range slices.Sorted(maps.Keys(result.UserFields)) {
+			fmt.Fprintf(w, "  %s: %s\n", path, strings.Join(result.UserFields[path], ", "))
+		}
+	}
+	if instructions := result.Instructions; len(instructions) > 0 {
 		fmt.Fprintln(w, "Note: these files hold project instructions from /squadai-init, which go too. The backup keeps them.")
 		for _, path := range instructions {
 			fmt.Fprintf(w, "  %s\n", path)
