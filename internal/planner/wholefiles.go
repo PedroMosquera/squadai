@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/cleanup"
@@ -54,15 +55,21 @@ func (p *Planner) WrittenBefore(actions []domain.PlannedAction) (map[string][]by
 	if err != nil {
 		return nil, fmt.Errorf("read what earlier runs wrote: %w", err)
 	}
-	mentioned := map[string]bool{}
+	var mentioned []os.FileInfo // one file can have two names
 	for _, a := range actions {
-		mentioned[a.TargetPath] = true
+		if info, err := os.Stat(a.TargetPath); err == nil {
+			mentioned = append(mentioned, info)
+		}
 	}
 	texts := map[string][]byte{}
 	for _, rel := range recorded {
 		path := filepath.Join(w.projectDir, filepath.FromSlash(rel))
 		component := cleanup.WholeFileComponent(w.projectDir, path)
-		if component == "" || mentioned[path] || fileutil.LeadsOutside(w.projectDir, path) {
+		if component == "" || fileutil.LeadsOutside(w.projectDir, path) {
+			continue
+		}
+		info, err := os.Stat(path)
+		if err != nil || slices.ContainsFunc(mentioned, func(m os.FileInfo) bool { return os.SameFile(m, info) }) {
 			continue
 		}
 		data, err := fileutil.ReadText(path)

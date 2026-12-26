@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/PedroMosquera/squadai/internal/cleanup"
+	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/marker"
 )
 
@@ -220,6 +222,28 @@ func TestApply_RecordsFilesThatAreRightAlready(t *testing.T) {
 	}
 }
 
+// recordFits checks that SquadAI takes none of its own files for changed.
+func recordFits(t *testing.T, project string) {
+	t.Helper()
+	recorded, err := managed.ListRecordedFiles(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range recorded {
+		path := filepath.Join(project, filepath.FromSlash(file))
+		if cleanup.WholeFileComponent(project, path) == "" {
+			continue
+		}
+		record, err := cleanup.Lookup(project, path, []byte(readFile(t, path)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if record.Known && !record.Same {
+			t.Errorf("the record of %s does not fit the file", file)
+		}
+	}
+}
+
 // A teammate without Claude Code applies first after an upgrade.
 func TestApply_RecordsRolesOfAToolThatIsNotOnThisMachine(t *testing.T) {
 	makeCheck := func(cfg map[string]any) { object(cfg, "meta")["test_command"] = "make check" }
@@ -230,6 +254,8 @@ func TestApply_RecordsRolesOfAToolThatIsNotOnThisMachine(t *testing.T) {
 			changed := filepath.Join(project, ".claude", "agents", "reviewer.md")
 			own := map[string]string{".claude/agents/reviewer.md": readFile(t, changed) + "\nMy own line.\n"}
 			writeUserFile(t, changed, own[".claude/agents/reviewer.md"])
+			orchestrator := filepath.Join(project, ".claude", "agents", "orchestrator.md")
+			writeUserFile(t, orchestrator, strings.Replace(readFile(t, orchestrator), "<!-- empty until /squadai-init populates -->", "Releases go out on Fridays.", 1))
 
 			newMachine(t, ".config/opencode")
 			if editedFirst {
@@ -239,6 +265,7 @@ func TestApply_RecordsRolesOfAToolThatIsNotOnThisMachine(t *testing.T) {
 			if said := strings.Contains(first, `every role shows test command "go test ./..."`); said != editedFirst {
 				t.Errorf("apply says which earlier setting it took: %v, want %v\n%s", said, editedFirst, first)
 			}
+			recordFits(t, project)
 
 			newMachine(t, ".config/opencode", ".claude")
 			if !editedFirst {
@@ -255,9 +282,31 @@ func TestApply_RecordsRolesOfAToolThatIsNotOnThisMachine(t *testing.T) {
 					t.Errorf("%s still has the old test command", role)
 				}
 			}
+			if !strings.Contains(readFile(t, orchestrator), "Releases go out on Fridays.") {
+				t.Error("the project instructions are gone")
+			}
 			passesVerify(t)
 		})
 	}
+}
+
+func TestApply_RecordsAFileWithTwoNamesAsItIsNow(t *testing.T) {
+	project := projectFrom(t, "0.9.0-sdd")
+	t.Chdir(project)
+	skills := filepath.Join(project, ".claude", "skills")
+	if err := os.RemoveAll(skills); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../.agents/skills", skills); err != nil {
+		t.Fatal(err)
+	}
+	before := readFile(t, filepath.Join(skills, "testing", "SKILL.md"))
+	newMachine(t, ".config/opencode")
+	applyOutput(t)
+	if readFile(t, filepath.Join(skills, "testing", "SKILL.md")) == before {
+		t.Fatal("precondition: this version changes the skill")
+	}
+	recordFits(t, project)
 }
 
 func TestApply_UpdatesARoleThatHoldsProjectInstructions(t *testing.T) {
