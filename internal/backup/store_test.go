@@ -554,3 +554,78 @@ func TestManifest_JSONRoundTrip(t *testing.T) {
 		t.Errorf("AffectedFiles = %d, want 1", len(m.AffectedFiles))
 	}
 }
+
+func modeOf(t *testing.T, path string) os.FileMode {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Mode().Perm()
+}
+
+func TestSnapshotFiles_IsPrivate(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "backups")
+	path := filepath.Join(t.TempDir(), "x")
+	if err := os.WriteFile(path, []byte("token"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := NewStore(base).SnapshotFiles([]string{path}, "apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]os.FileMode{"": 0o700, "files": 0o700, "files/0": 0o600, "manifest.json": 0o600} {
+		if got := modeOf(t, filepath.Join(base, m.ID, name)); got != want {
+			t.Errorf("%q in the backup has mode %o, want %o", name, got, want)
+		}
+	}
+}
+
+func TestRestore_GivesTheModeBack(t *testing.T) {
+	tests := map[string]struct {
+		before, after, want os.FileMode
+		gone, oldBackup     bool
+	}{
+		"made wider":               {before: 0o600, after: 0o644, want: 0o600},
+		"made narrower":            {before: 0o755, after: 0o600, want: 0o755},
+		"deleted":                  {before: 0o600, gone: true, want: 0o600},
+		"old backup":               {before: 0o600, after: 0o600, want: 0o600, oldBackup: true},
+		"old backup, file deleted": {before: 0o600, gone: true, want: 0o644, oldBackup: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			store := NewStore(t.TempDir())
+			path := filepath.Join(t.TempDir(), "x")
+			if err := os.WriteFile(path, []byte("mine\n"), tt.before); err != nil {
+				t.Fatal(err)
+			}
+			m, err := store.SnapshotFiles([]string{path}, "apply")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.oldBackup {
+				m.AffectedFiles[0].Mode = 0
+				if err := store.writeManifest(m.ID, m); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if !tt.gone {
+				if err := os.WriteFile(path, []byte("squadai\n"), tt.after); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := store.Restore(m.ID); err != nil {
+				t.Fatal(err)
+			}
+			if got := modeOf(t, path); got != tt.want {
+				t.Errorf("mode %o, want %o", got, tt.want)
+			}
+			if body, _ := os.ReadFile(path); string(body) != "mine\n" {
+				t.Errorf("content %q", body)
+			}
+		})
+	}
+}

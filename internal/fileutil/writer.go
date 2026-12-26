@@ -18,7 +18,27 @@ type WriteResult struct {
 // WriteAtomic writes content to path atomically using a temp file + rename.
 // It creates parent directories as needed. If the file already exists with
 // identical content, it is left untouched (idempotent).
+//
+// An existing file keeps its mode, plus the execute bits of perm.
 func WriteAtomic(path string, content []byte, perm os.FileMode) (WriteResult, error) {
+	if info, err := os.Stat(path); err == nil {
+		mode := info.Mode().Perm()
+		perm = mode | perm&(mode>>2)&0o111 // whoever can read it can run it
+	}
+	return replace(path, content, perm)
+}
+
+// RestoreFile is WriteAtomic for a file that gets back an earlier mode, which it
+// never has with the present content.
+func RestoreFile(path string, content []byte, mode os.FileMode) error {
+	res, err := replace(path, content, mode)
+	if err != nil || res.Changed {
+		return err
+	}
+	return os.Chmod(path, mode)
+}
+
+func replace(path string, content []byte, perm os.FileMode) (WriteResult, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return WriteResult{}, err

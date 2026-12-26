@@ -49,7 +49,7 @@ func (s *Store) SnapshotFiles(paths []string, command string) (*Manifest, error)
 	backupDir := filepath.Join(s.baseDir, id)
 	filesDir := filepath.Join(backupDir, "files")
 
-	if err := os.MkdirAll(filesDir, 0755); err != nil {
+	if err := os.MkdirAll(filesDir, 0700); err != nil {
 		return nil, fmt.Errorf("create backup dir: %w", err)
 	}
 
@@ -79,11 +79,17 @@ func (s *Store) SnapshotFiles(paths []string, command string) (*Manifest, error)
 			return nil, fmt.Errorf("read %s: %w", path, err)
 		}
 
+		info, err := os.Stat(path)
+		if err != nil {
+			os.RemoveAll(backupDir)
+			return nil, fmt.Errorf("stat %s: %w", path, err)
+		}
 		snap.ExistedBefore = true
 		snap.ChecksumBefore = Checksum(data)
+		snap.Mode = info.Mode().Perm()
 
 		dest := filepath.Join(backupDir, snap.BackupFile)
-		if _, err := fileutil.WriteAtomic(dest, data, 0644); err != nil {
+		if _, err := fileutil.WriteAtomic(dest, data, 0600); err != nil {
 			os.RemoveAll(backupDir)
 			return nil, fmt.Errorf("backup %s: %w", path, err)
 		}
@@ -226,7 +232,14 @@ func (s *Store) restoreFiles(id string) (*Manifest, error) {
 			return nil, fmt.Errorf("create dir for %s: %w", snap.Path, err)
 		}
 
-		if _, err := fileutil.WriteAtomic(snap.Path, data, 0644); err != nil {
+		mode := snap.Mode
+		if mode == 0 {
+			mode = 0o644
+			if info, err := os.Stat(snap.Path); err == nil {
+				mode = info.Mode().Perm()
+			}
+		}
+		if err := fileutil.RestoreFile(snap.Path, data, mode); err != nil {
 			return nil, fmt.Errorf("restore %s: %w", snap.Path, err)
 		}
 	}
@@ -241,7 +254,7 @@ func (s *Store) writeManifest(id string, m *Manifest) error {
 	if err != nil {
 		return fmt.Errorf("marshal manifest: %w", err)
 	}
-	if _, err := fileutil.WriteAtomic(path, append(data, '\n'), 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(path, append(data, '\n'), 0600); err != nil {
 		return fmt.Errorf("write manifest: %w", err)
 	}
 	return nil

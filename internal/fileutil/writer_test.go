@@ -130,3 +130,26 @@ func TestReadFileOrEmpty_MissingFile(t *testing.T) {
 		t.Errorf("expected empty bytes for missing file, got %d bytes", len(data))
 	}
 }
+
+func TestWriteAtomic_KeepsTheModeAndAddsExecuteBits(t *testing.T) {
+	tests := []struct{ existing, asked, want os.FileMode }{
+		{0o600, 0o644, 0o600},
+		{0o644, 0o600, 0o644},
+		{0o444, 0o644, 0o444},
+		{0o755, 0o644, 0o755},
+		{0o644, 0o755, 0o755},
+		{0o600, 0o755, 0o700},
+	}
+	for _, tt := range tests {
+		path := filepath.Join(t.TempDir(), "x")
+		if err := os.WriteFile(path, []byte("old"), tt.existing); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := WriteAtomic(path, []byte("new"), tt.asked); err != nil {
+			t.Fatal(err)
+		}
+		if info, _ := os.Stat(path); info.Mode().Perm() != tt.want {
+			t.Errorf("%o written as %o has mode %o, want %o", tt.existing, tt.asked, info.Mode().Perm(), tt.want)
+		}
+	}
+}

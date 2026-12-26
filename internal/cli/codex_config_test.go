@@ -492,6 +492,9 @@ func TestCodexConfig_RestoreBringsBackTheFileAndItsRecord(t *testing.T) {
 	before := readFile(t, path)
 	record := filepath.Join(os.Getenv("HOME"), ".squadai", "codex-servers.json")
 	known := readFile(t, record)
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	for name, change := range map[string]func(*bytes.Buffer) error{
 		"apply": func(out *bytes.Buffer) error {
@@ -516,6 +519,15 @@ func TestCodexConfig_RestoreBringsBackTheFileAndItsRecord(t *testing.T) {
 			}
 			if err := RunRestore([]string{report.ID}, &bytes.Buffer{}); err != nil {
 				t.Fatal(err)
+			}
+			copies, err := filepath.Glob(filepath.Join(os.Getenv("HOME"), ".squadai", "backups", report.ID, "files", "*"))
+			if err != nil || len(copies) == 0 {
+				t.Fatalf("precondition: the backup has files, got %v, %v", copies, err)
+			}
+			for _, file := range append(copies, path, record) {
+				if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
+					t.Errorf("%s may hold a secret: mode %v, %v", file, info.Mode().Perm(), err)
+				}
 			}
 			if readFile(t, path) != before || readFile(t, record) != known {
 				t.Errorf("the file:\n%s\nthe record:\n%s", readFile(t, path), readFile(t, record))
