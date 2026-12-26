@@ -335,6 +335,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 				fmt.Fprintln(stdout, note)
 			}
 		}
+		writeServerNotes(stdout, p)
 		return nil
 	}
 
@@ -598,11 +599,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	if note := claudePluginInstallNote(p.ComponentInstallers()); note != "" {
 		fmt.Fprintln(stdout, note)
 	}
-	if servers, ok := p.ComponentInstallers()[domain.ComponentMCP].(*mcp.Installer); ok {
-		for _, note := range servers.Notes() {
-			fmt.Fprintln(stdout, "Note: "+note)
-		}
-	}
+	writeServerNotes(stdout, p)
 
 	for _, note := range hookNotes {
 		fmt.Fprintln(stdout, note)
@@ -618,6 +615,14 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 func writeLeftAlone(stdout io.Writer, actions []domain.PlannedAction) {
 	for _, line := range cleanup.LeftAlone(actions) {
 		fmt.Fprintf(stdout, "Note: %s\n", line)
+	}
+}
+
+func writeServerNotes(stdout io.Writer, p *planner.Planner) {
+	if servers, ok := p.ComponentInstallers()[domain.ComponentMCP].(*mcp.Installer); ok {
+		for _, note := range servers.Notes() {
+			fmt.Fprintln(stdout, "Note: "+note)
+		}
 	}
 }
 

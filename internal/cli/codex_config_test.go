@@ -492,6 +492,9 @@ func TestCodexConfig_RestoreBringsBackTheFileAndItsRecord(t *testing.T) {
 	before := readFile(t, path)
 	record := filepath.Join(os.Getenv("HOME"), ".squadai", "codex-servers.json")
 	known := readFile(t, record)
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	for name, change := range map[string]func(*bytes.Buffer) error{
 		"apply": func(out *bytes.Buffer) error {
@@ -519,6 +522,15 @@ func TestCodexConfig_RestoreBringsBackTheFileAndItsRecord(t *testing.T) {
 			}
 			if err := RunRestore([]string{report.ID}, &bytes.Buffer{}); err != nil {
 				t.Fatal(err)
+			}
+			copies, err := filepath.Glob(filepath.Join(os.Getenv("HOME"), ".squadai", "backups", report.ID, "files", "*"))
+			if err != nil || len(copies) == 0 {
+				t.Fatalf("precondition: the backup has files, got %v, %v", copies, err)
+			}
+			for _, file := range append(copies, path, record) {
+				if info, err := os.Stat(file); err != nil || info.Mode().Perm() != 0o600 {
+					t.Errorf("%s may hold a secret: mode %v, %v", file, info.Mode().Perm(), err)
+				}
 			}
 			if readFile(t, path) != before || readFile(t, record) != known {
 				t.Errorf("the file:\n%s\nthe record:\n%s", readFile(t, path), readFile(t, record))
@@ -555,9 +567,9 @@ func TestCodexConfig_SaysWhichProjectDecidesOverASharedServer(t *testing.T) {
 
 	inOtherProject(t, "context7", func() {
 		changeServers(t, map[string]any{"api": map[string]any{"enabled": true, "command": []string{"second"}}})
-		for _, run := range []string{"first", "second"} {
-			if out := runApplyOutput(t); !strings.Contains(out, "one api server") || !strings.Contains(out, first) || !strings.Contains(out, "To change it") {
-				t.Errorf("%s apply: the output does not name %s or the way out:\n%s", run, first, out)
+		for run, args := range map[string][]string{"dry run": {"--dry-run"}, "first": nil, "second": nil} {
+			if out := runApplyOutput(t, args...); !strings.Contains(out, "one api server") || !strings.Contains(out, first) || !strings.Contains(out, "To change it") {
+				t.Errorf("%s: the output does not name %s or the way out:\n%s", run, first, out)
 			}
 		}
 		if err := RunVerify(nil, &bytes.Buffer{}); err != nil {
@@ -586,12 +598,49 @@ func TestCodexConfig_SaysWhoseServerTheCatalogsReplaces(t *testing.T) {
 	}
 
 	inOtherProject(t, "context7", func() {
-		if out := runApplyOutput(t); !strings.Contains(out, "replaces the one that") || !strings.Contains(out, first) {
-			t.Errorf("the output does not name %s:\n%s", first, out)
+		for _, args := range [][]string{{"--dry-run"}, nil} {
+			if out := runApplyOutput(t, args...); !strings.Contains(out, "replaces the one that") || !strings.Contains(out, first) {
+				t.Errorf("%v: the output does not name %s:\n%s", args, first, out)
+			}
 		}
 	})
 	if out := runApplyOutput(t); !strings.Contains(out, "one context7 server") {
 		t.Errorf("the first project is not told:\n%s", out)
+	}
+}
+
+func TestCodexConfig_NamesTheSettingsThatDoNotGoToAnotherServer(t *testing.T) {
+	path := codexProject(t, "model = \"x\"\n")
+	setURL := func(url string) {
+		changeServers(t, map[string]any{"api": map[string]any{"enabled": true, "type": "remote", "url": url}})
+	}
+	setURL("https://one")
+	runApplyOutput(t)
+	writeUserFile(t, path, strings.Replace(readFile(t, path), "url = \"https://one\"", "url = \"https://one\"\nbearer_token = \"SECRET\"", 1))
+	setURL("https://two")
+
+	for _, args := range [][]string{{"--dry-run"}, nil} {
+		if out := runApplyOutput(t, args...); !strings.Contains(out, "bearer_token") || strings.Contains(out, "SECRET") {
+			t.Errorf("%v: the output must name the setting and not its value:\n%s", args, out)
+		}
+	}
+	if api := codexServers(t, path)["api"]; api["url"] != "https://two" || api["bearer_token"] != nil {
+		t.Errorf("api = %v", api)
+	}
+}
+
+func TestCodexConfig_SaysWhenItChangesAServerOfAnOlderVersion(t *testing.T) {
+	codexProject(t, "model = \"x\"\n")
+	runApplyOutput(t)
+	record := filepath.Join(os.Getenv("HOME"), ".squadai", "codex-servers.json")
+	if err := os.Remove(record); err != nil {
+		t.Fatal(err)
+	}
+	changeServers(t, map[string]any{"context7": map[string]any{"enabled": true, "command": []string{"my-context"}}})
+	for _, args := range [][]string{{"--dry-run"}, nil} {
+		if out := runApplyOutput(t, args...); !strings.Contains(out, "older version of SquadAI set up the context7 server") {
+			t.Errorf("%v: nobody hears about it:\n%s", args, out)
+		}
 	}
 }
 

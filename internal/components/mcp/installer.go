@@ -119,8 +119,8 @@ type Installer struct {
 	blocked []string
 }
 
-// Notes returns what the user should know after an apply about servers that
-// SquadAI left as they are.
+// Notes returns what the user should know about servers that the plan leaves as
+// they are or takes from another project.
 func (i *Installer) Notes() []string { return i.notes }
 
 // Blocked returns the files that the last plan could not change.

@@ -39,6 +39,12 @@ type Plan struct {
 	Shared map[string]string
 	// Replaced says the same for a server that SquadAI's own one now replaces.
 	Replaced map[string]string
+	// Dropped are the settings that the user added to a server and that do not go
+	// to the one that takes its place.
+	Dropped map[string][]string
+	// Adopted are the servers of an older version, which did not note for which
+	// project, that this project changes.
+	Adopted []string
 	// Problem says why the file has to stay as it is.
 	Problem error
 
@@ -48,9 +54,6 @@ type Plan struct {
 	// known says whether there was a record, and mine is what it has for project.
 	known bool
 	mine  map[string]string
-	// written says that the file is as an earlier plan for the project left it,
-	// while the record is not.
-	written bool
 }
 
 // PlanFor returns the plan for the config at path when the project asks for
@@ -82,8 +85,10 @@ func (p Plan) fill(projectDir string, servers map[string]string) (Plan, error) {
 	for name := range maps.Keys(servers) {
 		leftovers[name] = ""
 	}
-	for _, s := range domain.DefaultMCPCatalog() {
-		leftovers[s.Name] = ""
+	if !p.known && HasBlock(p.Now) {
+		for _, s := range domain.DefaultMCPCatalog() {
+			leftovers[s.Name] = ""
+		}
 	}
 	maps.Copy(leftovers, wrote)
 
@@ -92,7 +97,8 @@ func (p Plan) fill(projectDir string, servers map[string]string) (Plan, error) {
 		p.Problem = err
 		return p, nil
 	}
-	p.Next = res.Content
+	p.Next, p.Dropped = res.Content, res.Dropped
+	p.Adopted = slices.DeleteFunc(p.Adopted, func(name string) bool { return slices.Contains(res.Kept, name) })
 	for _, name := range res.Kept {
 		if _, mine := servers[name]; mine {
 			p.Kept = append(p.Kept, name)
@@ -108,7 +114,8 @@ func (p Plan) fill(projectDir string, servers map[string]string) (Plan, error) {
 // resolve returns the servers that Codex should have, over all projects. The
 // first definition of a name stays while another project asks for it, so that
 // projects neither take turns nor change each other's servers. Only the one that
-// SquadAI itself offers beats it.
+// SquadAI itself offers beats it. A project gets the definition it lost out with
+// when it applies again, never through another project.
 func (p *Plan) resolve(servers, wrote map[string]string) map[string]string {
 	p.next.Projects = map[string]map[string]string{}
 	for dir, tables := range p.was.Projects {
@@ -136,21 +143,17 @@ func (p *Plan) resolve(servers, wrote map[string]string) map[string]string {
 		dir := holder(name, now)
 		switch {
 		case now == table || dir == "":
-		case isOffer(name, table):
+		case isOffer(name, table, false):
 			p.Replaced[name] = dir
 		default:
 			want[name], p.Shared[name] = now, dir
 		}
 	}
 	for _, dir := range dirs {
-		for name, table := range p.next.Projects[dir] {
-			if want[name] != "" {
-				continue
+		for name := range p.next.Projects[dir] {
+			if want[name] == "" && (holder(name, wrote[name]) != "" || isOffer(name, wrote[name], true)) {
+				want[name] = wrote[name]
 			}
-			if holder(name, wrote[name]) != "" {
-				table = wrote[name]
-			}
-			want[name] = table
 		}
 	}
 	if len(servers) > 0 {
@@ -267,7 +270,7 @@ func (p Plan) Record() error {
 // Release records that project asks for no server any more. It leaves the file at
 // path as it is, and what SquadAI still has there on record.
 func Release(path, project string) error {
-	p, err := Plan{Path: path, project: realDir(project), written: true}.fill(project, nil)
+	p, err := Plan{Path: path, project: realDir(project)}.fill(project, nil)
 	if err != nil || p.Problem != nil {
 		return err
 	}
@@ -331,12 +334,11 @@ func stillAsked(dir string, tables map[string]string) map[string]string {
 	return tables
 }
 
-// wrote returns the servers that SquadAI has in the file. Besides what is on record
-// these are the ones in the block that are just as a project asks for them. An older
-// version, which kept no record, may have written the block, so without one these
-// count as well: what the project asks for in another version, and what SquadAI offers
-// when it names its version, as SquadAI does and people rarely do. Only SquadAI wrote
-// a server that is there twice, because Codex does not start with such a file.
+// wrote returns the servers that SquadAI has in the file: those on record. When there
+// is no record, or a server is there twice, which stops Codex and is a fault of
+// versions up to 0.11.0, one of those wrote the block. Then these in it count as well:
+// the one that is there twice, what the project asks for in any version, and what
+// SquadAI offers when it names its version, as SquadAI does and people rarely do.
 func (p *Plan) wrote(servers map[string]string) map[string]string {
 	out := map[string]string{}
 	maps.Copy(out, p.was.Wrote)
@@ -344,6 +346,10 @@ func (p *Plan) wrote(servers map[string]string) map[string]string {
 	if err != nil {
 		return out
 	}
+	twice := func(name string) bool {
+		return slices.ContainsFunc(f.tables, func(o table) bool { return !o.inBlock && len(o.path) == 2 && o.server() == name })
+	}
+	older := !p.known || slices.ContainsFunc(f.tables, func(t table) bool { return t.inBlock && len(t.path) == 2 && twice(t.server()) })
 	for _, t := range f.tables {
 		name := t.server()
 		if !t.inBlock || len(t.path) != 2 {
@@ -353,25 +359,16 @@ func (p *Plan) wrote(servers map[string]string) map[string]string {
 		if sameStart(in, serverIn(out[name])) {
 			continue
 		}
-		// The user can have added settings to what an earlier plan put there. Next
-		// to a record that knows better, a server with more is the user's own.
-		mayHaveMore := !p.known || p.written
-		is := serverIn(f.serverText(name, &t))
-		asked := []map[string]any{serverIn(servers[name])}
-		for _, dir := range slices.Sorted(maps.Keys(p.was.Projects)) {
-			asked = append(asked, serverIn(p.was.Projects[dir][name]))
-		}
-		if i := slices.IndexFunc(asked, func(s map[string]any) bool { return sameStart(in, s) && (mayHaveMore || !more(is, s)) }); i >= 0 {
-			out[name] = f.common(t, asked[i])
-			continue
-		}
+		asked := serverIn(servers[name])
 		start := StartOf(in)
 		same := func(other []string) bool { return slices.Equal(AnyVersion(other), AnyVersion(start)) }
-		twice := slices.ContainsFunc(f.tables, func(o table) bool { return !o.inBlock && len(o.path) == 2 && o.server() == name })
 		named := name == "squadai" || !slices.Equal(AnyVersion(start), start)
 		offered := named && (same(offer(name)) || name == "github" && same(oldGitHub))
-		if twice || !p.known && (same(StartOf(asked[0])) || offered) {
-			out[name] = f.common(t, asked[0])
+		if older && (twice(name) || same(StartOf(asked)) || offered) {
+			out[name] = f.common(t, asked)
+			if asked != nil && (!same(StartOf(asked)) || changes(serverIn(f.serverText(name, &t)), asked)) {
+				p.Adopted = append(p.Adopted, name)
+			}
 		}
 	}
 	if !f.hasBlock() {
@@ -395,16 +392,11 @@ func (p *Plan) asked(name string) bool {
 	return false
 }
 
-// more reports whether server has a setting, apart from the approvals of tools
-// that Codex adds, for which other has none.
-func more(server, other map[string]any) bool {
-	for key, value := range server {
-		if slices.Contains(startKeys, key) || key == "tools" {
-			continue
-		}
-		parts, _ := value.(map[string]any)
-		has, _ := other[key].(map[string]any)
-		if other[key] == nil || slices.ContainsFunc(slices.Collect(maps.Keys(parts)), func(part string) bool { return has[part] == nil }) {
+// changes reports whether asked sets a value that server has not. Older versions did
+// not forward variables, so new names of those do not count.
+func changes(server, asked map[string]any) bool {
+	for key, value := range asked {
+		if key != "env_vars" && !slices.Contains(startKeys, key) && !reflect.DeepEqual(server[key], value) {
 			return true
 		}
 	}
@@ -450,8 +442,9 @@ func offer(name string) []string {
 	return nil
 }
 
-// isOffer reports whether table is the server name just as SquadAI offers it.
-func isOffer(name, table string) bool {
+// isOffer reports whether table is the server name just as SquadAI offers it, or
+// with orOther in another version.
+func isOffer(name, table string, orOther bool) bool {
 	server := serverIn(table)
 	for _, s := range domain.DefaultMCPCatalog() {
 		if s.Name != name {
@@ -465,7 +458,11 @@ func isOffer(name, table string) bool {
 		extra := slices.ContainsFunc(slices.Collect(maps.Keys(server)), func(key string) bool {
 			return !slices.Contains(startKeys, key) && key != "env_vars"
 		})
-		return !extra && slices.Equal(offer(name), StartOf(server)) && slices.Equal(forward, s.RequiredEnvVars)
+		is, start := StartOf(server), offer(name)
+		if orOther {
+			is, start = AnyVersion(is), AnyVersion(start)
+		}
+		return !extra && slices.Equal(is, start) && slices.Equal(forward, s.RequiredEnvVars)
 	}
 	return false
 }
