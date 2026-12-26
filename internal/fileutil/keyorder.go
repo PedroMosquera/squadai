@@ -3,10 +3,8 @@ package fileutil
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"slices"
 )
 
@@ -65,12 +63,12 @@ func readKeyOrder(dec *json.Decoder) (*KeyOrder, error) {
 	return o, err
 }
 
-// ReadFileKeyOrder is ReadKeyOrder for the file at path. A missing file has an
-// empty order. A file that must not be written back is a *JSONProblem, which
+// ReadFileKeyOrder is ReadKeyOrder for what ReadTarget returns. A missing file has
+// an empty order. A file that must not be written back is a *JSONProblem, which
 // comes with the order to look at.
-func ReadFileKeyOrder(path string) (*KeyOrder, error) {
-	data, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+func ReadFileKeyOrder(projectDir, path string) (*KeyOrder, error) {
+	data, err := ReadTarget(projectDir, path)
+	if err != nil {
 		return nil, fmt.Errorf("read key order: %w", err)
 	}
 	order := ReadKeyOrder(data)
@@ -157,8 +155,8 @@ func (o *KeyOrder) write(buf *bytes.Buffer, value any) error {
 
 // MarshalForFile renders doc for the JSON file at path, keeping the key order
 // the file has now.
-func MarshalForFile(path string, doc map[string]any) ([]byte, error) {
-	order, err := ReadFileKeyOrder(path)
+func MarshalForFile(projectDir, path string, doc map[string]any) ([]byte, error) {
+	order, err := ReadFileKeyOrder(projectDir, path)
 	if err != nil {
 		return nil, err
 	}

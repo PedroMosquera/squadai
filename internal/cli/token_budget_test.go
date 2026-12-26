@@ -24,7 +24,7 @@ func writeTDDProjectForBudget(t *testing.T, dir string) {
 		Methodology: domain.MethodologyTDD,
 		Team:        domain.DefaultTeam(domain.MethodologyTDD),
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(dir), &proj); err != nil {
+	if err := config.WriteJSON(dir, config.ProjectConfigPath(dir), &proj); err != nil {
 		t.Fatalf("write project.json: %v", err)
 	}
 }

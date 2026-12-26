@@ -94,11 +94,11 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	agentID := string(adapter.ID())
 	actionID := agentID + "-permissions"
 
-	existing, err := readSettings(targetPath, adapter.ID())
+	existing, err := readSettings(projectDir, targetPath, adapter.ID())
 	if err != nil && !managed.Unwritable(err) {
 		return nil, fmt.Errorf("permissions plan read %s: %w", targetPath, err)
 	}
-	missing, orderErr := missingRules(existing, targetPath, adapter.ID())
+	missing, orderErr := missingRules(projectDir, existing, targetPath, adapter.ID())
 	if orderErr != nil {
 		return nil, orderErr
 	}
@@ -127,8 +127,8 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 
 // readSettings is fileutil.ReadJSONFile, with a *fileutil.JSONProblem also for
 // a file whose permissions have a shape that no rule can be added to.
-func readSettings(path string, agent domain.AgentID) (map[string]any, error) {
-	doc, err := fileutil.ReadJSONFile(path)
+func readSettings(projectDir, path string, agent domain.AgentID) (map[string]any, error) {
+	doc, err := fileutil.ReadJSONTarget(projectDir, path)
 	if err != nil {
 		return doc, err
 	}
@@ -140,8 +140,8 @@ func readSettings(path string, agent domain.AgentID) (map[string]any, error) {
 
 // missingRules names what the overlay would add to doc, read from path. The user
 // can already have decided a rule in another way, which counts as there.
-func missingRules(doc map[string]any, path string, agent domain.AgentID) ([]string, error) {
-	order, err := fileutil.ReadFileKeyOrder(path)
+func missingRules(projectDir string, doc map[string]any, path string, agent domain.AgentID) ([]string, error) {
+	order, err := fileutil.ReadFileKeyOrder(projectDir, path)
 	if err != nil && !managed.Unwritable(err) {
 		return nil, err
 	}
@@ -232,7 +232,7 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 		return fmt.Errorf("create permissions dir: %w", err)
 	}
 
-	if _, err := fileutil.WriteAtomic(action.TargetPath, content, 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, content, 0644); err != nil {
 		return fmt.Errorf("write permissions: %w", err)
 	}
 
@@ -298,9 +298,9 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 		return nil, nil
 	}
 
-	existing, err := readSettings(targetPath, adapter.ID())
+	existing, err := readSettings(projectDir, targetPath, adapter.ID())
 	if managed.Unwritable(err) {
-		return SetByUser(targetPath, adapter.ID()), nil
+		return SetByUser(projectDir, targetPath, adapter.ID()), nil
 	}
 	if err != nil || existing == nil {
 		return []domain.VerifyResult{
@@ -314,7 +314,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 		}, nil
 	}
 
-	missing, err := missingRules(existing, targetPath, adapter.ID())
+	missing, err := missingRules(projectDir, existing, targetPath, adapter.ID())
 	if err != nil {
 		return nil, err
 	}
@@ -326,13 +326,13 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 			present.Message += ": " + strings.Join(missing, ", ")
 		}
 	}
-	return append([]domain.VerifyResult{present}, SetByUser(targetPath, adapter.ID())...), nil
+	return append([]domain.VerifyResult{present}, SetByUser(projectDir, targetPath, adapter.ID())...), nil
 }
 
 // SetByUser warns about each setting in the file at path that has one value, and
 // there another one of the user's than SquadAI would set.
-func SetByUser(path string, agent domain.AgentID) []domain.VerifyResult {
-	doc, err := readSettings(path, agent)
+func SetByUser(projectDir, path string, agent domain.AgentID) []domain.VerifyResult {
+	doc, err := readSettings(projectDir, path, agent)
 	if err != nil && !managed.Unwritable(err) {
 		return nil
 	}
@@ -352,7 +352,7 @@ func SetByUser(path string, agent domain.AgentID) []domain.VerifyResult {
 
 // Strip removes the permissions overlay keys from the settings file at path.
 // It is idempotent — if the overlay is not present, it returns nil.
-func Strip(settingsFilePath string, agentID domain.AgentID) error {
+func Strip(projectDir, settingsFilePath string, agentID domain.AgentID) error {
 	existing, err := fileutil.ReadJSONFile(settingsFilePath)
 	if err != nil || existing == nil {
 		return nil
@@ -374,18 +374,18 @@ func Strip(settingsFilePath string, agentID domain.AgentID) error {
 
 	if len(existing) == 0 {
 		// Nothing left — remove the file entirely to avoid empty JSON cruft.
-		if err := os.Remove(settingsFilePath); err != nil && !os.IsNotExist(err) {
+		if err := fileutil.Remove(projectDir, settingsFilePath); err != nil {
 			return fmt.Errorf("remove empty permissions file: %w", err)
 		}
 		return nil
 	}
 
-	data, err := fileutil.MarshalForFile(settingsFilePath, existing)
+	data, err := fileutil.MarshalForFile(projectDir, settingsFilePath, existing)
 	if err != nil {
 		return fmt.Errorf("marshal stripped permissions: %w", err)
 	}
 
-	if _, err := fileutil.WriteAtomic(settingsFilePath, data, 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(projectDir, settingsFilePath, data, 0644); err != nil {
 		return fmt.Errorf("write stripped permissions: %w", err)
 	}
 
@@ -403,14 +403,14 @@ func (i *Installer) RenderContent(action domain.PlannedAction) ([]byte, error) {
 // rendered. before spells out OpenCode's single-word permissions; merged is nil when there is no
 // overlay or no room for it.
 func (i *Installer) merge(action domain.PlannedAction) (before, merged map[string]any, content []byte, err error) {
-	before, err = readSettings(action.TargetPath, action.Agent)
+	before, err = readSettings(action.ProjectDir, action.TargetPath, action.Agent)
 	if managed.Unwritable(err) {
 		return before, nil, nil, nil
 	}
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("read %s: %w", action.TargetPath, err)
 	}
-	order, err := fileutil.ReadFileKeyOrder(action.TargetPath)
+	order, err := fileutil.ReadFileKeyOrder(action.ProjectDir, action.TargetPath)
 	if err != nil {
 		return nil, nil, nil, err
 	}

@@ -9,6 +9,7 @@ import (
 	"sort"
 
 	"github.com/PedroMosquera/squadai/internal/adapters/codex"
+	"github.com/PedroMosquera/squadai/internal/cleanup"
 	"github.com/PedroMosquera/squadai/internal/components/bundle"
 	"github.com/PedroMosquera/squadai/internal/config"
 	"github.com/PedroMosquera/squadai/internal/domain"
@@ -46,8 +47,6 @@ func (v *Verifier) VerifyWithSet(set *bundle.Set, cfg *domain.MergedConfig, adap
 	report := &domain.VerifyReport{
 		AllPass: true,
 	}
-
-	var planned []domain.PlannedAction
 
 	// Verify components for each enabled adapter.
 	for _, adapter := range adapters {
@@ -174,24 +173,21 @@ func (v *Verifier) VerifyWithSet(set *bundle.Set, cfg *domain.MergedConfig, adap
 			collectResults(report, results)
 		}
 
-		for _, inst := range set.SharedFileInstallers(cfg) {
-			actions, err := inst.Plan(adapter, homeDir, projectDir)
-			if err != nil {
-				return nil, fmt.Errorf("plan %s for %s: %w", inst.ID(), adapter.ID(), err)
-			}
-			managed.LeaveUnwritable(actions)
-			planned = append(planned, actions...)
-		}
-
 		if adapter.ID() == domain.AgentCodex {
 			collectResults(report, checkCodexProjectDocSize(adapter, homeDir, projectDir))
 		}
 	}
 
-	if err := passUserFiles(report, cfg, adapters, homeDir, projectDir); err != nil {
-		return nil, err
+	actions, err := planner.New().Plan(cfg, adapters, homeDir, projectDir)
+	if err != nil {
+		collectResults(report, []domain.VerifyResult{{
+			Check: "plan", Severity: domain.SeverityError, Component: "files",
+			Message: fmt.Sprintf("'squadai apply' cannot run here: %v", err),
+		}})
 	}
-	collectResults(report, managed.LeftAsIsResults(projectDir, planned, false))
+	passUserFiles(report, projectDir, actions)
+	collectResults(report, managed.LeftAsIsResults(projectDir, actions, false))
+	collectResults(report, LinkResults(actions))
 
 	// Verify copilot instructions.
 	if cfg.Copilot.InstructionsTemplate != "" && set.Copilot != nil {
@@ -212,23 +208,44 @@ func (v *Verifier) VerifyWithSet(set *bundle.Set, cfg *domain.MergedConfig, adap
 	return report, nil
 }
 
-// passUserFiles makes the checks pass on files that apply leaves to the user.
-func passUserFiles(report *domain.VerifyReport, cfg *domain.MergedConfig, adapters []domain.Adapter, homeDir, projectDir string) error {
-	failed := func(r domain.VerifyResult) bool { return !r.Passed }
-	if !slices.ContainsFunc(report.Results, func(r domain.VerifyResult) bool { return failed(r) && r.Path != "" }) {
-		return nil
-	}
-	kept, err := planner.New().KeptFiles(cfg, adapters, homeDir, projectDir)
-	if err != nil {
-		return err
-	}
-	for i, r := range report.Results {
-		if why, ok := kept[filepath.Join(projectDir, filepath.FromSlash(r.Path))]; ok && failed(r) && r.Path != "" {
-			report.Results[i].Passed, report.Results[i].Severity, report.Results[i].Message = true, domain.SeverityInfo, why
+// passUserFiles makes the checks pass on files that apply leaves to the user, and
+// drops the failed ones on files behind a link: LinkResults reports the link once.
+func passUserFiles(report *domain.VerifyReport, projectDir string, actions []domain.PlannedAction) {
+	kept := map[string]domain.PlannedAction{}
+	for _, a := range actions {
+		if a.Mode == domain.ModeLeftAlone || a.Mode == domain.ModeKeptForUser && a.Component != domain.ComponentCleanup {
+			kept[domain.ProjectPath(projectDir, a.TargetPath)] = a
 		}
 	}
-	report.AllPass = !slices.ContainsFunc(report.Results, failed)
-	return nil
+	report.AllPass = true
+	report.Results = slices.DeleteFunc(report.Results, func(r domain.VerifyResult) bool {
+		return !r.Passed && kept[r.Path].Mode == domain.ModeLeftAlone
+	})
+	for i, r := range report.Results {
+		if r.Passed {
+			continue
+		}
+		if a, ok := kept[r.Path]; ok {
+			report.Results[i].Passed, report.Results[i].Severity, report.Results[i].Message = true, domain.SeverityInfo, a.Description
+		} else {
+			report.AllPass = false
+		}
+	}
+}
+
+// LinkResults reports each symbolic link that keeps apply from writing what the
+// setup asks for. Apply cannot fix it, so the message says what the user can do.
+func LinkResults(actions []domain.PlannedAction) []domain.VerifyResult {
+	var results []domain.VerifyResult
+	for _, line := range cleanup.LeftAlone(actions) {
+		results = append(results, domain.VerifyResult{
+			Check:     "links",
+			Severity:  domain.SeverityError,
+			Component: "files",
+			Message:   "squadai has to " + line + ". Replace the link, or switch off what writes there",
+		})
+	}
+	return results
 }
 
 // PolicyResults reports each policy override as a passing warning: the policy

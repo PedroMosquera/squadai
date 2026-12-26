@@ -236,7 +236,7 @@ func TestOwnership_AKeyWithNoServersInItLeavesTheFileAsItIs(t *testing.T) {
 		inst := New(serversWith("https://mcp.context7.com/mcp"))
 		inst.SetApplyPolicy(policy)
 		actions, err := inst.Plan(adapter, t.TempDir(), project)
-		if err != nil || len(actions) != 1 || actions[0].Mode != domain.ModeLeftAlone || !strings.Contains(actions[0].Description, `"mcpServers" is not an object`) {
+		if err != nil || len(actions) != 1 || actions[0].Mode != domain.ModeLeftAsIs || !strings.Contains(actions[0].Description, `"mcpServers" is not an object`) {
 			t.Fatalf("want one action that leaves the file and says why, got %+v (%v)", actions, err)
 		}
 		if err := inst.Apply(actions[0]); err != nil {

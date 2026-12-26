@@ -86,6 +86,9 @@ func GC(projectDir string, olderThan time.Duration, dryRun bool) (*GCResult, err
 			return nil, subErr
 		}
 		dest := filepath.Join(archiveDir, subRel)
+		if _, err := fileutil.Target(projectDir, dest); err != nil {
+			return nil, err
+		}
 		if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
 			return nil, fmt.Errorf("create archive dir: %w", err)
 		}
@@ -184,7 +187,7 @@ func pruneArchivedFromIndex(projectDir string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := fileutil.WriteAtomic(filepath.Join(projectDir, indexPath), data, 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(projectDir, filepath.Join(projectDir, indexPath), data, 0644); err != nil {
 		return err
 	}
 	return nil

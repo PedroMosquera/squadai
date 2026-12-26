@@ -38,7 +38,7 @@ func (m *Manager) Plan(projectDir string, cfg domain.CopilotConfig) (domain.Plan
 
 	content := TemplateContentWithContext(cfg, projectDir)
 
-	existing, err := fileutil.ReadFileOrEmpty(targetPath)
+	existing, err := fileutil.ReadTarget(projectDir, targetPath)
 	if err != nil {
 		return domain.PlannedAction{}, fmt.Errorf("read copilot instructions: %w", err)
 	}
@@ -91,7 +91,7 @@ func (m *Manager) Apply(projectDir string, cfg domain.CopilotConfig) error {
 
 	updated := m.Render(projectDir, cfg, string(existing))
 
-	_, err = fileutil.WriteAtomic(targetPath, []byte(updated), 0644)
+	_, err = fileutil.WriteAtomic(projectDir, targetPath, []byte(updated), 0644)
 	if err != nil {
 		return fmt.Errorf("write copilot instructions: %w", err)
 	}

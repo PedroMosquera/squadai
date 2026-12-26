@@ -49,7 +49,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	const actionID = "claude-hooks"
 	settingsPath := filepath.Join(projectDir, ".claude", "settings.json")
 
-	data, changed, err := claudeadapter.RenderHooks(settingsPath, i.desired, ownedCommand)
+	data, changed, err := claudeadapter.RenderHooks(projectDir, settingsPath, i.desired, ownedCommand)
 	if managed.Unwritable(err) {
 		if len(i.desired) == 0 && !MentionsOwned(data) {
 			return nil, nil
@@ -130,7 +130,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 	}
 
 	path := filepath.Join(projectDir, ".claude", "settings.json")
-	_, changed, err := claudeadapter.RenderHooks(path, i.desired, ownedCommand)
+	_, changed, err := claudeadapter.RenderHooks(projectDir, path, i.desired, ownedCommand)
 	if managed.Unwritable(err) {
 		return []domain.VerifyResult{{
 			Check:     "hooks-installed",
@@ -173,6 +173,6 @@ func (i *Installer) RenderContent(action domain.PlannedAction) ([]byte, error) {
 	if budgetHarness(action.Agent) {
 		return i.renderHarnessBudget(action)
 	}
-	out, _, err := claudeadapter.RenderHooks(action.TargetPath, i.desired, ownedCommand)
+	out, _, err := claudeadapter.RenderHooks(action.ProjectDir, action.TargetPath, i.desired, ownedCommand)
 	return out, err
 }

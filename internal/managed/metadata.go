@@ -139,7 +139,7 @@ func WriteManagedKeys(projectRoot, configFile string, keys []string) error {
 	entry.WholeKeys = slices.DeleteFunc(entry.WholeKeys, func(key string) bool { return !containsString(sorted, key) })
 	doc.ManagedFiles[configFile] = entry
 
-	return writeDoc(file, doc)
+	return writeDoc(projectRoot, file, doc)
 }
 
 // AddManagedPaths records paths as owned under key in configFile, keeping
@@ -175,7 +175,7 @@ func AddManagedPaths(projectRoot, configFile, key string, paths [][]string) erro
 	entry.ManagedPaths[key] = merged
 	doc.ManagedFiles[configFile] = entry
 
-	return writeDoc(file, doc)
+	return writeDoc(projectRoot, file, doc)
 }
 
 // ReadManagedEntries returns the child names SquadAI owns under the top-level
@@ -230,7 +230,7 @@ func WriteManagedEntries(projectRoot, configFile, key string, names []string) er
 	maps.DeleteFunc(entry.EntryFields[key], func(name string, _ EntryFields) bool { return !containsString(sorted, name) })
 	doc.ManagedFiles[configFile] = entry
 
-	return writeDoc(file, doc)
+	return writeDoc(projectRoot, file, doc)
 }
 
 func containsString(list []string, s string) bool {
@@ -256,7 +256,7 @@ func RemoveManagedFile(projectRoot, configFile string) error {
 		return nil
 	}
 	delete(doc.ManagedFiles, configFile)
-	return writeDoc(file, doc)
+	return writeDoc(projectRoot, file, doc)
 }
 
 // locate returns the sidecar file that records path and the key path is
@@ -367,7 +367,7 @@ func TrackCreatedFile(projectRoot, relPath string) error {
 	doc.CreatedFiles = append(doc.CreatedFiles, relPath)
 	sort.Strings(doc.CreatedFiles)
 
-	return writeDoc(file, doc)
+	return writeDoc(projectRoot, file, doc)
 }
 
 // UntrackCreatedFile removes relPath from the created-files list, with the
@@ -395,7 +395,7 @@ func UntrackCreatedFile(projectRoot, relPath string) error {
 	doc.CreatedFiles = filtered
 	delete(doc.Contents, relPath)
 
-	return writeDoc(file, doc)
+	return writeDoc(projectRoot, file, doc)
 }
 
 // ListManagedFiles returns the files inside the project that have managed
@@ -473,7 +473,7 @@ func DeleteSidecar(projectRoot string) error {
 	defer mu.Unlock()
 
 	path := SidecarPath(projectRoot)
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+	if err := fileutil.Remove(projectRoot, path); err != nil {
 		return fmt.Errorf("delete sidecar: %w", err)
 	}
 
@@ -494,17 +494,17 @@ func DeleteSidecar(projectRoot string) error {
 }
 
 func writeSidecar(projectRoot string, doc sidecarDoc) error {
-	return writeDoc(SidecarPath(projectRoot), doc)
+	return writeDoc(projectRoot, SidecarPath(projectRoot), doc)
 }
 
-func writeDoc(path string, doc sidecarDoc) error {
+func writeDoc(projectRoot, path string, doc sidecarDoc) error {
 	data, err := json.MarshalIndent(doc.forOlderVersions(), "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal sidecar: %w", err)
 	}
 	data = append(data, '\n')
 
-	if _, err := fileutil.WriteAtomic(path, data, 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(projectRoot, path, data, 0644); err != nil {
 		return fmt.Errorf("write sidecar: %w", err)
 	}
 

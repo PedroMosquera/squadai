@@ -56,7 +56,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 		targetPath := filepath.Join(commandsDir, name+".md")
 		actionID := fmt.Sprintf("%s-command-%s", adapter.ID(), name)
 
-		existing, err := fileutil.ReadFileOrEmpty(targetPath)
+		existing, err := fileutil.ReadTarget(projectDir, targetPath)
 		if err != nil {
 			return nil, fmt.Errorf("read command %s: %w", name, err)
 		}
@@ -107,7 +107,7 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 		return fmt.Errorf("create commands dir: %w", err)
 	}
 
-	if _, err := fileutil.WriteAtomic(action.TargetPath, []byte(content), 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, []byte(content), 0644); err != nil {
 		return fmt.Errorf("write command: %w", err)
 	}
 

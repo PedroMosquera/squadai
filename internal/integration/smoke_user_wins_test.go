@@ -22,10 +22,10 @@ func TestUserWinsSmoke_PreviewerFlagsHandEditedKey(t *testing.T) {
 	home := t.TempDir()
 	project := t.TempDir()
 
-	if err := config.WriteJSON(config.UserConfigPath(home), domain.DefaultUserConfig()); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), domain.DefaultUserConfig()); err != nil {
 		t.Fatalf("write user config: %v", err)
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), domain.DefaultProjectConfig()); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), domain.DefaultProjectConfig()); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -77,10 +77,10 @@ func TestUserWinsSmoke_ManagedKeyOverwritesCleanly(t *testing.T) {
 	home := t.TempDir()
 	project := t.TempDir()
 
-	if err := config.WriteJSON(config.UserConfigPath(home), domain.DefaultUserConfig()); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), domain.DefaultUserConfig()); err != nil {
 		t.Fatalf("write user config: %v", err)
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), domain.DefaultProjectConfig()); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), domain.DefaultProjectConfig()); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -134,10 +134,10 @@ func TestUserWinsSmoke_OverrideWritesThrough(t *testing.T) {
 	home := t.TempDir()
 	project := t.TempDir()
 
-	if err := config.WriteJSON(config.UserConfigPath(home), domain.DefaultUserConfig()); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), domain.DefaultUserConfig()); err != nil {
 		t.Fatalf("write user config: %v", err)
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), domain.DefaultProjectConfig()); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), domain.DefaultProjectConfig()); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -223,10 +223,10 @@ func TestUserWinsSmoke_NoOverrideKeepsTheUsersServer(t *testing.T) {
 	home := t.TempDir()
 	project := t.TempDir()
 
-	if err := config.WriteJSON(config.UserConfigPath(home), domain.DefaultUserConfig()); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), domain.DefaultUserConfig()); err != nil {
 		t.Fatalf("write user config: %v", err)
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), domain.DefaultProjectConfig()); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), domain.DefaultProjectConfig()); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 

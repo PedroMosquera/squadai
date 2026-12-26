@@ -135,7 +135,7 @@ func ApplyStale(projectRoot, path string, stale StaleContent) error {
 		return nil
 	}
 	if stale.Deletable() {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		if err := fileutil.Remove(projectRoot, path); err != nil {
 			return fmt.Errorf("remove %s: %w", path, err)
 		}
 	} else {
@@ -143,7 +143,7 @@ func ApplyStale(projectRoot, path string, stale StaleContent) error {
 		if err != nil {
 			return fmt.Errorf("stat %s: %w", path, err)
 		}
-		if _, err := fileutil.WriteAtomic(path, stale.Stripped, info.Mode().Perm()); err != nil {
+		if _, err := fileutil.WriteAtomic(projectRoot, path, stale.Stripped, info.Mode().Perm()); err != nil {
 			return fmt.Errorf("strip %s: %w", path, err)
 		}
 	}
@@ -301,7 +301,7 @@ func ForgetKeys(projectRoot, path string, keys ...string) error {
 	} else {
 		doc.ManagedFiles[rel] = entry
 	}
-	return writeDoc(file, doc)
+	return writeDoc(projectRoot, file, doc)
 }
 
 // ForgetFile drops every record of this project for the file at path.
@@ -338,5 +338,5 @@ func ForgetFile(projectRoot, path string) error {
 	if !changed {
 		return nil
 	}
-	return writeDoc(file, doc)
+	return writeDoc(projectRoot, file, doc)
 }

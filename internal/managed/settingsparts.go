@@ -223,7 +223,7 @@ func RecordSettings(projectRoot, configFile string, m SettingsMerge) error {
 	if doc.ManagedFiles[configFile] = entry; len(entry.ManagedKeys)+len(entry.Settings) == 0 {
 		delete(doc.ManagedFiles, configFile)
 	}
-	return writeDoc(file, doc)
+	return writeDoc(projectRoot, file, doc)
 }
 
 // WithoutSettings returns value, the one configFile has for key, without the

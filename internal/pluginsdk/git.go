@@ -122,12 +122,16 @@ func Stage(projectDir, gitURL string) (*StagedInstall, error) {
 	if _, err := os.Stat(finalDir); err == nil {
 		return nil, fmt.Errorf("plugin %q already installed", id)
 	}
+	// Stage inside the plugins dir so Commit is a same-filesystem rename.
+	stagingDir := filepath.Join(projectDir, pluginsDir, ".staging-"+id)
+	for _, dir := range []string{finalDir, stagingDir} {
+		if _, err := fileutil.Target(projectDir, dir); err != nil {
+			return nil, err
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(finalDir), 0755); err != nil {
 		return nil, fmt.Errorf("create plugins dir: %w", err)
 	}
-
-	// Stage inside the plugins dir so Commit is a same-filesystem rename.
-	stagingDir := filepath.Join(projectDir, pluginsDir, ".staging-"+id)
 	_ = os.RemoveAll(stagingDir) // clear leftovers from an aborted install
 
 	pinned := IsCommitSHA(ref)
@@ -210,7 +214,11 @@ func Install(projectDir, gitURL string) (*InstallResult, error) {
 
 // Remove deletes a plugin's directory.
 func Remove(projectDir, pluginID string) error {
-	return os.RemoveAll(filepath.Join(projectDir, pluginsDir, pluginID))
+	dir := filepath.Join(projectDir, pluginsDir, pluginID)
+	if _, err := fileutil.Target(projectDir, dir); err != nil {
+		return err
+	}
+	return os.RemoveAll(dir)
 }
 
 // List returns all installed plugin IDs.

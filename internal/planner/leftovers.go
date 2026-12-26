@@ -373,7 +373,7 @@ func (l *leftovers) tracked(path string, keys ...string) ([]string, error) {
 }
 
 func (l *leftovers) unwantedSections(path string) ([]string, error) {
-	data, err := fileutil.ReadFileOrEmpty(path)
+	data, err := fileutil.ReadTarget(l.projectDir, path)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}

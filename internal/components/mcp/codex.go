@@ -103,7 +103,7 @@ func (i *Installer) applyTOMLConfigFile(action domain.PlannedAction) error {
 		if err := os.MkdirAll(filepath.Dir(action.TargetPath), 0755); err != nil {
 			return fmt.Errorf("create config dir: %w", err)
 		}
-		if _, err := fileutil.WriteAtomic(action.TargetPath, []byte(p.Next), 0644); err != nil {
+		if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, []byte(p.Next), 0644); err != nil {
 			return fmt.Errorf("write MCP TOML config: %w", err)
 		}
 	}

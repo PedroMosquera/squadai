@@ -58,11 +58,11 @@ func (i *Installer) codexDesired() domain.HooksConfig {
 // result with changed set means that SquadAI created the file and nothing is
 // left in it, so it should go.
 func (i *Installer) renderCodexHooks(path string) (out []byte, changed bool, err error) {
-	out, changed, err = claudeadapter.RenderHooks(path, i.codexDesired(), ownedCommand)
+	projectDir := filepath.Dir(filepath.Dir(path))
+	out, changed, err = claudeadapter.RenderHooks(projectDir, path, i.codexDesired(), ownedCommand)
 	if err != nil || !changed || strings.TrimSpace(string(out)) != "{}" {
 		return out, changed, err
 	}
-	projectDir := filepath.Dir(filepath.Dir(path))
 	created, err := managed.ListCreatedFiles(projectDir)
 	if err != nil {
 		return nil, false, fmt.Errorf("read created files: %w", err)
@@ -117,7 +117,7 @@ func (i *Installer) applyCodexBudget(action domain.PlannedAction) error {
 		return err
 	}
 	if out == nil {
-		if err := os.Remove(action.TargetPath); err != nil && !os.IsNotExist(err) {
+		if err := fileutil.Remove(action.ProjectDir, action.TargetPath); err != nil {
 			return fmt.Errorf("remove codex hooks: %w", err)
 		}
 		return nil
@@ -125,7 +125,7 @@ func (i *Installer) applyCodexBudget(action domain.PlannedAction) error {
 	if err := os.MkdirAll(filepath.Dir(action.TargetPath), 0o755); err != nil {
 		return fmt.Errorf("create .codex dir: %w", err)
 	}
-	if _, err := fileutil.WriteAtomic(action.TargetPath, out, 0o644); err != nil {
+	if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, out, 0o644); err != nil {
 		return fmt.Errorf("write codex hooks: %w", err)
 	}
 	return nil

@@ -2,7 +2,6 @@ package pipeline
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 
@@ -11,6 +10,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/codexconfig"
 	"github.com/PedroMosquera/squadai/internal/components/copilot"
 	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
 )
 
@@ -75,6 +75,7 @@ func (e *Executor) WithPolicy(p domain.ApplyPolicy) *Executor {
 //   - All actions are attempted regardless of failures.
 //   - Individual failures are recorded in the report.
 func (e *Executor) Execute(plan []domain.PlannedAction) (*domain.ApplyReport, error) {
+	plan = cleanup.LeaveLinks(e.projectDir, plan)
 	report := &domain.ApplyReport{
 		Steps:   make([]domain.StepResult, 0, len(plan)),
 		Success: true,
@@ -96,7 +97,7 @@ func (e *Executor) Execute(plan []domain.PlannedAction) (*domain.ApplyReport, er
 	if e.backupStore != nil {
 		paths := e.collectTargetPaths(plan)
 		if len(paths) > 0 {
-			manifest, err := e.backupStore.SnapshotFiles(paths, "apply")
+			manifest, err := e.backupStore.SnapshotFiles(e.projectDir, paths, "apply")
 			if err != nil {
 				e.sink.Send(Event{Type: EventPipelineDone, Total: total})
 				return nil, fmt.Errorf("%w: %v", domain.ErrBackupFailed, err)
@@ -193,7 +194,7 @@ loop:
 func settled(steps []domain.StepResult) []domain.PlannedAction {
 	var actions []domain.PlannedAction
 	for _, step := range steps {
-		if step.Status == domain.StepSuccess && step.Action.Action != domain.ActionDelete && step.Action.Component != domain.ComponentCleanup {
+		if step.Status == domain.StepSuccess && step.Action.Action != domain.ActionDelete && step.Action.Component != domain.ComponentCleanup && step.Action.Mode != domain.ModeLeftAlone {
 			actions = append(actions, step.Action)
 		}
 	}
@@ -230,11 +231,11 @@ func (e *Executor) executeOne(action domain.PlannedAction) domain.StepResult {
 	// Handle delete actions: remove the target file if it exists.
 	// Idempotent — non-existent files are treated as already deleted.
 	if action.Action == domain.ActionDelete {
-		if err := deleteFile(action.TargetPath); err != nil {
+		if err := fileutil.Remove(action.ProjectDir, action.TargetPath); err != nil {
 			return domain.StepResult{
 				Action: action,
 				Status: domain.StepFailed,
-				Error:  err.Error(),
+				Error:  fmt.Sprintf("remove %s: %v", action.TargetPath, err),
 			}
 		}
 		// A skill is a folder; leaving it empty would leave a skill dir with no SKILL.md.
@@ -293,16 +294,6 @@ func (e *Executor) executeOne(action domain.PlannedAction) domain.StepResult {
 		Action: action,
 		Status: domain.StepSuccess,
 	}
-}
-
-// deleteFile removes path from disk. It is idempotent: if the file does not
-// exist, the call succeeds without error.
-func deleteFile(path string) error {
-	err := os.Remove(path)
-	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("remove %s: %w", path, err)
-	}
-	return nil
 }
 
 // collectTargetPaths extracts unique target paths from non-skip actions and

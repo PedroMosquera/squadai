@@ -4,14 +4,12 @@
 package cleanup
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 
 	"github.com/PedroMosquera/squadai/internal/components/agents"
 	"github.com/PedroMosquera/squadai/internal/components/hooks"
@@ -41,15 +39,15 @@ const (
 
 // Why a file stays as it is.
 const (
-	Changed        = "you changed it after SquadAI wrote it"
-	Instructions   = "it holds project instructions from /squadai-init"
-	NoRecord       = "an older version did not record its content, so it may hold changes of yours"
-	NotPlainTOML   = "SquadAI cannot take its MCP servers out of it: "
-	Unreadable     = "it cannot be read"
-	NotWritten     = "SquadAI did not write it"
-	ThereBefore    = "it was there before SquadAI used it"
-	NoOrigin       = "nothing on record says that SquadAI created it"
-	OutsideProject = "a link leads out of the project"
+	Changed      = "you changed it after SquadAI wrote it"
+	Instructions = "it holds project instructions from /squadai-init"
+	NoRecord     = "an older version did not record its content, so it may hold changes of yours"
+	NotPlainTOML = "SquadAI cannot take its MCP servers out of it: "
+	Unreadable   = "it cannot be read"
+	NotWritten   = "SquadAI did not write it"
+	ThereBefore  = "it was there before SquadAI used it"
+	NoOrigin     = "nothing on record says that SquadAI created it"
+	Outside      = "a link leads out of the project"
 )
 
 // Removal is the outcome for one file. Content is what is left without
@@ -83,9 +81,14 @@ func inspect(projectDir, path string, all bool, parts []string) (Removal, error)
 	if err != nil {
 		return Removal{Kind: Keep, Why: Unreadable}, nil
 	}
-	if LeadsOutside(projectDir, path) {
-		return Removal{}, nil
+	removal, err := inspectData(projectDir, path, data, all, parts)
+	if err == nil && removal.Kind != None && fileutil.LeadsOutside(projectDir, path) {
+		return Removal{Kind: Keep, Why: Outside}, nil
 	}
+	return removal, err
+}
+
+func inspectData(projectDir, path string, data []byte, all bool, parts []string) (Removal, error) {
 	if component := WholeFileComponent(projectDir, path); component != "" && len(parts) == 0 {
 		return inspectWhole(projectDir, path, component, data, all)
 	}
@@ -210,7 +213,7 @@ func Apply(projectDir string, action domain.PlannedAction) error {
 	}
 	switch removal.Kind {
 	case Delete:
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		if err := fileutil.Remove(projectDir, path); err != nil {
 			return fmt.Errorf("remove %s: %w", path, err)
 		}
 		PruneEmptyParents(path, projectDir)
@@ -219,7 +222,7 @@ func Apply(projectDir string, action domain.PlannedAction) error {
 		if err != nil {
 			return fmt.Errorf("stat %s: %w", path, err)
 		}
-		if _, err := fileutil.WriteAtomic(path, removal.Content, info.Mode().Perm()); err != nil {
+		if _, err := fileutil.WriteAtomic(projectDir, path, removal.Content, info.Mode().Perm()); err != nil {
 			return fmt.Errorf("strip %s: %w", path, err)
 		}
 		if len(parts) > 0 && strings.EqualFold(filepath.Ext(path), ".json") {
@@ -244,7 +247,7 @@ func Record(projectDir string, actions []domain.PlannedAction) error {
 	for _, a := range actions {
 		path := a.TargetPath
 		component := WholeFileComponent(projectDir, path)
-		if component == "" || a.Mode == domain.ModeKeptForUser || a.Mode == domain.ModeLeftAlone {
+		if component == "" || a.Stays() {
 			continue
 		}
 		data, err := os.ReadFile(path)
@@ -339,22 +342,42 @@ func PruneEmptyParents(path, projectDir string) {
 	}
 }
 
-// LeadsOutside reports whether path names an existing file of the project that
-// is really somewhere else, through a symbolic link. The record of what SquadAI
-// wrote comes with the repository, so it must not decide about such a file.
+// LeadsOutside reports whether path names a file of the project that is really
+// somewhere else, through a symbolic link. The record of what SquadAI wrote
+// comes with the repository, so it must not decide about such a file.
 func LeadsOutside(projectDir, path string) bool {
-	if projectDir == "" || !inside(projectDir, path) {
-		return false
+	return fileutil.LeadsOutside(projectDir, path)
+}
+
+// LeaveLinks skips each action whose target a symbolic link forbids to change,
+// and gives the others the project that fileutil checks each write against.
+func LeaveLinks(projectDir string, actions []domain.PlannedAction) []domain.PlannedAction {
+	out := slices.Clone(actions)
+	for i, a := range out {
+		out[i].ProjectDir = projectDir
+		if a.TargetPath == "" {
+			continue
+		}
+		link, why := fileutil.LinkProblem(projectDir, a.TargetPath)
+		if link == "" && a.Action != domain.ActionSkip {
+			link, why = fileutil.ReadOnlyLink(a.TargetPath)
+		}
+		if link != "" {
+			out[i].Action, out[i].Mode = domain.ActionSkip, domain.ModeLeftAlone
+			out[i].Description = fmt.Sprintf("leave %s alone: %s", link, why)
+		}
 	}
-	root, err := filepath.EvalSymlinks(projectDir)
-	if err != nil {
-		return true
+	return out
+}
+
+// LeftAlone returns why SquadAI leaves files alone, one line for each link.
+func LeftAlone(actions []domain.PlannedAction) (lines []string) {
+	for _, a := range actions {
+		if a.Mode == domain.ModeLeftAlone && !slices.Contains(lines, a.Description) {
+			lines = append(lines, a.Description)
+		}
 	}
-	target, err := filepath.EvalSymlinks(path)
-	if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
-		return false
-	}
-	return err != nil || !inside(root, target)
+	return lines
 }
 
 // inside reports whether path is below dir.

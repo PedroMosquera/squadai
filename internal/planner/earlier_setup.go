@@ -13,6 +13,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/components/agents"
 	"github.com/PedroMosquera/squadai/internal/components/memory"
 	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/marker"
 )
@@ -101,7 +102,7 @@ func (w *wholeFiles) rolesWithoutRecord() map[string]string {
 	for _, rel := range files {
 		path := filepath.Join(w.projectDir, filepath.FromSlash(rel))
 		component := cleanup.WholeFileComponent(w.projectDir, path)
-		if component == "" || w.leadsOutside(path) {
+		if component == "" || fileutil.LeadsOutside(w.projectDir, path) {
 			continue
 		}
 		data, err := os.ReadFile(path)

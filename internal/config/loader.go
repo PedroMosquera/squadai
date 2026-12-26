@@ -145,7 +145,7 @@ func SaveProject(projectDir string, cfg *domain.ProjectConfig) error {
 	if err != nil {
 		return fmt.Errorf("marshal project config: %w", err)
 	}
-	if _, err := fileutil.WriteAtomic(path, append(data, '\n'), 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(projectDir, path, append(data, '\n'), 0644); err != nil {
 		return fmt.Errorf("write project config: %w", err)
 	}
 	return nil
@@ -187,17 +187,14 @@ func loadPolicy(projectDir string, unchecked map[string]bool) (*domain.PolicyCon
 }
 
 // WriteJSON writes a value as indented JSON to path, creating parent dirs.
-func WriteJSON(path string, v interface{}) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		return err
-	}
-
+// projectDir is empty for the user's own configuration.
+func WriteJSON(projectDir, path string, v interface{}) error {
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
 
-	_, err = fileutil.WriteAtomic(path, append(data, '\n'), 0644)
+	_, err = fileutil.WriteAtomic(projectDir, path, append(data, '\n'), 0644)
 	return err
 }
 

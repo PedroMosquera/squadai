@@ -184,7 +184,7 @@ func ClaimKeys(projectRoot, configFile string, keys []string) error {
 	entry.ManagedKeys = union(entry.ManagedKeys, keys)
 	entry.WholeKeys = union(entry.WholeKeys, keys)
 	doc.ManagedFiles[configFile] = entry
-	return writeDoc(file, doc)
+	return writeDoc(projectRoot, file, doc)
 }
 
 func union(a, b []string) []string {

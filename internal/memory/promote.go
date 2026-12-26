@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 )
 
 // Promote moves a note from _inbox/ to docs/memory/<category>/<filename>,
@@ -16,32 +18,27 @@ func Promote(projectDir, inboxPath, category string) (string, error) {
 		srcPath = filepath.Join(projectDir, inboxPath)
 	}
 
+	if _, err := fileutil.Target(projectDir, srcPath); err != nil {
+		return "", err
+	}
 	data, err := os.ReadFile(srcPath)
 	if err != nil {
 		return "", fmt.Errorf("read inbox file: %w", err)
 	}
 
-	// Create destination directory.
-	destDir := filepath.Join(projectDir, "docs", "memory", category)
-	if err := os.MkdirAll(destDir, 0755); err != nil {
-		return "", fmt.Errorf("create category dir: %w", err)
-	}
-
-	// Build destination file path (same filename as source).
-	filename := filepath.Base(srcPath)
-	destPath := filepath.Join(destDir, filename)
+	destPath := filepath.Join(projectDir, "docs", "memory", category, filepath.Base(srcPath))
 
 	// Prepend YAML frontmatter.
 	date := time.Now().UTC().Format("2006-01-02")
 	frontmatter := fmt.Sprintf("---\ndate: %s\ncategory: %s\n---\n\n", date, category)
 	content := frontmatter + string(data)
 
-	if err := os.WriteFile(destPath, []byte(content), 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(projectDir, destPath, []byte(content), 0644); err != nil {
 		return "", fmt.Errorf("write promoted file: %w", err)
 	}
 
 	// Delete source file after successful write.
-	if err := os.Remove(srcPath); err != nil {
+	if err := fileutil.Remove(projectDir, srcPath); err != nil {
 		return "", fmt.Errorf("remove inbox file: %w", err)
 	}
 

@@ -191,7 +191,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 		if err != nil {
 			return nil, err
 		}
-		if slices.ContainsFunc(actions, func(a domain.PlannedAction) bool { return a.Mode == domain.ModeLeftAlone }) {
+		if slices.ContainsFunc(actions, func(a domain.PlannedAction) bool { return a.Mode == domain.ModeLeftAsIs }) {
 			return actions, nil // the servers have no other place to move to
 		}
 		// Order matters: the legacy action runs after the new file is written
@@ -274,7 +274,7 @@ func (i *Installer) verifyMCPConfigFile(adapter domain.Adapter, projectDir strin
 
 	var results []domain.VerifyResult
 
-	existing, err := fileutil.ReadJSONFile(targetPath)
+	existing, err := fileutil.ReadJSONTarget(projectDir, targetPath)
 	if err == nil {
 		err = fileutil.CheckObject(existing, i.rootKeyForAgent(adapter.ID()))
 	}
@@ -373,7 +373,7 @@ func (i *Installer) verifyMergedConfig(adapter domain.Adapter, projectDir string
 
 	var results []domain.VerifyResult
 
-	existing, err := fileutil.ReadJSONFile(targetPath)
+	existing, err := fileutil.ReadJSONTarget(projectDir, targetPath)
 	if err == nil {
 		err = fileutil.CheckObject(existing, i.rootKeyForAgent(adapter.ID()))
 	}
@@ -438,7 +438,7 @@ func (i *Installer) RenderContent(action domain.PlannedAction) ([]byte, error) {
 		if err != nil || remove {
 			return nil, err
 		}
-		return fileutil.MarshalForFile(action.TargetPath, doc)
+		return fileutil.MarshalForFile(action.ProjectDir, action.TargetPath, doc)
 	}
 	return i.renderServersContent(action)
 }

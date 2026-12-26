@@ -28,7 +28,7 @@ func buildClaudeNodeReactConfig(t *testing.T, home, project string, meta domain.
 	userCfg := domain.DefaultUserConfig()
 	userCfg.Adapters[string(domain.AgentOpenCode)] = domain.AdapterConfig{Enabled: false}
 	userCfg.Adapters[string(domain.AgentClaudeCode)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatalf("write user config: %v", err)
 	}
 
@@ -47,7 +47,7 @@ func buildClaudeNodeReactConfig(t *testing.T, home, project string, meta domain.
 		Team:        domain.DefaultTeam(domain.MethodologyConventional),
 		MCP:         cli.DefaultMCPServers(),
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -61,7 +61,7 @@ func buildVSCodeNodeReactConfig(t *testing.T, home, project string, meta domain.
 	userCfg := domain.DefaultUserConfig()
 	userCfg.Adapters[string(domain.AgentOpenCode)] = domain.AdapterConfig{Enabled: false}
 	userCfg.Adapters[string(domain.AgentVSCodeCopilot)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatalf("write user config: %v", err)
 	}
 
@@ -80,7 +80,7 @@ func buildVSCodeNodeReactConfig(t *testing.T, home, project string, meta domain.
 		Team:        domain.DefaultTeam(domain.MethodologyConventional),
 		MCP:         cli.DefaultMCPServers(),
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -94,7 +94,7 @@ func buildCursorNodeReactConfig(t *testing.T, home, project string, meta domain.
 	userCfg := domain.DefaultUserConfig()
 	userCfg.Adapters[string(domain.AgentOpenCode)] = domain.AdapterConfig{Enabled: false}
 	userCfg.Adapters[string(domain.AgentCursor)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatalf("write user config: %v", err)
 	}
 
@@ -114,7 +114,7 @@ func buildCursorNodeReactConfig(t *testing.T, home, project string, meta domain.
 		Team:        domain.DefaultTeam(domain.MethodologyConventional),
 		MCP:         cli.DefaultMCPServers(),
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -128,7 +128,7 @@ func buildWindsurfNodeReactConfig(t *testing.T, home, project string, meta domai
 	userCfg := domain.DefaultUserConfig()
 	userCfg.Adapters[string(domain.AgentOpenCode)] = domain.AdapterConfig{Enabled: false}
 	userCfg.Adapters[string(domain.AgentWindsurf)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatalf("write user config: %v", err)
 	}
 
@@ -147,7 +147,7 @@ func buildWindsurfNodeReactConfig(t *testing.T, home, project string, meta domai
 		Team:        domain.DefaultTeam(domain.MethodologyConventional),
 		MCP:         cli.DefaultMCPServers(),
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -556,7 +556,7 @@ func TestMultiAdapter_Cursor_NodeReact_RulesFormat(t *testing.T) {
 	userCfg := domain.DefaultUserConfig()
 	userCfg.Adapters[string(domain.AgentOpenCode)] = domain.AdapterConfig{Enabled: false}
 	userCfg.Adapters[string(domain.AgentCursor)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatalf("write user config: %v", err)
 	}
 
@@ -577,7 +577,7 @@ func TestMultiAdapter_Cursor_NodeReact_RulesFormat(t *testing.T) {
 			TeamStandards: "## Node/React Team Standards\n\nUse TypeScript strictly.\n",
 		},
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(dir), projCfg); err != nil {
+	if err := config.WriteJSON(dir, config.ProjectConfigPath(dir), projCfg); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -726,7 +726,7 @@ func TestMultiAdapter_Windsurf_NodeReact_RulesFormat(t *testing.T) {
 	userCfg := domain.DefaultUserConfig()
 	userCfg.Adapters[string(domain.AgentOpenCode)] = domain.AdapterConfig{Enabled: false}
 	userCfg.Adapters[string(domain.AgentWindsurf)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatalf("write user config: %v", err)
 	}
 
@@ -747,7 +747,7 @@ func TestMultiAdapter_Windsurf_NodeReact_RulesFormat(t *testing.T) {
 			TeamStandards: "## Node/React Team Standards\n\nUse pnpm for package management.\n",
 		},
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(dir), projCfg); err != nil {
+	if err := config.WriteJSON(dir, config.ProjectConfigPath(dir), projCfg); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -846,7 +846,7 @@ func TestMultiAdapter_Simultaneous_OpenCodeClaudeCursor(t *testing.T) {
 	userCfg.Adapters[string(domain.AgentOpenCode)] = domain.AdapterConfig{Enabled: true}
 	userCfg.Adapters[string(domain.AgentClaudeCode)] = domain.AdapterConfig{Enabled: true}
 	userCfg.Adapters[string(domain.AgentCursor)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatalf("write user config: %v", err)
 	}
 
@@ -868,7 +868,7 @@ func TestMultiAdapter_Simultaneous_OpenCodeClaudeCursor(t *testing.T) {
 		Team:        domain.DefaultTeam(domain.MethodologyConventional),
 		MCP:         cli.DefaultMCPServers(),
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(dir), projCfg); err != nil {
+	if err := config.WriteJSON(dir, config.ProjectConfigPath(dir), projCfg); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -987,7 +987,7 @@ func buildCodexNodeReactConfig(t *testing.T, home, project string, meta domain.P
 	userCfg := domain.DefaultUserConfig()
 	userCfg.Adapters[string(domain.AgentOpenCode)] = domain.AdapterConfig{Enabled: false}
 	userCfg.Adapters[string(domain.AgentCodex)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatalf("write user config: %v", err)
 	}
 
@@ -1007,7 +1007,7 @@ func buildCodexNodeReactConfig(t *testing.T, home, project string, meta domain.P
 		Team:        domain.DefaultTeam(domain.MethodologyConventional),
 		MCP:         cli.DefaultMCPServers(),
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 

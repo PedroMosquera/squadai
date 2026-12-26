@@ -130,7 +130,7 @@ func Save(projectDir string, s *State) error {
 	data = append(data, '\n')
 
 	path := FilePath(projectDir)
-	if _, err := fileutil.WriteAtomic(path, data, 0o644); err != nil {
+	if _, err := fileutil.WriteAtomic(projectDir, path, data, 0o644); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil

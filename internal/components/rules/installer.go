@@ -83,7 +83,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 		return nil, nil
 	}
 
-	existing, err := fileutil.ReadFileOrEmpty(targetPath)
+	existing, err := fileutil.ReadTarget(projectDir, targetPath)
 	if err != nil {
 		return nil, fmt.Errorf("read rules file: %w", err)
 	}
@@ -204,7 +204,7 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 		updated = marker.InjectSection(string(existing), SectionID, content)
 	}
 
-	_, err = fileutil.WriteAtomic(action.TargetPath, []byte(updated), 0644)
+	_, err = fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, []byte(updated), 0644)
 	if err != nil {
 		return fmt.Errorf("write target: %w", err)
 	}

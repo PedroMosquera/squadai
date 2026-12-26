@@ -2,6 +2,7 @@ package backup
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -30,8 +31,9 @@ func NewStore(baseDir string) *Store {
 
 // SnapshotFiles creates a backup by copying the given file paths.
 // Files that don't exist are recorded as non-existent (for rollback
-// to know they should be removed). Duplicate paths are deduplicated.
-func (s *Store) SnapshotFiles(paths []string, command string) (*Manifest, error) {
+// to know they should be removed). Duplicate paths are deduplicated. Files that
+// a link forbids to change in projectDir are left out.
+func (s *Store) SnapshotFiles(projectDir string, paths []string, command string) (*Manifest, error) {
 	// Deduplicate paths while preserving order.
 	seen := make(map[string]bool)
 	unique := make([]string, 0, len(paths))
@@ -49,7 +51,7 @@ func (s *Store) SnapshotFiles(paths []string, command string) (*Manifest, error)
 	backupDir := filepath.Join(s.baseDir, id)
 	filesDir := filepath.Join(backupDir, "files")
 
-	if err := os.MkdirAll(filesDir, 0755); err != nil {
+	if err := os.MkdirAll(filesDir, 0700); err != nil {
 		return nil, fmt.Errorf("create backup dir: %w", err)
 	}
 
@@ -57,11 +59,15 @@ func (s *Store) SnapshotFiles(paths []string, command string) (*Manifest, error)
 		ID:            id,
 		Timestamp:     time.Now().UTC(),
 		Command:       command,
+		Project:       projectDir,
 		AffectedFiles: make([]FileSnapshot, 0, len(unique)),
 		Status:        "complete",
 	}
 
 	for i, path := range unique {
+		if link, _ := fileutil.LinkProblem(projectDir, path); link != "" {
+			continue
+		}
 		snap := FileSnapshot{
 			Path:       path,
 			BackupFile: fmt.Sprintf("files/%d", i),
@@ -79,11 +85,17 @@ func (s *Store) SnapshotFiles(paths []string, command string) (*Manifest, error)
 			return nil, fmt.Errorf("read %s: %w", path, err)
 		}
 
+		info, err := os.Stat(path)
+		if err != nil {
+			os.RemoveAll(backupDir)
+			return nil, fmt.Errorf("stat %s: %w", path, err)
+		}
 		snap.ExistedBefore = true
 		snap.ChecksumBefore = Checksum(data)
+		snap.Mode = info.Mode().Perm()
 
 		dest := filepath.Join(backupDir, snap.BackupFile)
-		if _, err := fileutil.WriteAtomic(dest, data, 0644); err != nil {
+		if _, err := fileutil.WriteAtomic("", dest, data, 0600); err != nil {
 			os.RemoveAll(backupDir)
 			return nil, fmt.Errorf("backup %s: %w", path, err)
 		}
@@ -200,38 +212,41 @@ func (s *Store) Delete(id string) error {
 }
 
 // restoreFiles is the shared implementation for Rollback and Restore.
-// It restores all files from the backup to their original locations.
+// It restores all files from the backup to their original locations. A file
+// that cannot be restored does not stop the others.
 func (s *Store) restoreFiles(id string) (*Manifest, error) {
 	manifest, err := s.Get(id)
 	if err != nil {
 		return nil, err
 	}
-
-	backupDir := filepath.Join(s.baseDir, id)
-
+	project := manifest.project()
+	var failed []error
 	for _, snap := range manifest.AffectedFiles {
-		if !snap.ExistedBefore {
-			// File was created during the operation — remove it.
-			os.Remove(snap.Path)
-			continue
-		}
-
-		src := filepath.Join(backupDir, snap.BackupFile)
-		data, err := os.ReadFile(src)
-		if err != nil {
-			return nil, fmt.Errorf("read backup for %s: %w", snap.Path, err)
-		}
-
-		if err := os.MkdirAll(filepath.Dir(snap.Path), 0755); err != nil {
-			return nil, fmt.Errorf("create dir for %s: %w", snap.Path, err)
-		}
-
-		if _, err := fileutil.WriteAtomic(snap.Path, data, 0644); err != nil {
-			return nil, fmt.Errorf("restore %s: %w", snap.Path, err)
+		if err := restoreFile(filepath.Join(s.baseDir, id), project, snap); err != nil {
+			failed = append(failed, fmt.Errorf("restore %s: %w", snap.Path, err))
 		}
 	}
+	return manifest, errors.Join(failed...)
+}
 
-	return manifest, nil
+func restoreFile(backupDir, project string, snap FileSnapshot) error {
+	if project == "" {
+		if link := fileutil.AnyLink(snap.Path); link != "" {
+			return fmt.Errorf("%s stays as it is: it is a link, and this backup does not say which project it is from", link)
+		}
+	}
+	if !snap.ExistedBefore {
+		return fileutil.Remove(project, snap.Path)
+	}
+	data, err := os.ReadFile(filepath.Join(backupDir, snap.BackupFile))
+	if err != nil {
+		return fmt.Errorf("read backup: %w", err)
+	}
+	if snap.Mode != 0 {
+		return fileutil.RestoreFile(project, snap.Path, data, snap.Mode)
+	}
+	_, err = fileutil.WriteAtomic(project, snap.Path, data, 0644)
+	return err
 }
 
 // writeManifest persists a manifest to disk.
@@ -241,7 +256,7 @@ func (s *Store) writeManifest(id string, m *Manifest) error {
 	if err != nil {
 		return fmt.Errorf("marshal manifest: %w", err)
 	}
-	if _, err := fileutil.WriteAtomic(path, append(data, '\n'), 0644); err != nil {
+	if _, err := fileutil.WriteAtomic("", path, append(data, '\n'), 0600); err != nil {
 		return fmt.Errorf("write manifest: %w", err)
 	}
 	return nil

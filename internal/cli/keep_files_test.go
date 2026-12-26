@@ -672,7 +672,12 @@ func TestApply_NeverWritesARoleThroughALinkOutOfTheProject(t *testing.T) {
 			before := projectFiles(t, outside)
 			applyOutput(t, flags...)
 			sameFiles(t, projectFiles(t, outside), before)
-			passesVerify(t)
+			for _, args := range [][]string{nil, {"--ci"}} {
+				report, err := runVerifyOutput(args...)
+				if failed := linesWith(report, "[FAIL]"); err == nil || len(failed) != 1 || !strings.Contains(failed[0], roles) {
+					t.Errorf("verify %v must name the link once, got %v\n%s", args, err, strings.Join(failed, "\n"))
+				}
+			}
 		})
 	}
 }

@@ -100,7 +100,7 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 		if a.Component != domain.ComponentPermissions {
 			continue
 		}
-		for _, r := range permissions.SetByUser(a.TargetPath, a.Agent) {
+		for _, r := range permissions.SetByUser(projectDir, a.TargetPath, a.Agent) {
 			r.Path = filepath.ToSlash(relPath(projectDir, a.TargetPath))
 			r.Message = strings.ReplaceAll(r.Message, a.TargetPath, r.Path)
 			userParts = append(userParts, r)
@@ -119,6 +119,11 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 			failing[r.Path] = true
 			report.AllPass = false
 		}
+	}
+	links := verify.LinkResults(actions)
+	if len(links) > 0 {
+		report.AllPass = false
+		report.Results = append(report.Results, links...)
 	}
 	if len(drifted) == 0 {
 		report.Results = append(report.Results, domain.VerifyResult{
@@ -193,11 +198,11 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 	if !report.AllPass {
 		if len(drifted) == 0 {
 			return exitcode.New(exitcode.Drift, "E-401",
-				fmt.Sprintf("%d project file(s) are not as in the setup, and apply cannot change that", len(failing)),
+				fmt.Sprintf("%d project file(s) are not as in the setup, and apply cannot change that", len(failing)+len(links)),
 				"Settle each failed line above and commit the result.")
 		}
 		return exitcode.New(exitcode.Drift, "E-401",
-			fmt.Sprintf("%d project file(s) differ from what apply would write", len(failing)),
+			fmt.Sprintf("%d project file(s) differ from what apply would write", len(failing)+len(links)),
 			"Run 'squadai apply' on a machine with every configured agent and commit the result.")
 	}
 	return nil
@@ -236,7 +241,7 @@ func projectPending(actions []domain.PlannedAction, projectDir string) ([]domain
 	}
 	inSync := make(map[string]bool)
 	for _, a := range actions {
-		if a.Action == domain.ActionSkip && a.Mode != domain.ModeKeptForUser && a.Mode != domain.ModeLeftAlone && a.TargetPath != "" && insideDir(projectDir, a.TargetPath) && !pendingPaths[a.TargetPath] {
+		if a.Action == domain.ActionSkip && !a.Stays() && a.TargetPath != "" && insideDir(projectDir, a.TargetPath) && !pendingPaths[a.TargetPath] {
 			inSync[a.TargetPath] = true
 		}
 	}

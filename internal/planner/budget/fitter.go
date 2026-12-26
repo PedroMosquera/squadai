@@ -127,11 +127,8 @@ func componentTokens(component domain.ComponentID, actions []domain.PlannedActio
 		if a.Action == domain.ActionDelete || a.TargetPath == "" {
 			continue
 		}
-		data, err := os.ReadFile(a.TargetPath)
+		data, err := fileutil.ReadTarget(a.ProjectDir, a.TargetPath)
 		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
 			return 0, fmt.Errorf("read %s: %w", a.TargetPath, err)
 		}
 		total += tokenprofile.ApproxTokens(data)
@@ -247,7 +244,7 @@ func Fit(actions []domain.PlannedAction, opts Options) (*FitResult, error) {
 	// Update — the on-disk content is the full render, not the summary.
 	finalActions := make([]domain.PlannedAction, 0, len(actions))
 	for _, a := range actions {
-		if a.Mode == domain.ModeLeftAlone {
+		if a.Mode == domain.ModeLeftAlone || a.Mode == domain.ModeLeftAsIs {
 			finalActions = append(finalActions, a)
 			continue
 		}
@@ -311,7 +308,7 @@ func Persist(projectDir string, result *FitResult) error {
 		return fmt.Errorf("marshal applied budget: %w", err)
 	}
 	data = append(data, '\n')
-	if _, err := fileutil.WriteAtomic(budgetPath(projectDir), data, 0o644); err != nil {
+	if _, err := fileutil.WriteAtomic(projectDir, budgetPath(projectDir), data, 0o644); err != nil {
 		return fmt.Errorf("write applied budget: %w", err)
 	}
 	return nil

@@ -120,7 +120,7 @@ func TestWriteJSON_CreatesParentDirs(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "deep", "nested", "file.json")
 
-	err := WriteJSON(path, map[string]string{"key": "value"})
+	err := WriteJSON("", path, map[string]string{"key": "value"})
 	if err != nil {
 		t.Fatalf("WriteJSON failed: %v", err)
 	}
@@ -135,7 +135,7 @@ func TestWriteJSON_RoundTrip(t *testing.T) {
 	path := filepath.Join(dir, "test.json")
 
 	original := domain.DefaultUserConfig()
-	if err := WriteJSON(path, original); err != nil {
+	if err := WriteJSON("", path, original); err != nil {
 		t.Fatalf("WriteJSON: %v", err)
 	}
 
@@ -157,7 +157,7 @@ func TestWriteJSON_RoundTrip(t *testing.T) {
 
 func writeCfg(t *testing.T, path string, v interface{}) {
 	t.Helper()
-	if err := WriteJSON(path, v); err != nil {
+	if err := WriteJSON("", path, v); err != nil {
 		t.Fatalf("writeCfg: %v", err)
 	}
 }

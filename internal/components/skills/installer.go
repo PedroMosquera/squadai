@@ -105,7 +105,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	if i.config != nil && i.config.Methodology != "" {
 		// Shared skills (always installed regardless of methodology).
 		for _, assetDir := range sharedSkillPaths() {
-			a, err := i.planEmbeddedSkill(adapter, assetDir, skillsDir)
+			a, err := i.planEmbeddedSkill(adapter, assetDir, skillsDir, projectDir)
 			if err != nil {
 				return nil, err
 			}
@@ -115,7 +115,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 		}
 		// Methodology-specific skills.
 		for _, assetDir := range methodologySkillPaths(i.config.Methodology) {
-			a, err := i.planEmbeddedSkill(adapter, assetDir, skillsDir)
+			a, err := i.planEmbeddedSkill(adapter, assetDir, skillsDir, projectDir)
 			if err != nil {
 				return nil, err
 			}
@@ -136,7 +136,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 		content := renderSkill(name, def)
 		actionID := fmt.Sprintf("%s-skill-%s", adapter.ID(), name)
 
-		existing, err := fileutil.ReadFileOrEmpty(targetPath)
+		existing, err := fileutil.ReadTarget(projectDir, targetPath)
 		if err != nil {
 			return nil, fmt.Errorf("read skill %s: %w", name, err)
 		}
@@ -201,7 +201,8 @@ func LegacyProjectDir(agent domain.AgentID, projectDir string) string {
 // now writes, or when the sidecar records that squadai created it: copies from
 // older releases differ from the current assets, and Pi and OpenCode load them
 // ahead of .agents/skills. A differing copy squadai has no record of stays, and
-// the planner keeps one that squadai did not create or the user changed.
+// the planner keeps one that squadai did not create or the user changed. A link
+// to the present copy stays.
 func (i *Installer) planLegacyRemoval(adapter domain.Adapter, projectDir, skillsDir string) ([]domain.PlannedAction, error) {
 	desired, err := i.desired()
 	if err != nil {
@@ -248,10 +249,13 @@ func (i *Installer) planLegacyRemoval(adapter domain.Adapter, projectDir, skills
 			candidates = append(candidates, grouped...)
 		}
 		for _, targetPath := range candidates {
-			if seen[targetPath] {
+			if seen[targetPath] || fileutil.SameFile(targetPath, filepath.Join(skillsDir, skillName(rel), "SKILL.md")) {
 				continue
 			}
 			seen[targetPath] = true
+			if link, _ := fileutil.LinkProblem(projectDir, targetPath); link != "" {
+				continue
+			}
 			existing, err := os.ReadFile(targetPath)
 			if os.IsNotExist(err) {
 				continue
@@ -319,7 +323,7 @@ func (i *Installer) desired() (map[string]string, error) {
 // planEmbeddedSkill produces a PlannedAction for a single embedded skill asset.
 // assetDir is the directory under assets (e.g., "skills/tdd/brainstorming").
 // skillsDir is the project-level skills directory for the adapter.
-func (i *Installer) planEmbeddedSkill(adapter domain.Adapter, assetDir, skillsDir string) (*domain.PlannedAction, error) {
+func (i *Installer) planEmbeddedSkill(adapter domain.Adapter, assetDir, skillsDir, projectDir string) (*domain.PlannedAction, error) {
 	relative := strings.TrimPrefix(assetDir, "skills/")
 	if !i.inScope(relative) || i.shadowedByCustom(relative) {
 		return nil, nil
@@ -334,7 +338,7 @@ func (i *Installer) planEmbeddedSkill(adapter domain.Adapter, assetDir, skillsDi
 	actionID := fmt.Sprintf("skill-embedded-%s", relative)
 	description := fmt.Sprintf("skill:embedded:%s", relative)
 
-	existing, err := fileutil.ReadFileOrEmpty(targetPath)
+	existing, err := fileutil.ReadTarget(projectDir, targetPath)
 	if err != nil {
 		return nil, fmt.Errorf("read skill target %s: %w", targetPath, err)
 	}
@@ -372,7 +376,7 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 	}
 
 	if action.Action == domain.ActionDelete {
-		if err := os.Remove(action.TargetPath); err != nil && !os.IsNotExist(err) {
+		if err := fileutil.Remove(action.ProjectDir, action.TargetPath); err != nil {
 			return fmt.Errorf("delete skill: %w", err)
 		}
 		// Not RemoveAll: the folder may also hold the user's scripts or references.
@@ -405,7 +409,7 @@ func (i *Installer) applyEmbeddedSkill(action domain.PlannedAction) error {
 		return fmt.Errorf("create skill dir: %w", err)
 	}
 
-	if _, err := fileutil.WriteAtomic(action.TargetPath, []byte(content), 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, []byte(content), 0644); err != nil {
 		return fmt.Errorf("write embedded skill: %w", err)
 	}
 
@@ -428,6 +432,13 @@ func (i *Installer) sweepEmptyGroupDirs(skillsDir string) {
 		}
 	}
 	for _, root := range roots {
+		if link, _ := fileutil.LinkProblem(i.projectDir, root); link != "" {
+			continue
+		}
+		// os.Remove would delete a link even when the folder behind it is full.
+		if info, err := os.Lstat(root); err != nil || !info.IsDir() && root != skillsDir {
+			continue
+		}
 		for _, group := range skillGroups {
 			removeEmptyDirs(filepath.Join(root, group))
 		}
@@ -473,7 +484,7 @@ func (i *Installer) applyCustomSkill(action domain.PlannedAction) error {
 		return fmt.Errorf("create skill dir: %w", err)
 	}
 
-	if _, err := fileutil.WriteAtomic(action.TargetPath, []byte(content), 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, []byte(content), 0644); err != nil {
 		return fmt.Errorf("write skill: %w", err)
 	}
 

@@ -127,7 +127,7 @@ func TestPlan_DisabledSaysNothingAboutAFileItCannotRead(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, ".claude", "settings.json"), []byte("{ // mine\n}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for enabled, mode := range map[bool]string{false: "", true: domain.ModeLeftAlone} {
+	for enabled, mode := range map[bool]string{false: "", true: domain.ModeLeftAsIs} {
 		actions, err := New(enabled).Plan(claude.New(), "", dir)
 		if err != nil || len(actions) != 1 || actions[0].Action != domain.ActionSkip || actions[0].Mode != mode {
 			t.Errorf("enabled %v: plan = %+v, %v, want a skip with mode %q", enabled, actions, err, mode)

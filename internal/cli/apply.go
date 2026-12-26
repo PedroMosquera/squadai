@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/backup"
+	"github.com/PedroMosquera/squadai/internal/cleanup"
 	"github.com/PedroMosquera/squadai/internal/components/hooks"
 	"github.com/PedroMosquera/squadai/internal/components/legacyinstructions"
 	"github.com/PedroMosquera/squadai/internal/components/mcp"
@@ -20,6 +21,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/config"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/pipeline"
 	"github.com/PedroMosquera/squadai/internal/planner"
@@ -275,6 +277,12 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		fmt.Fprintln(stdout, "Warning: No project.json found. Running with default config (--force).")
 	}
 
+	if link, why := fileutil.LinkProblem(projectDir, managed.SidecarPath(projectDir)); link != "" {
+		return exitcode.ErrPrecondition(
+			fmt.Sprintf("SquadAI must leave %s alone: %s", link, why),
+			"SquadAI records there what it writes, so that remove can take it out. Put a real file or folder in its place.")
+	}
+
 	plan, err := planApply(homeDir, projectDir, applyOptions{
 		agents: explicitAgents, models: modelOverrides, profile: flagProfile, fitModel: fitModel, maxTokens: maxTokens,
 		allDetected: !respectState, noBrand: noBrand, claudeStartAgent: setClaudeDefaultAgent, overwriteUserFiles: overwriteUnmanaged,
@@ -307,8 +315,11 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		writeSelection(stdout, selection)
 		fmt.Fprintf(stdout, "Dry run: %d action(s) would be executed.\n", len(actions))
 		for _, a := range actions {
-			fmt.Fprintf(stdout, "  %-8s %s\n", a.Action, a.Description)
+			if a.Mode != domain.ModeLeftAlone {
+				fmt.Fprintf(stdout, "  %-8s %s\n", a.Action, a.Description)
+			}
 		}
+		writeLeftAlone(stdout, actions)
 		for _, note := range []string{earlierValuesNote(p), leftOutNote(merged)} {
 			if note != "" {
 				fmt.Fprintln(stdout, note)
@@ -478,6 +489,9 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	}
 
 	for _, s := range report.Steps {
+		if s.Action.Mode == domain.ModeLeftAlone {
+			continue
+		}
 		icon := "ok"
 		switch s.Status {
 		case domain.StepFailed:
@@ -501,6 +515,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	}
 
 	fmt.Fprintln(stdout, "\nApply complete. Use 'squadai verify' to check.")
+	writeLeftAlone(stdout, actions)
 	if note := keptNote(report); note != "" {
 		fmt.Fprintln(stdout, note)
 	}
@@ -549,6 +564,13 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	}
 
 	return nil
+}
+
+// writeLeftAlone says which links keep apply from writing, one line for each.
+func writeLeftAlone(stdout io.Writer, actions []domain.PlannedAction) {
+	for _, line := range cleanup.LeftAlone(actions) {
+		fmt.Fprintf(stdout, "Note: %s\n", line)
+	}
 }
 
 // keptNote names the files that apply left to the user and why, or returns "".

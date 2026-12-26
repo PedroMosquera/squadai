@@ -151,7 +151,7 @@ func Reindex(projectDir string) (int, error) {
 	}
 
 	destPath := filepath.Join(projectDir, indexPath)
-	if _, err := fileutil.WriteAtomic(destPath, data, 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(projectDir, destPath, data, 0644); err != nil {
 		return 0, err
 	}
 

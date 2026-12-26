@@ -1,0 +1,268 @@
+package fileutil
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+)
+
+const (
+	leadsOut    = "it is a link that leads out of the project"
+	leadsAround = "it is a link that cannot be followed, or leads in a circle"
+	leadsToNone = "it is a link into a folder that does not exist"
+	leadsToDir  = "it is a link to a folder, and a file belongs there"
+	leadsToLock = "it is a link into a read-only folder"
+)
+
+// LeadsOutside reports whether path is in the project by name, but really
+// somewhere else, through a symbolic link. The file need not exist.
+func LeadsOutside(projectDir, path string) bool {
+	if projectDir == "" || !inside(projectDir, path) {
+		return false
+	}
+	root, err := realPath(projectDir)
+	if err != nil {
+		return true
+	}
+	target, err := realPath(path)
+	return err != nil || !reallyInside(root, target)
+}
+
+// reallyInside is inside for paths without links. It also knows root itself, and
+// root in another letter case on a disk that ignores case.
+func reallyInside(root, target string) bool {
+	if inside(root, target) {
+		return true
+	}
+	rootInfo, err := os.Stat(root)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(steps(target), func(dir string) bool {
+		info, err := os.Stat(dir)
+		return err == nil && os.SameFile(info, rootInfo)
+	})
+}
+
+// LinkProblem returns the symbolic link because of which the file at path must
+// be left alone, and why, or "" twice.
+func LinkProblem(projectDir, path string) (link, why string) {
+	for _, step := range steps(path) {
+		link, err := readLink(step)
+		if err != nil {
+			return "", ""
+		}
+		if link == "" {
+			continue
+		}
+		target, err := realPath(step)
+		switch {
+		case err != nil:
+			return step, leadsAround
+		case LeadsOutside(projectDir, step):
+			return step, leadsOut
+		}
+		if step == path {
+			if info, err := os.Stat(target); err == nil && info.IsDir() {
+				return step, leadsToDir
+			}
+			target = filepath.Dir(target)
+		}
+		if _, err := os.Stat(target); os.IsNotExist(err) {
+			return step, leadsToNone
+		}
+	}
+	return "", ""
+}
+
+// ReadOnlyLink returns the symbolic link that leads to a folder where the file at
+// path cannot be written, as in a Nix store, and why, or "" twice.
+func ReadOnlyLink(path string) (link, why string) {
+	target, err := realPath(path)
+	if err != nil || canWrite(nearestFolder(filepath.Dir(target))) {
+		return "", ""
+	}
+	for _, step := range slices.Backward(steps(path)) {
+		if link, err := readLink(step); err != nil || link == "" {
+			continue
+		}
+		if target, err = realPath(step); err != nil || isSystemLink(step) {
+			return "", ""
+		}
+		if step == path {
+			target = filepath.Dir(target)
+		}
+		if canWrite(target) {
+			return "", ""
+		}
+		return step, leadsToLock
+	}
+	return "", ""
+}
+
+func nearestFolder(dir string) string {
+	for {
+		if _, err := os.Stat(dir); err == nil || filepath.Dir(dir) == dir {
+			return dir
+		}
+		dir = filepath.Dir(dir)
+	}
+}
+
+// AnyLink returns the first symbolic link on the way to path, or "". Links at
+// the top of the disk do not count: /tmp and /var are links on macOS.
+func AnyLink(path string) string {
+	for _, step := range steps(path) {
+		if link, err := readLink(step); err == nil && link != "" && !isSystemLink(step) {
+			return step
+		}
+	}
+	return ""
+}
+
+func isSystemLink(path string) bool {
+	parent := filepath.Dir(path)
+	return filepath.Dir(parent) == parent
+}
+
+// ReadTarget reads a file that SquadAI may write, and returns nothing when it is
+// missing. One that a link forbids to change counts as missing, so that a plan
+// goes on without what it holds.
+func ReadTarget(projectDir, path string) ([]byte, error) {
+	if link, _ := LinkProblem(projectDir, path); link != "" {
+		return []byte{}, nil
+	}
+	return ReadFileOrEmpty(path)
+}
+
+// ReadJSONTarget is ReadTarget for ReadJSONFile.
+func ReadJSONTarget(projectDir, path string) (map[string]any, error) {
+	if link, _ := LinkProblem(projectDir, path); link != "" {
+		return nil, nil
+	}
+	return ReadJSONFile(path)
+}
+
+// SameFile reports whether both paths lead to one file, which need not exist.
+func SameFile(a, b string) bool {
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	if errA == nil && errB == nil {
+		return os.SameFile(infoA, infoB)
+	}
+	realA, errA := realPath(a)
+	realB, errB := realPath(b)
+	return errA == nil && errB == nil && realA == realB
+}
+
+// Remove deletes the file at path. A symbolic link is the user's: it stays, and
+// the file behind it goes. A missing file is no error.
+func Remove(projectDir, path string) error {
+	if _, err := os.Stat(path); missing(err) {
+		return nil
+	}
+	target, err := Target(projectDir, path)
+	if err != nil {
+		return err
+	}
+	return os.Remove(target)
+}
+
+// Target returns the file that path leads to, or an error when a link forbids to
+// change it. projectDir is empty only for a file that belongs to no project.
+func Target(projectDir, path string) (string, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	if link, why := LinkProblem(projectDir, path); link != "" {
+		return "", fmt.Errorf("%s stays as it is: %s", link, why)
+	}
+	return realPath(path)
+}
+
+// realPath is filepath.EvalSymlinks for a path that need not exist: what is
+// missing stays as it is, also behind a link.
+func realPath(path string) (string, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	const separator = string(filepath.Separator)
+	start := func(abs string) (root string, names []string) {
+		root = filepath.VolumeName(abs) + separator
+		return root, strings.Split(strings.TrimPrefix(abs, root), separator)
+	}
+	found, names := start(path)
+	for links := 0; len(names) > 0; {
+		name := names[0]
+		names = names[1:]
+		// Not filepath.Join: ".." after a link means the folder it leads to.
+		if name == ".." {
+			found = filepath.Dir(found)
+			continue
+		}
+		next := filepath.Join(found, name)
+		target, err := readLink(next)
+		if err != nil && !missing(err) {
+			return "", err
+		}
+		if target == "" {
+			found = next
+			continue
+		}
+		if links++; links > 255 {
+			return "", fmt.Errorf("%s: too many links", path)
+		}
+		behind := strings.Split(filepath.FromSlash(target), separator)
+		if filepath.IsAbs(target) {
+			found, behind = start(target)
+		}
+		names = append(behind, names...)
+	}
+	return found, nil
+}
+
+// readLink returns where the link at path leads, or "" when it is no link. It
+// tries without os.Lstat: go test looks up each logged call before it caches.
+func readLink(path string) (string, error) {
+	target, err := os.Readlink(path)
+	if err == nil || missing(err) {
+		return target, err
+	}
+	if errors.Is(err, syscall.EINVAL) {
+		return "", nil
+	}
+	info, statErr := os.Lstat(path)
+	if statErr != nil || info.Mode()&os.ModeSymlink != 0 {
+		return "", errors.Join(err, statErr)
+	}
+	return "", nil
+}
+
+// missing reports whether err says that there is no such file, also because the
+// folder it would be in is a file.
+func missing(err error) bool {
+	return os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR)
+}
+
+// steps returns path and the folders above it, from the top down.
+func steps(path string) []string {
+	var out []string
+	for dir := path; ; dir = filepath.Dir(dir) {
+		out = append([]string{dir}, out...)
+		if filepath.Dir(dir) == dir {
+			return out
+		}
+	}
+}
+
+// inside reports whether path is below dir.
+func inside(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}

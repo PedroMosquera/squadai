@@ -283,7 +283,7 @@ func TestRunApplyWithProgress_VerboseFlag_OutputsToStderr(t *testing.T) {
 			"memory": {Enabled: true},
 		},
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(dir), &proj); err != nil {
+	if err := config.WriteJSON(dir, config.ProjectConfigPath(dir), &proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -366,7 +366,7 @@ func TestRunValidatePolicy_JSONOutput_ValidPolicy(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(policyPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(policyPath, pol); err != nil {
+	if err := config.WriteJSON("", policyPath, pol); err != nil {
 		t.Fatalf("write policy: %v", err)
 	}
 
@@ -414,7 +414,7 @@ func TestRunValidatePolicy_JSONOutput_NoHumanText(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(policyPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(policyPath, pol); err != nil {
+	if err := config.WriteJSON("", policyPath, pol); err != nil {
 		t.Fatalf("write policy: %v", err)
 	}
 
@@ -993,7 +993,7 @@ func TestRunStatus_Basic(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1031,7 +1031,7 @@ func TestRunStatus_JSON(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1160,7 +1160,7 @@ func TestRunBackupDelete_Success(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1222,7 +1222,7 @@ func TestRunBackupDelete_JSON(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1317,7 +1317,7 @@ func TestRunRemove_DryRun(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1363,7 +1363,7 @@ func TestRunRemove_Force_DeletesManagedFiles(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1406,7 +1406,7 @@ func TestRunRemove_Force_JSON(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1455,7 +1455,7 @@ func TestRunRemove_StripPreservesUserContent(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1632,7 +1632,7 @@ func TestRunBackupPrune_Default(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1667,7 +1667,7 @@ func TestRunBackupPrune_JSON(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1752,7 +1752,7 @@ func TestRunDiff_NothingToChange(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1787,7 +1787,7 @@ func TestRunDiff_NothingToChange_JSON(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1826,7 +1826,7 @@ func TestRunDiff_FreshProject_HasPlusLines(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1870,7 +1870,7 @@ func TestRunDiff_JSON_ValidStructure(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -1936,7 +1936,7 @@ func TestRunDiff_NoFilesWritten(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -2006,7 +2006,7 @@ func TestRunDiff_DeleteAction_ShowsRemoveMessage(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -2055,7 +2055,7 @@ func TestRunDiff_MarkerInjection_ShowsMarkerTags(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 

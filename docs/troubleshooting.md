@@ -372,6 +372,14 @@ squadai backup list
 squadai restore <backup-id>
 ```
 
+**`apply` says "leave ... alone: it is a link that leads out of the project"**
+
+SquadAI writes through a symbolic link when the link is in your home folder, or when it leads to a place in the same project. A link in the project that leads out of it is left alone, because a cloned repository could use one to change files in your home. `verify` fails until you replace the link with a real file or folder, or switch off the tool that needs it.
+
+The same happens with a link that leads in a circle, into a folder that does not exist, or into a read-only folder such as a Nix store. `restore` follows the same rule. A backup from an older version that does not say which project it is from is restored without following any link.
+
+If an older version wrote through such a link, `remove` lists what stays behind it and keeps `.squadai`. Replace the link with the folder it leads to, then run `squadai remove --force` again.
+
 **My OpenCode permission rules stopped working after apply**
 
 OpenCode applies the last rule that matches, so the order of the rules in `opencode.json` decides. Older SquadAI releases sorted them alphabetically. SquadAI now keeps your order, but it cannot tell how an already sorted file looked before. Move your rules back by hand, or copy them from an old backup (`squadai backup list`).

@@ -6,15 +6,14 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 )
 
 // AddInbox appends a new note to docs/memory/_inbox/<timestamp>.md.
 // Returns the relative path of the created file.
 func AddInbox(projectDir, note string) (string, error) {
 	inboxDir := filepath.Join(projectDir, "docs", "memory", "_inbox")
-	if err := os.MkdirAll(inboxDir, 0755); err != nil {
-		return "", err
-	}
 
 	// Build filename: RFC3339 UTC with colons replaced by hyphens.
 	// Include nanoseconds to ensure uniqueness when notes are added in quick succession.
@@ -25,7 +24,7 @@ func AddInbox(projectDir, note string) (string, error) {
 	filename := ts + "-" + nanos + ".md"
 
 	fullPath := filepath.Join(inboxDir, filename)
-	if err := os.WriteFile(fullPath, []byte(note), 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(projectDir, fullPath, []byte(note), 0644); err != nil {
 		return "", err
 	}
 

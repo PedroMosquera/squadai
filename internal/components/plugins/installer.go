@@ -154,7 +154,7 @@ func (i *Installer) planSkillFile(adapter domain.Adapter, name string, _ domain.
 
 	content := pluginSkillContentFor(name)
 
-	existing, err := fileutil.ReadFileOrEmpty(targetPath)
+	existing, err := fileutil.ReadTarget(projectDir, targetPath)
 	if err != nil {
 		return domain.PlannedAction{}, fmt.Errorf("read skill for plugin %s: %w", name, err)
 	}
@@ -213,7 +213,7 @@ func (i *Installer) applySkillFile(action domain.PlannedAction) error {
 		return fmt.Errorf("create skill dir: %w", err)
 	}
 
-	if _, err := fileutil.WriteAtomic(action.TargetPath, []byte(content), 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, []byte(content), 0644); err != nil {
 		return fmt.Errorf("write plugin skill: %w", err)
 	}
 
@@ -305,7 +305,7 @@ func (i *Installer) RenderContent(action domain.PlannedAction) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		return fileutil.MarshalForFile(action.TargetPath, m.doc)
+		return fileutil.MarshalForFile(action.ProjectDir, action.TargetPath, m.doc)
 	case strings.HasPrefix(action.Description, "plugin:skill:"):
 		name := strings.TrimPrefix(action.Description, "plugin:skill:")
 		return []byte(pluginSkillContentFor(name)), nil

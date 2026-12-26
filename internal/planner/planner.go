@@ -113,10 +113,11 @@ func (p *Planner) Plan(cfg *domain.MergedConfig, adapters []domain.Adapter, home
 	if err != nil {
 		return nil, err
 	}
-	actions = slices.DeleteFunc(append(actions, leftovers...), func(a domain.PlannedAction) bool {
-		return a.Action == domain.ActionDelete && cleanup.LeadsOutside(projectDir, a.TargetPath)
-	})
-	return p.whole.keepUserFiles(actions, p.opts.OverwriteUserFiles)
+	actions, err = p.whole.keepUserFiles(append(actions, leftovers...), p.opts.OverwriteUserFiles)
+	if err != nil {
+		return nil, err
+	}
+	return cleanup.LeaveLinks(projectDir, actions), nil
 }
 
 // build makes the full installer set via the shared bundle builder so the
@@ -390,7 +391,7 @@ func (p *Planner) CopilotManager() *copilot.Manager {
 // Must be called AFTER Plan() (which initializes the component installers).
 func (p *Planner) RenderAction(action domain.PlannedAction, homeDir, projectDir string) (oldContent, newContent []byte, err error) {
 	// Read existing file content (old state).
-	existing, readErr := fileutil.ReadFileOrEmpty(action.TargetPath)
+	existing, readErr := fileutil.ReadTarget(projectDir, action.TargetPath)
 	if readErr != nil {
 		return nil, nil, fmt.Errorf("read existing file: %w", readErr)
 	}

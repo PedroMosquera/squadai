@@ -36,7 +36,7 @@ func (i *Installer) planStartAgent(projectDir string) ([]domain.PlannedAction, e
 		return nil, nil
 	}
 	path := filepath.Join(projectDir, ".claude", "settings.json")
-	doc, err := fileutil.ReadJSONFile(path)
+	doc, err := fileutil.ReadJSONTarget(projectDir, path)
 	if err != nil && !managed.Unwritable(err) {
 		return nil, fmt.Errorf("read claude settings: %w", err)
 	}
@@ -62,8 +62,8 @@ func (i *Installer) planStartAgent(projectDir string) ([]domain.PlannedAction, e
 }
 
 // startAgentContent returns the settings file with the wanted start agent.
-func (i *Installer) startAgentContent(path string) (data []byte, on bool, err error) {
-	doc, err := fileutil.ReadJSONFile(path)
+func (i *Installer) startAgentContent(projectDir, path string) (data []byte, on bool, err error) {
+	doc, err := fileutil.ReadJSONTarget(projectDir, path)
 	if err != nil {
 		return nil, false, fmt.Errorf("read claude settings: %w", err)
 	}
@@ -77,19 +77,19 @@ func (i *Installer) startAgentContent(path string) (data []byte, on bool, err er
 	} else {
 		delete(doc, StartAgentKey)
 	}
-	data, err = fileutil.MarshalForFile(path, doc)
+	data, err = fileutil.MarshalForFile(projectDir, path, doc)
 	return data, on, err
 }
 
 func (i *Installer) applyStartAgent(action domain.PlannedAction) error {
-	data, on, err := i.startAgentContent(action.TargetPath)
+	data, on, err := i.startAgentContent(action.ProjectDir, action.TargetPath)
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(action.TargetPath), 0o755); err != nil {
 		return fmt.Errorf("create .claude dir: %w", err)
 	}
-	if _, err := fileutil.WriteAtomic(action.TargetPath, data, 0o644); err != nil {
+	if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, data, 0o644); err != nil {
 		return fmt.Errorf("write claude settings: %w", err)
 	}
 

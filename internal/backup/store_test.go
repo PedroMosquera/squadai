@@ -129,7 +129,7 @@ func TestSnapshotFiles_ExistingFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	manifest, err := store.SnapshotFiles([]string{file1, file2}, "test")
+	manifest, err := store.SnapshotFiles("", []string{file1, file2}, "test")
 	if err != nil {
 		t.Fatalf("SnapshotFiles: %v", err)
 	}
@@ -172,7 +172,7 @@ func TestSnapshotFiles_NonExistentFiles(t *testing.T) {
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "missing.txt")
 
-	manifest, err := store.SnapshotFiles([]string{missing}, "test")
+	manifest, err := store.SnapshotFiles("", []string{missing}, "test")
 	if err != nil {
 		t.Fatalf("SnapshotFiles: %v", err)
 	}
@@ -200,7 +200,7 @@ func TestSnapshotFiles_DeduplicatesPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	manifest, err := store.SnapshotFiles([]string{file, file, file}, "test")
+	manifest, err := store.SnapshotFiles("", []string{file, file, file}, "test")
 	if err != nil {
 		t.Fatalf("SnapshotFiles: %v", err)
 	}
@@ -222,7 +222,7 @@ func TestRollback_RestoresFiles(t *testing.T) {
 	}
 
 	// Snapshot.
-	manifest, _ := store.SnapshotFiles([]string{file}, "test")
+	manifest, _ := store.SnapshotFiles("", []string{file}, "test")
 
 	// Modify the file.
 	if err := os.WriteFile(file, []byte("modified content"), 0644); err != nil {
@@ -255,7 +255,7 @@ func TestRollback_RemovesNewlyCreatedFiles(t *testing.T) {
 	newFile := filepath.Join(dir, "new.txt")
 
 	// Snapshot (file doesn't exist yet).
-	manifest, _ := store.SnapshotFiles([]string{newFile}, "test")
+	manifest, _ := store.SnapshotFiles("", []string{newFile}, "test")
 
 	// Create the file (simulating apply).
 	if err := os.WriteFile(newFile, []byte("created during apply"), 0644); err != nil {
@@ -283,7 +283,7 @@ func TestRestore_RestoresFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	manifest, _ := store.SnapshotFiles([]string{file}, "manual")
+	manifest, _ := store.SnapshotFiles("", []string{file}, "manual")
 	if err := os.WriteFile(file, []byte("changed"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +313,7 @@ func TestGet_ValidManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	created, _ := store.SnapshotFiles([]string{file}, "test")
+	created, _ := store.SnapshotFiles("", []string{file}, "test")
 
 	loaded, err := store.Get(created.ID)
 	if err != nil {
@@ -347,8 +347,8 @@ func TestList_SortedByTimestamp(t *testing.T) {
 	}
 
 	// Create two backups.
-	m1, _ := store.SnapshotFiles([]string{file}, "first")
-	m2, _ := store.SnapshotFiles([]string{file}, "second")
+	m1, _ := store.SnapshotFiles("", []string{file}, "first")
+	m2, _ := store.SnapshotFiles("", []string{file}, "second")
 
 	manifests, err := store.List()
 	if err != nil {
@@ -400,7 +400,7 @@ func TestDelete_RemovesBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	manifest, _ := store.SnapshotFiles([]string{file}, "test")
+	manifest, _ := store.SnapshotFiles("", []string{file}, "test")
 
 	if err := store.Delete(manifest.ID); err != nil {
 		t.Fatalf("Delete: %v", err)
@@ -437,7 +437,7 @@ func TestStore_Prune_KeepsN(t *testing.T) {
 	// time.Now so they may share a second — we just care about count).
 	var ids []string
 	for i := 0; i < 7; i++ {
-		m, err := store.SnapshotFiles([]string{file}, "test")
+		m, err := store.SnapshotFiles("", []string{file}, "test")
 		if err != nil {
 			t.Fatalf("SnapshotFiles[%d]: %v", i, err)
 		}
@@ -476,7 +476,7 @@ func TestStore_Prune_NothingToPrune(t *testing.T) {
 	}
 
 	for i := 0; i < 2; i++ {
-		if _, err := store.SnapshotFiles([]string{file}, "test"); err != nil {
+		if _, err := store.SnapshotFiles("", []string{file}, "test"); err != nil {
 			t.Fatalf("SnapshotFiles[%d]: %v", i, err)
 		}
 	}
@@ -530,7 +530,7 @@ func TestManifest_JSONRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	created, _ := store.SnapshotFiles([]string{file}, "roundtrip")
+	created, _ := store.SnapshotFiles("", []string{file}, "roundtrip")
 
 	// Read the manifest file directly and verify valid JSON.
 	manifestPath := filepath.Join(backupDir, created.ID, "manifest.json")
@@ -552,5 +552,207 @@ func TestManifest_JSONRoundTrip(t *testing.T) {
 	}
 	if len(m.AffectedFiles) != 1 {
 		t.Errorf("AffectedFiles = %d, want 1", len(m.AffectedFiles))
+	}
+}
+
+func modeOf(t *testing.T, path string) os.FileMode {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.Mode().Perm()
+}
+
+func TestSnapshotFiles_IsPrivate(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "backups")
+	path := filepath.Join(t.TempDir(), "x")
+	if err := os.WriteFile(path, []byte("token"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := NewStore(base).SnapshotFiles("", []string{path}, "apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]os.FileMode{"": 0o700, "files": 0o700, "files/0": 0o600, "manifest.json": 0o600} {
+		if got := modeOf(t, filepath.Join(base, m.ID, name)); got != want {
+			t.Errorf("%q in the backup has mode %o, want %o", name, got, want)
+		}
+	}
+}
+
+func TestRestore_GivesTheModeBack(t *testing.T) {
+	tests := map[string]struct {
+		before, after, want os.FileMode
+		gone, oldBackup     bool
+	}{
+		"made wider":               {before: 0o600, after: 0o644, want: 0o600},
+		"made narrower":            {before: 0o755, after: 0o600, want: 0o755},
+		"deleted":                  {before: 0o600, gone: true, want: 0o600},
+		"old backup":               {before: 0o600, after: 0o600, want: 0o600, oldBackup: true},
+		"old backup, file deleted": {before: 0o600, gone: true, want: 0o644, oldBackup: true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			store := NewStore(t.TempDir())
+			path := filepath.Join(t.TempDir(), "x")
+			if err := os.WriteFile(path, []byte("mine"), tt.before); err != nil {
+				t.Fatal(err)
+			}
+			m, err := store.SnapshotFiles("", []string{path}, "apply")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.oldBackup {
+				m.AffectedFiles[0].Mode = 0
+				if err := store.writeManifest(m.ID, m); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if !tt.gone {
+				if err := os.WriteFile(path, []byte("squadai"), tt.after); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := store.Restore(m.ID); err != nil {
+				t.Fatal(err)
+			}
+			if got := modeOf(t, path); got != tt.want {
+				t.Errorf("mode %o, want %o", got, tt.want)
+			}
+			if body, _ := os.ReadFile(path); string(body) != "mine" {
+				t.Errorf("content %q", body)
+			}
+		})
+	}
+}
+
+func TestRestore_LeavesWhatIsOutsideTheProjectAndRestoresTheRest(t *testing.T) {
+	root := t.TempDir()
+	project, outside := filepath.Join(root, "project"), filepath.Join(root, "outside")
+	folder, plain := filepath.Join(project, "folder"), filepath.Join(project, "z")
+	for path, body := range map[string]string{filepath.Join(folder, "x"): "mine", plain: "mine"} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store := NewStore(filepath.Join(root, "backups"))
+	m, err := store.SnapshotFiles(project, []string{filepath.Join(folder, "x"), filepath.Join(folder, "new"), plain}, "apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(folder, outside); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, folder); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	for _, path := range []string{filepath.Join(outside, "x"), filepath.Join(outside, "new"), plain} {
+		if err := os.WriteFile(path, []byte("changed"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Restore(m.ID); err == nil || !strings.Contains(err.Error(), filepath.Join(folder, "x")) {
+		t.Errorf("restore must name what it leaves, got %v", err)
+	}
+	for path, want := range map[string]string{filepath.Join(outside, "x"): "changed", filepath.Join(outside, "new"): "changed", plain: "mine"} {
+		if body, err := os.ReadFile(path); err != nil || string(body) != want {
+			t.Errorf("%s holds %q (%v), want %q", path, body, err, want)
+		}
+	}
+
+	m, err = store.SnapshotFiles(project, []string{plain}, "apply")
+	if err != nil || len(m.AffectedFiles) != 1 {
+		t.Fatalf("precondition: a plain file is in the backup: %v %v", m, err)
+	}
+	if m, err = store.SnapshotFiles(project, []string{filepath.Join(folder, "x")}, "manual"); err != nil || len(m.AffectedFiles) != 0 {
+		t.Errorf("a file outside the project must stay out of the backup: %v %v", m, err)
+	}
+}
+
+func TestRestore_KeepsALinkWhoseFileWasMissing(t *testing.T) {
+	dir := t.TempDir()
+	path, target := filepath.Join(dir, "link"), filepath.Join(dir, "target")
+	if err := os.Symlink("target", path); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	store := NewStore(t.TempDir())
+	m, err := store.SnapshotFiles(dir, []string{path}, "apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("squadai"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Restore(m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); err != nil {
+		t.Errorf("the link is gone: %v", err)
+	}
+	if _, err := os.Lstat(target); !os.IsNotExist(err) {
+		t.Errorf("the new file must go: %v", err)
+	}
+}
+
+func TestRestore_OfABackupThatNamesNoProjectFollowsNoLink(t *testing.T) {
+	for name, record := range map[string]string{"with a record": "managed.json", "with settings": "project.json", "without": ""} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			project, private := filepath.Join(root, "project"), filepath.Join(root, "private")
+			linked, inside, plain := filepath.Join(project, "linked"), filepath.Join(project, "inside"), filepath.Join(project, "plain")
+			paths := []string{linked, inside, plain}
+			if record != "" {
+				paths = append(paths, filepath.Join(project, ".squadai", record))
+			}
+			for _, path := range append(paths, private, filepath.Join(project, "real")) {
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			store := NewStore(filepath.Join(root, "backups"))
+			m, err := store.SnapshotFiles(project, paths, "apply")
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.Project = ""
+			if err := store.writeManifest(m.ID, m); err != nil {
+				t.Fatal(err)
+			}
+			for path, target := range map[string]string{linked: private, inside: "real"} {
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, path); err != nil {
+					t.Skipf("no symbolic links here: %v", err)
+				}
+			}
+			for _, path := range []string{private, inside, plain} {
+				if err := os.WriteFile(path, []byte("new"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := store.Restore(m.ID); err == nil || !strings.Contains(err.Error(), linked) {
+				t.Errorf("restore must name the link, got %v", err)
+			}
+			want := map[string]string{private: "new", inside: "old", plain: "old"}
+			if record == "" {
+				want[inside] = "new"
+			}
+			for path, body := range want {
+				if got, _ := os.ReadFile(path); string(got) != body {
+					t.Errorf("%s holds %q, want %q", path, got, body)
+				}
+			}
+		})
 	}
 }

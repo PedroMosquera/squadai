@@ -70,7 +70,7 @@ func packageIdentity(agent domain.AgentID, entry any) string {
 // but never writes.
 func (i *Installer) mergePackages(agent domain.AgentID, path, projectDir string, policy domain.ApplyPolicy) (packageMerge, error) {
 	key := domain.PackageSettingsKey(agent)
-	existing, unwritable := fileutil.ReadJSONFile(path)
+	existing, unwritable := fileutil.ReadJSONTarget(projectDir, path)
 	if unwritable != nil && !managed.Unwritable(unwritable) {
 		return packageMerge{}, fmt.Errorf("read %s: %w", path, unwritable)
 	}
@@ -214,14 +214,14 @@ func (i *Installer) applyPackages(action domain.PlannedAction) error {
 	if len(m.conflicts) > 0 && !i.policy.KeepUserValues {
 		return &domain.ConflictError{TargetPath: action.TargetPath, Conflicts: conflictsToDomain(m.conflicts)}
 	}
-	data, err := fileutil.MarshalForFile(action.TargetPath, m.doc)
+	data, err := fileutil.MarshalForFile(action.ProjectDir, action.TargetPath, m.doc)
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(action.TargetPath), 0755); err != nil {
 		return fmt.Errorf("create settings dir: %w", err)
 	}
-	if _, err := fileutil.WriteAtomic(action.TargetPath, data, 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, data, 0644); err != nil {
 		return fmt.Errorf("write settings: %w", err)
 	}
 	if i.projectDir == "" {

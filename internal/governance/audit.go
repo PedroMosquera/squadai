@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 )
 
 const (
@@ -21,13 +23,14 @@ const (
 // AuditLog is a thread-safe, append-only JSON-lines log at .squadai/audit.log.
 // It rotates to audit.log.1 when the file exceeds maxLogSize.
 type AuditLog struct {
-	path string
-	mu   sync.Mutex
+	projectDir string
+	path       string
+	mu         sync.Mutex
 }
 
 // OpenAuditLog returns an AuditLog bound to projectDir.
 func OpenAuditLog(projectDir string) *AuditLog {
-	return &AuditLog{path: filepath.Join(projectDir, squadaiDir, auditLogFile)}
+	return &AuditLog{projectDir: projectDir, path: filepath.Join(projectDir, squadaiDir, auditLogFile)}
 }
 
 // Path returns the absolute path to the audit log file.
@@ -42,6 +45,9 @@ func (l *AuditLog) Append(e Event) error {
 		e.Timestamp = time.Now().UTC()
 	}
 
+	if _, err := fileutil.Target(l.projectDir, l.path); err != nil {
+		return fmt.Errorf("audit log: %w", err)
+	}
 	if err := os.MkdirAll(filepath.Dir(l.path), 0755); err != nil {
 		return fmt.Errorf("audit log: create dir: %w", err)
 	}

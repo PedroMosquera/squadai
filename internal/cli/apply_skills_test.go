@@ -69,7 +69,7 @@ func applySkillsProject(t *testing.T, seed func(project string)) (string, []doma
 	if err := os.MkdirAll(filepath.Join(project, config.ProjectConfigDir), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), proj); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), proj); err != nil {
 		t.Fatal(err)
 	}
 	if seed != nil {

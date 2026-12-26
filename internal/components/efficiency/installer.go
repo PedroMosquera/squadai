@@ -145,7 +145,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 
 	promptPath := targetPath(adapter, homeDir, projectDir)
 
-	existing, err := fileutil.ReadFileOrEmpty(promptPath)
+	existing, err := fileutil.ReadTarget(projectDir, promptPath)
 	if err != nil {
 		return nil, fmt.Errorf("read rules file: %w", err)
 	}
@@ -203,7 +203,7 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 	}
 	updated := InjectContent(string(existing), action.Agent, content)
 
-	if _, err := fileutil.WriteAtomic(action.TargetPath, []byte(updated), 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, []byte(updated), 0644); err != nil {
 		return fmt.Errorf("write target: %w", err)
 	}
 

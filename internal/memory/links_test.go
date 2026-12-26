@@ -1,0 +1,111 @@
+package memory
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func write(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// newLinkedProject returns a project in which name is a link to a folder of the
+// user's with note.md in it, or to that file when name ends in .md.
+func newLinkedProject(t *testing.T, name string) (project, outside string) {
+	t.Helper()
+	root := t.TempDir()
+	project, outside = filepath.Join(root, "project"), filepath.Join(root, "outside")
+	write(t, filepath.Join(outside, "note.md"), "mine\n")
+	path, target := filepath.Join(project, filepath.FromSlash(name)), outside
+	if filepath.Ext(name) == ".md" {
+		target = filepath.Join(outside, "note.md")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	return project, outside
+}
+
+func wantUntouched(t *testing.T, outside string, err error) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), "leads out of the project") {
+		t.Errorf("want a refusal that says why, got %v", err)
+	}
+	entries, _ := os.ReadDir(outside)
+	if body, _ := os.ReadFile(filepath.Join(outside, "note.md")); string(body) != "mine\n" || len(entries) != 1 {
+		t.Errorf("the folder outside changed: %v, note.md holds %q", entries, body)
+	}
+}
+
+func TestPromote_NeverLeavesTheProject(t *testing.T) {
+	for _, name := range []string{"docs/memory/decisions/note.md", "docs/memory/decisions"} {
+		t.Run(name, func(t *testing.T) {
+			project, outside := newLinkedProject(t, name)
+			note := filepath.Join(project, "docs", "memory", "_inbox", "note.md")
+			write(t, note, "new\n")
+			_, err := Promote(project, "docs/memory/_inbox/note.md", "decisions")
+			wantUntouched(t, outside, err)
+			if _, err := os.Stat(note); err != nil {
+				t.Errorf("the note must stay in the inbox: %v", err)
+			}
+		})
+	}
+	t.Run("from the inbox", func(t *testing.T) {
+		project, outside := newLinkedProject(t, "docs/memory/_inbox")
+		_, err := Promote(project, "docs/memory/_inbox/note.md", "decisions")
+		wantUntouched(t, outside, err)
+		if _, err := os.Stat(filepath.Join(project, "docs", "memory", "decisions", "note.md")); err == nil {
+			t.Error("a file from outside was copied into the project")
+		}
+	})
+}
+
+func TestAddInbox_NeverLeavesTheProject(t *testing.T) {
+	for _, name := range []string{"docs/memory/_inbox", "docs/memory", "docs"} {
+		t.Run(name, func(t *testing.T) {
+			project, outside := newLinkedProject(t, name)
+			_, err := AddInbox(project, "note")
+			wantUntouched(t, outside, err)
+		})
+	}
+}
+
+func TestGC_NeverLeavesTheProject(t *testing.T) {
+	old := time.Now().Add(-1000 * 24 * time.Hour)
+	t.Run("archive", func(t *testing.T) {
+		project, outside := newLinkedProject(t, "docs/memory/.archive")
+		note := filepath.Join(project, "docs", "memory", "learnings", "old.md")
+		write(t, note, "old\n")
+		if err := os.Chtimes(note, old, old); err != nil {
+			t.Fatal(err)
+		}
+		_, err := GC(project, 24*time.Hour, false)
+		wantUntouched(t, outside, err)
+	})
+	t.Run("notes", func(t *testing.T) {
+		project, outside := newLinkedProject(t, "docs")
+		note := filepath.Join(outside, "memory", "learnings", "old.md")
+		write(t, note, "old\n")
+		if err := os.Chtimes(note, old, old); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := GC(project, 24*time.Hour, false); err == nil {
+			t.Error("want a refusal")
+		}
+		if _, err := os.Stat(note); err != nil {
+			t.Errorf("a note outside the project moved: %v", err)
+		}
+	})
+}

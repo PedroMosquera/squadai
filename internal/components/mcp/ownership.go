@@ -139,7 +139,7 @@ func (i *Installer) mergeServers(agent domain.AgentID, path, projectDir string, 
 		return serverMerge{}, err
 	}
 	rootKey := i.rootKeyForAgent(agent)
-	existing, unwritable := fileutil.ReadJSONFile(path)
+	existing, unwritable := fileutil.ReadJSONTarget(projectDir, path)
 	if unwritable == nil {
 		unwritable = fileutil.CheckObject(existing, rootKey)
 	}
@@ -432,11 +432,11 @@ func (i *Installer) applyServers(action domain.PlannedAction) error {
 	if err := os.MkdirAll(filepath.Dir(action.TargetPath), 0755); err != nil {
 		return fmt.Errorf("create config dir: %w", err)
 	}
-	data, err := fileutil.MarshalForFile(action.TargetPath, m.doc)
+	data, err := fileutil.MarshalForFile(action.ProjectDir, action.TargetPath, m.doc)
 	if err != nil {
 		return err
 	}
-	if _, err := fileutil.WriteAtomic(action.TargetPath, data, 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, data, 0644); err != nil {
 		return fmt.Errorf("write %s: %w", action.TargetPath, err)
 	}
 	if i.projectDir != "" {
@@ -465,5 +465,5 @@ func (i *Installer) renderServersContent(action domain.PlannedAction) ([]byte, e
 	if err != nil {
 		return nil, err
 	}
-	return fileutil.MarshalForFile(action.TargetPath, m.doc)
+	return fileutil.MarshalForFile(action.ProjectDir, action.TargetPath, m.doc)
 }

@@ -49,7 +49,7 @@ func (i *Installer) Preview(adapter domain.Adapter, homeDir, projectDir string) 
 				return nil, err
 			}
 			if entry.Conflicts = conflicts; len(conflicts) > 0 {
-				if proposedBytes, err = fileutil.MarshalForFile(action.TargetPath, kept); err != nil {
+				if proposedBytes, err = fileutil.MarshalForFile(action.ProjectDir, action.TargetPath, kept); err != nil {
 					return nil, err
 				}
 				entry.Diff = fileutil.UnifiedDiff(action.TargetPath, string(existingBytes), string(proposedBytes))

@@ -30,7 +30,7 @@ func TestHistory_AC_5_RestoresTheBackupOfThisProject(t *testing.T) {
 	if err := os.WriteFile(other, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := backup.NewStore(filepath.Join(a.home, ".squadai", "backups")).SnapshotFiles([]string{other}, "apply"); err != nil {
+	if _, err := backup.NewStore(filepath.Join(a.home, ".squadai", "backups")).SnapshotFiles("", []string{other}, "apply"); err != nil {
 		t.Fatal(err)
 	}
 

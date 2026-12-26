@@ -143,7 +143,7 @@ func TestMergeAndWriteJSON_FreshInstall(t *testing.T) {
 	path := filepath.Join(dir, "config.json")
 
 	incoming := map[string]any{"mcp": map[string]any{"s": map[string]any{"url": "x"}}}
-	res, err := MergeAndWriteJSON(path, incoming, nil, nil, 0644)
+	res, err := MergeAndWriteJSON("", path, incoming, nil, nil, 0644)
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -183,7 +183,7 @@ func TestMergeAndWriteJSON_ManagedKeyOverwrites(t *testing.T) {
 	}
 
 	incoming := map[string]any{"mcp": map[string]any{"s": map[string]any{"url": "new"}}}
-	res, err := MergeAndWriteJSON(path, incoming, []string{"mcp"}, nil, 0644)
+	res, err := MergeAndWriteJSON("", path, incoming, []string{"mcp"}, nil, 0644)
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -214,7 +214,7 @@ func TestMergeAndWriteJSON_UnmanagedKeyConflictsNoWrite(t *testing.T) {
 	}
 
 	incoming := map[string]any{"mcp": map[string]any{"sq": map[string]any{"url": "sq"}}}
-	res, err := MergeAndWriteJSON(path, incoming, nil, nil, 0644)
+	res, err := MergeAndWriteJSON("", path, incoming, nil, nil, 0644)
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -245,7 +245,7 @@ func TestMergeAndWriteJSON_OverrideOverwritesUnmanagedKey(t *testing.T) {
 	}
 
 	incoming := map[string]any{"mcp": map[string]any{"sq": map[string]any{"url": "sq"}}}
-	res, err := MergeAndWriteJSON(path, incoming, nil, []string{"mcp"}, 0644)
+	res, err := MergeAndWriteJSON("", path, incoming, nil, []string{"mcp"}, 0644)
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
@@ -275,12 +275,12 @@ func TestMergeAndWriteJSON_IdempotentOnIdenticalContent(t *testing.T) {
 	incoming := map[string]any{"mcp": map[string]any{"s": "v"}}
 
 	// First write creates.
-	if _, err := MergeAndWriteJSON(path, incoming, nil, nil, 0644); err != nil {
+	if _, err := MergeAndWriteJSON("", path, incoming, nil, nil, 0644); err != nil {
 		t.Fatalf("first: %v", err)
 	}
 
 	// Second write should be a no-op (no change).
-	res, err := MergeAndWriteJSON(path, incoming, []string{"mcp"}, nil, 0644)
+	res, err := MergeAndWriteJSON("", path, incoming, []string{"mcp"}, nil, 0644)
 	if err != nil {
 		t.Fatalf("second: %v", err)
 	}

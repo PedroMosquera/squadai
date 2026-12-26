@@ -44,8 +44,8 @@ func settingsPath(projectDir string) string {
 
 // readDocument returns the file at path and what fileutil.DecodeJSONObject says
 // of it, with its problem as a LeftAsIsError.
-func readDocument(path string) (data []byte, doc map[string]any, err error) {
-	data, err = fileutil.ReadFileOrEmpty(path)
+func readDocument(projectDir, path string) (data []byte, doc map[string]any, err error) {
+	data, err = fileutil.ReadTarget(projectDir, path)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read %s: %w", path, err)
 	}
@@ -68,7 +68,7 @@ func RenderAgentTeamsEnv(projectDir string, enabled bool) (out []byte, changed b
 		return nil, false, fmt.Errorf("read managed entries: %w", err)
 	}
 	owned := slices.Contains(names, AgentTeamsEnvVar)
-	data, doc, err := readDocument(path)
+	data, doc, err := readDocument(projectDir, path)
 	raw, hasEnv := doc[envKey]
 	env, isMap := raw.(map[string]any)
 	value, set := env[AgentTeamsEnvVar]
@@ -111,7 +111,7 @@ func RenderAgentTeamsEnv(projectDir string, enabled bool) (out []byte, changed b
 			delete(doc, envKey)
 		}
 	}
-	out, err = fileutil.MarshalForFile(path, doc)
+	out, err = fileutil.MarshalForFile(projectDir, path, doc)
 	return out, err == nil, err
 }
 
@@ -124,7 +124,7 @@ func SetAgentTeamsEnv(projectDir string, enabled bool) (changed bool, err error)
 		return false, err
 	}
 	if len(out) > 0 {
-		if _, err := fileutil.WriteAtomic(path, out, 0o644); err != nil {
+		if _, err := fileutil.WriteAtomic(projectDir, path, out, 0o644); err != nil {
 			return false, fmt.Errorf("write claude settings: %w", err)
 		}
 	}
@@ -142,7 +142,7 @@ func SetAgentTeamsEnv(projectDir string, enabled bool) (changed bool, err error)
 // AgentTeamsEnabled reports whether Claude Code's settings.json in projectDir
 // currently has the Agent Teams env var set. Used by the doctor check.
 func AgentTeamsEnabled(projectDir string) (bool, error) {
-	_, doc, err := readDocument(settingsPath(projectDir))
+	_, doc, err := readDocument(projectDir, settingsPath(projectDir))
 	if err != nil {
 		return false, err
 	}
@@ -159,11 +159,11 @@ func SetHooks(projectDir string, want domain.HooksConfig) (bool, error) {
 // SyncHooks writes what RenderHooks returns for .claude/settings.json.
 func SyncHooks(projectDir string, want domain.HooksConfig, owned func(command string) bool) (bool, error) {
 	path := settingsPath(projectDir)
-	out, changed, err := RenderHooks(path, want, owned)
+	out, changed, err := RenderHooks(projectDir, path, want, owned)
 	if err != nil || !changed {
 		return false, err
 	}
-	if _, err := fileutil.WriteAtomic(path, out, 0o644); err != nil {
+	if _, err := fileutil.WriteAtomic(projectDir, path, out, 0o644); err != nil {
 		return false, fmt.Errorf("write claude settings: %w", err)
 	}
 	return true, nil
@@ -175,7 +175,7 @@ func HooksInstalled(projectDir string, want domain.HooksConfig) (bool, error) {
 	if len(want) == 0 {
 		return true, nil
 	}
-	_, missing, err := RenderHooks(settingsPath(projectDir), want, nil)
+	_, missing, err := RenderHooks(projectDir, settingsPath(projectDir), want, nil)
 	var left *LeftAsIsError
 	if errors.As(err, &left) {
 		return false, nil
@@ -186,8 +186,8 @@ func HooksInstalled(projectDir string, want domain.HooksConfig) (bool, error) {
 // RenderHooks returns the file at path after ReconcileHooks, and whether that
 // changed it. A LeftAsIsError says that the file stays as it is, and changed then
 // that it lacks a wanted hook or has an old one.
-func RenderHooks(path string, want domain.HooksConfig, owned func(command string) bool) (out []byte, changed bool, err error) {
-	data, doc, err := readDocument(path)
+func RenderHooks(projectDir, path string, want domain.HooksConfig, owned func(command string) bool) (out []byte, changed bool, err error) {
+	data, doc, err := readDocument(projectDir, path)
 	if err != nil {
 		if doc == nil {
 			return data, len(want) > 0, err
@@ -204,7 +204,7 @@ func RenderHooks(path string, want domain.HooksConfig, owned func(command string
 	if err != nil || !changed {
 		return data, false, err
 	}
-	out, err = fileutil.MarshalForFile(path, doc)
+	out, err = fileutil.MarshalForFile(projectDir, path, doc)
 	return out, err == nil, err
 }
 

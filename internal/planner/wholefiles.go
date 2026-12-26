@@ -3,7 +3,6 @@ package planner
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/cleanup"
@@ -11,6 +10,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/components/hooks"
 	"github.com/PedroMosquera/squadai/internal/components/skills"
 	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/scan"
 )
@@ -38,22 +38,6 @@ func (p *Planner) EarlierValues() []string {
 	return p.whole.differs
 }
 
-// KeptFiles returns why each file stays that SquadAI would write as a whole if
-// the user had not written or changed it, by path.
-func (p *Planner) KeptFiles(cfg *domain.MergedConfig, adapters []domain.Adapter, homeDir, projectDir string) (map[string]string, error) {
-	actions, err := p.Plan(cfg, adapters, homeDir, projectDir)
-	if err != nil {
-		return nil, err
-	}
-	kept := map[string]string{}
-	for _, a := range actions {
-		if a.Mode == domain.ModeKeptForUser && a.Component != domain.ComponentCleanup {
-			kept[a.TargetPath] = a.Description
-		}
-	}
-	return kept, nil
-}
-
 // WhyKeep returns why the file at path, which SquadAI writes as a whole, must
 // not be deleted, or "". Call it after Plan.
 func (p *Planner) WhyKeep(path string) (string, error) {
@@ -68,6 +52,10 @@ func (w *wholeFiles) keepUserFiles(actions []domain.PlannedAction, overwrite boo
 	for _, a := range actions {
 		if a.Action == domain.ActionSkip || a.Component == domain.ComponentCleanup {
 			out = append(out, a)
+			continue
+		}
+		if link, _ := fileutil.LinkProblem(w.projectDir, a.TargetPath); link != "" {
+			out = append(out, a) // cleanup.LeaveLinks says why it stays
 			continue
 		}
 		if cleanup.WholeFileComponent(w.projectDir, a.TargetPath) == "" {
@@ -93,8 +81,6 @@ func (w *wholeFiles) keepUserFiles(actions []domain.PlannedAction, overwrite boo
 		case a.Action == domain.ActionDelete:
 			a.Component = domain.ComponentCleanup
 			a.Description = fmt.Sprintf("keep %s: the setup no longer uses it, but %s", a.TargetPath, why)
-		case why == cleanup.OutsideProject:
-			a.Description = fmt.Sprintf("keep %s: %s, so SquadAI does not write it", a.TargetPath, why)
 		default:
 			a.Description = fmt.Sprintf("keep %s: %s. SquadAI's version was not written; to get it, delete the file and apply again", a.TargetPath, why)
 		}
@@ -120,9 +106,6 @@ func writesWholeFile(a domain.PlannedAction) bool {
 // whyKeep returns why SquadAI must not write the file at path, or not delete
 // it, or "".
 func (w *wholeFiles) whyKeep(path string, toDelete, overwrite bool) (string, error) {
-	if w.leadsOutside(path) {
-		return cleanup.OutsideProject, nil
-	}
 	if overwrite && !toDelete {
 		return "", nil
 	}
@@ -149,16 +132,6 @@ func (w *wholeFiles) whyKeep(path string, toDelete, overwrite bool) (string, err
 		return cleanup.NoRecord, nil
 	}
 	return cleanup.NotWritten, nil
-}
-
-// leadsOutside is cleanup.LeadsOutside for a file that may not exist yet.
-func (w *wholeFiles) leadsOutside(path string) bool {
-	for ; strings.HasPrefix(path, w.projectDir+string(filepath.Separator)); path = filepath.Dir(path) {
-		if _, err := os.Lstat(path); err == nil {
-			return cleanup.LeadsOutside(w.projectDir, path)
-		}
-	}
-	return false
 }
 
 // recognizes reports whether data, the content of the file at path, is exactly

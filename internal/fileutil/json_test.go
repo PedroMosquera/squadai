@@ -106,7 +106,7 @@ func TestMarshalForFile_RefusesAFileItWouldDamage(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{\n  // mine\n}\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if data, err := MarshalForFile(path, map[string]any{"a": 1}); err == nil {
+	if data, err := MarshalForFile("", path, map[string]any{"a": 1}); err == nil {
 		t.Errorf("rendered %q for a file with a comment", data)
 	}
 }
@@ -120,7 +120,7 @@ func TestMarshalForFile_KeepsTheByteOrderMark(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := MarshalForFile(path, doc)
+	data, err := MarshalForFile("", path, doc)
 	want := "\uFEFF{\n  \"b\": {\n    \"y\": 1\n  },\n  \"a\": 2\n}\n"
 	if err != nil || string(data) != want {
 		t.Errorf("got %q, %v, want %q", data, err, want)

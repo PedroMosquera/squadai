@@ -161,7 +161,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 		}
 		actionID := fmt.Sprintf("%s-agent-%s", adapter.ID(), name)
 
-		existing, err := fileutil.ReadFileOrEmpty(targetPath)
+		existing, err := fileutil.ReadTarget(projectDir, targetPath)
 		if err != nil {
 			return nil, fmt.Errorf("read agent %s: %w", name, err)
 		}
@@ -236,7 +236,7 @@ func (i *Installer) planNativeAgents(adapter domain.Adapter, homeDir, projectDir
 				adapter.ID(), i.modelCatalog(homeDir, projectDir)))
 	}
 
-	a, err := i.planNativeAgentFile(adapter, agentsDir, "orchestrator", orchestratorContent)
+	a, err := i.planNativeAgentFile(adapter, projectDir, agentsDir, "orchestrator", orchestratorContent)
 	if err != nil {
 		return nil, err
 	}
@@ -272,7 +272,7 @@ func (i *Installer) planNativeAgents(adapter domain.Adapter, homeDir, projectDir
 					adapter.ID(), i.modelCatalog(homeDir, projectDir)))
 		}
 
-		a, err := i.planNativeAgentFile(adapter, agentsDir, roleName, rendered)
+		a, err := i.planNativeAgentFile(adapter, projectDir, agentsDir, roleName, rendered)
 		if err != nil {
 			return nil, err
 		}
@@ -283,7 +283,7 @@ func (i *Installer) planNativeAgents(adapter domain.Adapter, homeDir, projectDir
 }
 
 // planNativeAgentFile produces a single PlannedAction for a native agent file.
-func (i *Installer) planNativeAgentFile(adapter domain.Adapter, agentsDir, roleName, content string) (domain.PlannedAction, error) {
+func (i *Installer) planNativeAgentFile(adapter domain.Adapter, projectDir, agentsDir, roleName, content string) (domain.PlannedAction, error) {
 	translated, err := i.maybeTranslateContent(adapter.ID(), roleName, content)
 	if err != nil {
 		return domain.PlannedAction{}, fmt.Errorf("translate frontmatter for %s: %w", roleName, err)
@@ -294,7 +294,7 @@ func (i *Installer) planNativeAgentFile(adapter domain.Adapter, agentsDir, roleN
 	actionID := fmt.Sprintf("%s-team-%s", adapter.ID(), roleName)
 	description := fmt.Sprintf("team:native:%s", roleName)
 
-	existing, err := fileutil.ReadFileOrEmpty(targetPath)
+	existing, err := fileutil.ReadTarget(projectDir, targetPath)
 	if err != nil {
 		return domain.PlannedAction{}, fmt.Errorf("read team agent %s: %w", roleName, err)
 	}
@@ -357,7 +357,7 @@ func (i *Installer) planPromptDelegation(adapter domain.Adapter, homeDir, projec
 		return nil, fmt.Errorf("render prompt orchestrator template: %w", err)
 	}
 
-	existing, err := fileutil.ReadFileOrEmpty(targetPath)
+	existing, err := fileutil.ReadTarget(projectDir, targetPath)
 	if err != nil {
 		return nil, fmt.Errorf("read rules file: %w", err)
 	}
@@ -410,7 +410,7 @@ func (i *Installer) planSoloAgent(adapter domain.Adapter, homeDir, projectDir st
 		return nil, fmt.Errorf("render solo orchestrator template: %w", err)
 	}
 
-	existing, err := fileutil.ReadFileOrEmpty(targetPath)
+	existing, err := fileutil.ReadTarget(projectDir, targetPath)
 	if err != nil {
 		return nil, fmt.Errorf("read rules file: %w", err)
 	}
@@ -451,7 +451,7 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 	}
 
 	if action.Action == domain.ActionDelete {
-		if err := os.Remove(action.TargetPath); err != nil && !os.IsNotExist(err) {
+		if err := fileutil.Remove(action.ProjectDir, action.TargetPath); err != nil {
 			return fmt.Errorf("delete agent: %w", err)
 		}
 		return nil
@@ -478,7 +478,7 @@ func (i *Installer) applyContent(action domain.PlannedAction) error {
 	if err := os.MkdirAll(filepath.Dir(action.TargetPath), 0755); err != nil {
 		return fmt.Errorf("create folder for %s: %w", action.TargetPath, err)
 	}
-	if _, err := fileutil.WriteAtomic(action.TargetPath, []byte(content), 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, []byte(content), 0644); err != nil {
 		return fmt.Errorf("write %s: %w", action.TargetPath, err)
 	}
 	return nil
@@ -739,7 +739,7 @@ func (i *Installer) RenderContent(action domain.PlannedAction) (string, error) {
 	case strings.HasPrefix(action.Description, "team:solo:"):
 		return i.renderMarkerInjectionContent(action, "solo")
 	case action.Description == startAgentDescription:
-		data, _, err := i.startAgentContent(action.TargetPath)
+		data, _, err := i.startAgentContent(action.ProjectDir, action.TargetPath)
 		return string(data), err
 	default:
 		return i.renderCustomAgentContent(action)

@@ -37,7 +37,7 @@ func RecordContents(projectRoot string, contents map[string][]byte) error {
 	if !changed {
 		return nil
 	}
-	return writeDoc(SidecarPath(projectRoot), doc)
+	return writeDoc(projectRoot, SidecarPath(projectRoot), doc)
 }
 
 // ContentRecord is what the sidecar knows about a file SquadAI writes whole.
@@ -107,7 +107,7 @@ func RememberPersonalTools(projectRoot string, tools []string) error {
 		return nil
 	}
 	doc.PersonalTools = all
-	return writeDoc(SidecarPath(projectRoot), doc)
+	return writeDoc(projectRoot, SidecarPath(projectRoot), doc)
 }
 
 // ListPersonalTools returns what RememberPersonalTools collected.

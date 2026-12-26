@@ -56,12 +56,15 @@ type Plan struct {
 // PlanFor returns the plan for the config at path when the project asks for
 // servers, each given as its complete table. It writes nothing.
 func PlanFor(path, project string, servers map[string]string) (Plan, error) {
-	return Plan{Path: path, project: realDir(project)}.fill(servers)
+	return Plan{Path: path, project: realDir(project)}.fill(project, servers)
 }
 
-func (p Plan) fill(servers map[string]string) (Plan, error) {
+func (p Plan) fill(projectDir string, servers map[string]string) (Plan, error) {
 	path := p.Path
 	data, err := os.ReadFile(path)
+	if link, _ := fileutil.LinkProblem(projectDir, path); link != "" {
+		data, err = nil, os.ErrNotExist // it cannot be written either
+	}
 	if err != nil && !os.IsNotExist(err) {
 		return p, fmt.Errorf("read the Codex configuration: %w", err)
 	}
@@ -211,7 +214,7 @@ func (p Plan) Record() error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	if _, err := fileutil.WriteAtomic(path, append(data, '\n'), 0o600); err != nil {
+	if _, err := fileutil.WriteAtomic("", path, append(data, '\n'), 0o600); err != nil {
 		return err
 	}
 	// A server's table may hold a secret.
@@ -221,7 +224,7 @@ func (p Plan) Record() error {
 // Release records that project asks for no server any more. It leaves the file at
 // path as it is, and what SquadAI still has there on record.
 func Release(path, project string) error {
-	p, err := Plan{Path: path, project: realDir(project), written: true}.fill(nil)
+	p, err := Plan{Path: path, project: realDir(project), written: true}.fill(project, nil)
 	if err != nil || p.Problem != nil {
 		return err
 	}

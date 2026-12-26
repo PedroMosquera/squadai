@@ -104,7 +104,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	actions := []domain.PlannedAction{managed.LeaveAsIs(action, err)}
 	for id, note := range map[string]string{"kept": m.keptNote(targetPath), "unsure": m.unsureNote(targetPath)} {
 		if note != "" {
-			action.ID, action.Action, action.Mode, action.Description = fmt.Sprintf("%s-settings-%s", adapter.ID(), id), domain.ActionSkip, domain.ModeLeftAlone, note
+			action.ID, action.Action, action.Mode, action.Description = fmt.Sprintf("%s-settings-%s", adapter.ID(), id), domain.ActionSkip, domain.ModeLeftAsIs, note
 			actions = append(actions, action)
 		}
 	}
@@ -132,14 +132,14 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 		}
 	}
 
-	data, err := fileutil.MarshalForFile(action.TargetPath, m.doc)
+	data, err := fileutil.MarshalForFile(action.ProjectDir, action.TargetPath, m.doc)
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(action.TargetPath), 0755); err != nil {
 		return fmt.Errorf("create settings dir: %w", err)
 	}
-	if _, err := fileutil.WriteAtomic(action.TargetPath, data, 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, data, 0644); err != nil {
 		return fmt.Errorf("write settings: %w", err)
 	}
 	if i.projectDir == "" {
@@ -245,7 +245,7 @@ func listed(names []string) string {
 // merge reads the file at path and works out what the settings for agent make
 // of it, also with an error for which managed.Unwritable is true.
 func (i *Installer) merge(agent domain.AgentID, projectDir, path string, policy domain.ApplyPolicy) (merge, error) {
-	existing, problem := fileutil.ReadJSONFile(path)
+	existing, problem := fileutil.ReadJSONTarget(projectDir, path)
 	if problem != nil && !managed.Unwritable(problem) {
 		return merge{}, fmt.Errorf("read settings file: %w", problem)
 	}
@@ -385,7 +385,7 @@ func (i *Installer) RenderContent(action domain.PlannedAction) ([]byte, error) {
 	for _, c := range m.conflicts {
 		m.doc[c.Key] = c.IncomingValue
 	}
-	return fileutil.MarshalForFile(action.TargetPath, m.doc)
+	return fileutil.MarshalForFile(action.ProjectDir, action.TargetPath, m.doc)
 }
 
 // managedKeysMatch checks whether all managed settings keys in the document

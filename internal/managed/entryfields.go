@@ -100,5 +100,5 @@ func WriteEntryFields(projectRoot, configFile, key string, entries map[string]En
 	}
 	entry.EntryFields[key] = entries
 	doc.ManagedFiles[configFile] = entry
-	return writeDoc(file, doc)
+	return writeDoc(projectRoot, file, doc)
 }

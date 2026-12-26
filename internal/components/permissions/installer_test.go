@@ -398,7 +398,7 @@ func TestStrip_RemovesPermissionsBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := Strip(settingsFile, domain.AgentClaudeCode); err != nil {
+	if err := Strip("", settingsFile, domain.AgentClaudeCode); err != nil {
 		t.Fatalf("Strip() error: %v", err)
 	}
 

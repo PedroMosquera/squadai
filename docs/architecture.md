@@ -130,7 +130,7 @@ Computes a list of `PlannedAction` values from merged config and detected adapte
 
 ### `internal/pipeline`
 
-Executes planned actions in order. Before mutating any files, it creates a backup snapshot via the backup store. On failure, it rolls back all completed steps and marks remaining steps as `rolled_back`.
+Executes planned actions in order. Actions whose target a symbolic link forbids to change are skipped here, so no installer has to look for links. Before mutating any files, it creates a backup snapshot via the backup store. On failure, it rolls back all completed steps and marks remaining steps as `rolled_back`.
 
 ### `internal/backup`
 
@@ -143,9 +143,11 @@ Storage layout:
 ~/.squadai/backups/<id>/files/1
 ```
 
-Manifest fields: `id`, `timestamp`, `command`, `affected_files`, `status`.
+The folders have mode 0700 and the files 0600, because settings files may hold tokens.
 
-Each `FileSnapshot` records: `path`, `existed_before`, `checksum_before`, `backup_file`.
+Manifest fields: `id`, `timestamp`, `command`, `project`, `affected_files`, `status`.
+
+Each `FileSnapshot` records: `path`, `existed_before`, `checksum_before`, `backup_file`, `mode`.
 
 ### `internal/verify`
 

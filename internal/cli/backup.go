@@ -247,7 +247,7 @@ func RunBackupCreate(args []string, stdout io.Writer) error {
 
 	backupDir := backup.ResolveBackupDir(merged.Paths.BackupDir, homeDir)
 	store := backup.NewStore(backupDir)
-	manifest, err := store.SnapshotFiles(paths, "manual")
+	manifest, err := store.SnapshotFiles(projectDir, paths, "manual")
 	if err != nil {
 		return fmt.Errorf("create backup: %w", err)
 	}
