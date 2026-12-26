@@ -202,6 +202,11 @@ func settled(steps []domain.StepResult) []domain.PlannedAction {
 
 func (e *Executor) executeOne(action domain.PlannedAction) domain.StepResult {
 	if action.Action == domain.ActionSkip {
+		if recorder, ok := e.installers[action.Component].(domain.SkipRecorder); ok {
+			if err := recorder.RecordSkipped(action); err != nil {
+				return domain.StepResult{Action: action, Status: domain.StepFailed, Error: err.Error()}
+			}
+		}
 		return domain.StepResult{
 			Action: action,
 			Status: domain.StepSuccess,

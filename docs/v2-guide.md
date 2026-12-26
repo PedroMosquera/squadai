@@ -689,7 +689,7 @@ The `"meta"` block is auto-detected by `init` (language, project name) and used 
 - **Add or remove team roles.** Edit `"team"` in `project.json`. Any role name is valid.
 - **Change skill references.** Point `skill_ref` to a different embedded or custom skill path.
 - **Disable components.** Set `"enabled": false` for any component to skip it during apply. The next apply also removes what the component wrote earlier, except permission rules and the values of the `settings` component.
-- **Agent-specific settings.** Each adapter entry in `"adapters"` accepts a `"settings"` map.
+- **Agent-specific settings.** Each adapter entry in `"adapters"` accepts a `"settings"` map. Claude Code's `env`, `permissions` and `hooks` are merged with what you have in `.claude/settings.json`: SquadAI adds, changes and removes only the variables, rules and hooks of its own. Every other setting is written as a whole.
 
 ### Policy Locking
 

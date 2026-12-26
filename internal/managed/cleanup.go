@@ -1,7 +1,6 @@
 package managed
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -90,10 +89,10 @@ func inspectStale(projectRoot, path string, only, keep []string) (stale StaleCon
 		entry := doc.ManagedFiles[rel]
 		if len(only) > 0 {
 			entry.ManagedKeys = slices.DeleteFunc(slices.Clone(entry.ManagedKeys), func(k string) bool { return !slices.Contains(only, k) })
+			entry.WholeKeys, entry.Settings = nil, nil // the settings component still uses those
 		}
 		stale.Stripped, stale.Found, stale.OnlySquadAI = stripOwnedJSON(data, entry)
-		var obj map[string]any
-		err := json.Unmarshal(data, &obj)
+		obj, err := fileutil.DecodeJSONObject(data)
 		stale.Unreadable = len(entry.ManagedKeys) > 0 && err != nil
 		if stale.Created && len(only) == 0 && err == nil && len(obj) == 0 {
 			stale.Found, stale.OnlySquadAI = true, true
@@ -171,78 +170,56 @@ func RegisterLegacyOwnership(key, marker string, owned func(current any) [][]str
 	legacyOwned[key] = legacyRule{marker: marker, owned: owned}
 }
 
-// stripOwnedJSON removes SquadAI's content from a JSON object: the recorded
-// nested paths for keys SquadAI merged into (permissions), the named children
-// or string array elements for keys with per-entry ownership (MCP servers,
-// plugin packages), a string while it still is the recorded one, the legacy
-// ownership registered for a key recorded whole by an older binary, otherwise
-// the whole owned top-level key. This is the single place that interprets the
-// sidecar for removal. Output matches MergeAndWriteJSON's format and keeps the
-// key order of data.
+// stripOwnedJSON removes SquadAI's content from a JSON object: what recorded
+// returns for a key, or the whole key when it is on record alone or in
+// WholeKeys. This is the single place that interprets the sidecar for removal.
+// Output matches MergeAndWriteJSON's format and keeps the key order of data.
 func stripOwnedJSON(data []byte, entry managedFileEntry) (out []byte, found, empty bool) {
-	var obj map[string]any
-	if err := json.Unmarshal(data, &obj); err != nil || obj == nil {
+	obj, err := fileutil.DecodeJSONObject(data)
+	if err != nil || obj == nil {
 		return data, false, false
 	}
-	for _, key := range entry.ManagedKeys {
+	keys := slices.Clone(entry.ManagedKeys)
+	for key, rule := range legacyOwned {
+		if slices.Contains(keys, rule.marker) && !slices.Contains(keys, key) {
+			keys = append(keys, key) // an older version dropped it with the user's values in it
+		}
+	}
+	for _, key := range keys {
 		val, ok := obj[key]
 		if !ok {
 			continue
 		}
-		paths, perPath := entry.ManagedPaths[key]
-		if rule, legacy := legacyOwned[key]; legacy && !perPath && slices.Contains(entry.ManagedKeys, rule.marker) {
-			paths, perPath = rule.owned(val), true
-		}
-		if perPath {
-			for _, p := range paths {
-				if removePath(obj, append([]string{key}, p...)) {
-					found = true
-				}
-			}
-			continue
-		}
-		names, perEntry := entry.ManagedEntries[key]
-		if !perEntry {
+		paths, narrowed := entry.recorded(key, val)
+		record, byPart := entry.Settings[key]
+		if !narrowed && !byPart || slices.Contains(entry.WholeKeys, key) {
 			delete(obj, key)
+			if left := notCertain(key, val, paths); len(left) > 0 {
+				obj[key] = left
+			}
 			found = true
 			continue
 		}
-		switch children := val.(type) {
-		case map[string]any:
-			for _, name := range names {
-				if _, ok := children[name]; ok {
-					delete(children, name)
-					found = true
-				}
-			}
-			if len(children) == 0 {
-				delete(obj, key)
-			}
-		case []any:
-			kept := slices.DeleteFunc(slices.Clone(children), func(e any) bool {
-				s, ok := e.(string)
-				return ok && slices.Contains(names, s)
-			})
-			if len(kept) == len(children) {
-				continue
-			}
+		if rest := without(key, val, record.Wrote); !same(rest, val) {
 			found = true
-			if len(kept) == 0 {
+			if obj[key] = rest; rest == nil {
 				delete(obj, key)
-			} else {
-				obj[key] = kept
 			}
-		case string:
-			if slices.Contains(names, children) {
-				delete(obj, key)
+		}
+		for _, p := range paths {
+			if removePath(obj, append([]string{key}, p...)) {
 				found = true
 			}
+		}
+		_, perEntry := entry.ManagedEntries[key]
+		if children, isMap := obj[key].(map[string]any); perEntry && isMap && len(children) == 0 {
+			delete(obj, key)
 		}
 	}
 	if !found {
 		return data, false, false
 	}
-	out, err := fileutil.ReadKeyOrder(data).Marshal(obj)
+	out, err = fileutil.ReadKeyOrder(data).Marshal(obj)
 	if err != nil {
 		return data, false, false
 	}
@@ -250,7 +227,8 @@ func stripOwnedJSON(data []byte, entry managedFileEntry) (out []byte, found, emp
 }
 
 // removePath deletes the object child or string array element that path
-// names under node and reports whether it did. A container left empty by the
+// names under node, or the string child that still has the text path ends in,
+// and reports whether it did. A container left empty by the
 // deletion is deleted too, so nothing SquadAI added lingers as an empty shell.
 func removePath(node map[string]any, path []string) bool {
 	if len(path) == 0 {
@@ -287,12 +265,18 @@ func removePath(node map[string]any, path []string) bool {
 		case removed:
 			node[head] = kept
 		}
+	case string:
+		removed = len(path) == 2 && c == path[1]
+		if removed {
+			delete(node, head)
+		}
 	}
 	return removed
 }
 
 // ForgetKeys drops the sidecar records of the given top-level keys of the
-// JSON file at path.
+// JSON file at path. A key that the settings component wrote stays on record as
+// its own.
 func ForgetKeys(projectRoot, path string, keys ...string) error {
 	mu.Lock()
 	defer mu.Unlock()
@@ -305,12 +289,14 @@ func ForgetKeys(projectRoot, path string, keys ...string) error {
 	if !ok {
 		return nil
 	}
-	entry.ManagedKeys = slices.DeleteFunc(entry.ManagedKeys, func(k string) bool { return slices.Contains(keys, k) })
+	entry.ManagedKeys = slices.DeleteFunc(entry.ManagedKeys, func(k string) bool {
+		return slices.Contains(keys, k) && !slices.Contains(entry.WholeKeys, k) && !entry.Settings[k].ours()
+	})
 	for _, k := range keys {
 		delete(entry.ManagedEntries, k)
 		delete(entry.ManagedPaths, k)
 	}
-	if len(entry.ManagedKeys) == 0 {
+	if len(entry.ManagedKeys)+len(entry.Settings) == 0 {
 		delete(doc.ManagedFiles, rel)
 	} else {
 		doc.ManagedFiles[rel] = entry

@@ -546,13 +546,15 @@ squadai remove --force [--dry-run] [--json]
 The `--force` flag is required to prevent accidental removal. Without it, the command exits with an error.
 
 Behavior:
-- Files that SquadAI wrote as a whole (roles, skills, commands, workflows) are deleted. A file you changed after SquadAI wrote it is kept and named in the output, and with `--json` in `kept`. A JSON file with comments of a tool that is switched off is kept too, because SquadAI cannot take its entries out. For a tool in use, `remove` stops with an error and changes nothing
+- Files that SquadAI wrote as a whole (roles, skills, commands, workflows) are deleted. A file you changed after SquadAI wrote it is kept and named in the output, and with `--json` in `kept`. A JSON file with comments of a tool that is switched off is kept too, because SquadAI cannot take its entries out. For a tool in use, `remove` stops with an error and changes nothing, except for `.codex/hooks.json`, which stays as it is
 - Project instructions from `/squadai-init`, in roles and in `AGENTS.md`, go too. The output names the files, `--json` lists them in `instructions`, and the backup keeps them
 - Files that also hold your own content (e.g., `AGENTS.md` with notes outside the markers) lose only SquadAI's sections or entries
 - Your own files stay, also when SquadAI would have written a file of the same name. So do your notes in `docs/memory/` and everything outside the project that a symbolic link in it leads to. Only a file with exactly the text SquadAI would write counts as SquadAI's
 - An MCP server, agent setting, plugin or package you already had stays, even when `project.json` declares it with the same value. An entry that an earlier SquadAI release already recorded as its own in `.squadai/managed.json` is still removed
-- If the declared value of such an entry changes later, `apply` asks in its review whether to keep your entry or overwrite it. Without a review (`--no-review`, `--json`, or no terminal) it reports a conflict and writes nothing. Edit your entry to match, or run `apply --overwrite-unmanaged`, which makes the replaced entry SquadAI's. In a review that flag only sets the answers it starts with
-- Two things stay in `.claude/settings.json`: hooks that `project.json` declares and the switch for Claude Code agent teams. Take them out by hand
+- If the declared value of such an entry changes later, `apply` asks in its review whether to keep your entry or overwrite it. Without a review (`--no-review`, `--json`, or no terminal) it reports a conflict and writes nothing. Edit your entry to match, or run `apply --overwrite-unmanaged`, which makes the replaced entry SquadAI's. In a review that flag only sets the answers it starts with. For `env`, `permissions` and `hooks` in `.claude/settings.json` there is no such conflict: your value stays, and `apply` says so
+- Of `env`, `permissions` and `hooks` in `.claude/settings.json`, only the variables, rules and hooks that `adapters.claude-code.settings` wrote go, and only while they are as SquadAI wrote them. v0.11.0 and older recorded these keys as a whole. What such a version may have written and the setup no longer asks for stays, and the next `apply` names it once
+- Hooks that `project.json` declares stay in `.claude/settings.json`. Take them out by hand
+- `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`, the switch for Claude Code agent teams in `.claude/settings.json`, goes only when `.squadai/managed.json` has on record that SquadAI set it and it still is `1`. v0.11.0 and older kept no such record, so take out their value by hand. The same holds when you switch agent teams off in the setup
 - The `.squadai/` folder is deleted too, after a backup
 
 Projects last applied by v0.10.0 or older have no record of what each file looked like. There, `remove` deletes the files SquadAI created even if you changed them since. The backup holds them.
@@ -595,7 +597,9 @@ Dry run: would remove 87 file(s), strip 1 file(s).
 }
 ```
 
-Hooks are installed only when `enforcement` is `warn`, `ask` or `block` and at least one token budget is set, and only for the agents enabled in the project. With `enforcement` unset or `off`, nothing is installed, and an earlier install is removed on the next apply. Your own hooks in the same file are kept as they are.
+Hooks are installed only when `enforcement` is `warn`, `ask` or `block` and at least one token budget is set, and only for the agents enabled in the project. With `enforcement` unset or `off`, nothing is installed, and an earlier install is removed on the next apply. Your own hooks in the same file are kept as they are, whatever fields and values they have. SquadAI adds its hooks in groups of their own and changes or removes only entries whose command starts with `squadai budget-hook` or `squadai memory-hook`.
+
+When the file has no room for them (it has comments, `hooks` is not an object, or an event is not a list), `apply` leaves it as it is, names it in a note, and goes on with the rest. `verify` then shows a warning. The budget is not enforced in that agent until you fix the file and run `apply` again.
 
 The table below is for Claude Code. Codex and Pi differences follow it.
 

@@ -151,11 +151,11 @@ func TestApply_ClaudeMergesIntoExistingSettings(t *testing.T) {
 	if !ok {
 		t.Fatal("expected 'permissions' key with object value")
 	}
-	deny, _ := toStringSlice(perms["deny"])
+	deny, _ := perms["deny"].([]any)
 	if len(deny) == 0 {
 		t.Error("expected deny entries in permissions block")
 	}
-	ask, _ := toStringSlice(perms["ask"])
+	ask, _ := perms["ask"].([]any)
 	if len(ask) == 0 {
 		t.Error("expected ask entries in permissions block")
 	}
@@ -289,7 +289,7 @@ func TestApply_DoesNotOverwriteUserPermissions(t *testing.T) {
 		t.Fatal("expected permissions block")
 	}
 
-	deny, _ := toStringSlice(perms["deny"])
+	deny, _ := perms["deny"].([]any)
 	hasUser := false
 	for _, d := range deny {
 		if d == "Read(./custom-secret)" {

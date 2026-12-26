@@ -3,12 +3,10 @@ package settings
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"reflect"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
-	"github.com/PedroMosquera/squadai/internal/managed"
 )
 
 // Preview implements domain.Previewer for the settings installer. It returns
@@ -79,47 +77,11 @@ func (i *Installer) OnlyUserValuesDiffer(action domain.PlannedAction, projectDir
 // manages, present on disk, with a value the user has hand-edited. kept is the
 // document with those values left as they are, nil without a conflict.
 func (i *Installer) detectConflicts(action domain.PlannedAction, projectDir string) (conflicts []domain.Conflict, kept map[string]any, err error) {
-	existing, err := fileutil.ReadJSONFile(action.TargetPath)
-	if err != nil {
-		return nil, nil, fmt.Errorf("read existing JSON: %w", err)
+	m, err := i.merge(action.Agent, projectDir, action.TargetPath, domain.ApplyPolicy{})
+	if err != nil || len(m.conflicts) == 0 {
+		return nil, nil, err
 	}
-	if existing == nil {
-		return nil, nil, nil
-	}
-
-	agentID := string(action.Agent)
-	settings := i.adapterSettings[agentID]
-	if len(settings) == 0 {
-		return nil, nil, nil
-	}
-
-	incoming := make(map[string]any, len(settings)+1)
-	for k, v := range settings {
-		incoming[k] = v
-	}
-	if agentID == string(domain.AgentOpenCode) {
-		incoming["$schema"] = "https://opencode.ai/config.json"
-	}
-
-	relPath := action.TargetPath
-	if projectDir != "" {
-		if rel, relErr := filepath.Rel(projectDir, action.TargetPath); relErr == nil {
-			relPath = rel
-		}
-	}
-	managedKeys, err := managed.ReadManagedKeys(projectDir, relPath)
-	if err != nil {
-		return nil, nil, fmt.Errorf("read managed keys: %w", err)
-	}
-
-	kept, merges, _, mergeErr := fileutil.MergeJSON(existing, incoming, managedKeys, nil)
-	if mergeErr != nil {
-		return nil, nil, mergeErr
-	}
-	if len(merges) == 0 {
-		return nil, nil, nil
-	}
-	return conflictsToDomain(merges), kept, nil
+	return conflictsToDomain(m.conflicts), m.doc, nil
 }
 
 // readFileOrEmpty reads a file, returning nil if it does not exist.

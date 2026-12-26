@@ -4,7 +4,6 @@
 package cleanup
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -126,8 +125,8 @@ func inspect(projectDir, path string, all bool, parts []string) (Removal, error)
 // stripHooks also takes out SquadAI's hooks, which are not on record: their
 // command tells them apart.
 func stripHooks(data []byte, stale managed.StaleContent) (content []byte, found, empty bool, err error) {
-	var doc map[string]any
-	if json.Unmarshal(stale.Stripped, &doc) != nil || doc == nil || !hooks.StripOwned(doc) {
+	doc, decodeErr := fileutil.DecodeJSONObject(stale.Stripped)
+	if decodeErr != nil || doc == nil || !hooks.StripOwned(doc) {
 		return stale.Stripped, stale.Found, stale.OnlySquadAI, nil
 	}
 	content, err = fileutil.ReadKeyOrder(data).Marshal(doc)
@@ -137,8 +136,8 @@ func stripHooks(data []byte, stale managed.StaleContent) (content []byte, found,
 // hidesHooks reports whether data holds hooks of SquadAI's that cannot be taken
 // out, because it is not a plain JSON object.
 func hidesHooks(data []byte) bool {
-	var doc map[string]any
-	return hooks.MentionsOwned(data) && json.Unmarshal(data, &doc) != nil
+	_, err := fileutil.DecodeJSONObject(data)
+	return err != nil && hooks.MentionsOwned(data)
 }
 
 func inspectWhole(projectDir, path string, component domain.ComponentID, data []byte, all bool) (Removal, error) {

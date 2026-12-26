@@ -2,15 +2,15 @@
 //
 // When MergedConfig.Claude.AgentTeams.Enabled is true, the installer ensures
 // .claude/settings.json contains env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1.
-// When the flag is false, the installer removes that env var so toggling off
-// is a clean teardown.
+// When the flag is false, the installer removes that env var if it is on record
+// as set by SquadAI. A value of the user's stays.
 //
 // The installer only emits actions for the Claude Code adapter. Other adapters
 // are silently skipped — Agent Teams is a Claude Code feature.
 package agent_teams
 
 import (
-	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -42,13 +42,24 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	}
 
 	settingsPath := filepath.Join(projectDir, ".claude", "settings.json")
-	current, err := readAgentTeamsState(settingsPath)
-	if err != nil {
-		return nil, fmt.Errorf("read claude settings: %w", err)
-	}
+	_, changed, err := claude.RenderAgentTeamsEnv(projectDir, i.desired)
 
 	actionID := "claude-agent-teams"
-	if current == i.desired {
+	if left := i.leftAsIs(err); left != "" {
+		return []domain.PlannedAction{{
+			ID:          actionID,
+			Agent:       adapter.ID(),
+			Component:   domain.ComponentAgentTeams,
+			Action:      domain.ActionSkip,
+			Mode:        domain.ModeKeptForUser,
+			TargetPath:  settingsPath,
+			Description: left,
+		}}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !changed {
 		return []domain.PlannedAction{{
 			ID:          actionID,
 			Agent:       adapter.ID(),
@@ -75,6 +86,20 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	}}, nil
 }
 
+// leftAsIs returns the line that tells the user why the env var is not as the
+// setup wants it, or "" when err does not say that.
+func (i *Installer) leftAsIs(err error) string {
+	var left *claude.LeftAsIsError
+	switch {
+	case !errors.As(err, &left):
+		return ""
+	case i.desired:
+		return left.Error() + ", so SquadAI did not switch on Agent Teams"
+	default:
+		return left.Error() + ", so Agent Teams stays on until you delete it"
+	}
+}
+
 // Apply toggles the env var to match the desired state. Idempotent.
 func (i *Installer) Apply(action domain.PlannedAction) error {
 	if action.Action == domain.ActionSkip {
@@ -91,6 +116,21 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) ([]domain.VerifyResult, error) {
 	if adapter.ID() != domain.AgentClaudeCode {
 		return nil, nil
+	}
+
+	_, _, err := claude.RenderAgentTeamsEnv(projectDir, i.desired)
+	if left := i.leftAsIs(err); left != "" {
+		severity := domain.SeverityInfo
+		if i.desired {
+			severity = domain.SeverityWarning
+		}
+		return []domain.VerifyResult{{
+			Check:     "agent-teams-state",
+			Passed:    true,
+			Severity:  severity,
+			Component: string(domain.ComponentAgentTeams),
+			Message:   left,
+		}}, nil
 	}
 
 	got, err := claude.AgentTeamsEnabled(projectDir)
@@ -125,61 +165,8 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 // RenderContent returns the bytes Apply would write, computed from the current
 // on-disk file. Used by the diff renderer.
 func (i *Installer) RenderContent(action domain.PlannedAction) ([]byte, error) {
-	existing := make(map[string]any)
-	data, err := os.ReadFile(action.TargetPath)
-	if err != nil && !os.IsNotExist(err) {
-		return nil, fmt.Errorf("read claude settings: %w", err)
-	}
-	if len(data) > 0 {
-		if err := json.Unmarshal(data, &existing); err != nil {
-			return nil, fmt.Errorf("parse claude settings: %w", err)
-		}
-	}
-
-	envMap, _ := existing["env"].(map[string]any)
-	if i.desired {
-		if envMap == nil {
-			envMap = make(map[string]any)
-		}
-		envMap[claude.AgentTeamsEnvVar] = "1"
-		existing["env"] = envMap
-	} else {
-		delete(envMap, claude.AgentTeamsEnvVar)
-		if len(envMap) == 0 {
-			delete(existing, "env")
-		} else {
-			existing["env"] = envMap
-		}
-	}
-
-	out, err := json.MarshalIndent(existing, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("marshal claude settings: %w", err)
-	}
-	return append(out, '\n'), nil
-}
-
-// readAgentTeamsState reads the current value of the Agent Teams env var from
-// the Claude settings file. Returns false if the file does not exist or the
-// var is missing.
-func readAgentTeamsState(settingsPath string) (bool, error) {
-	data, err := os.ReadFile(settingsPath)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return false, nil
-		}
-		return false, err
-	}
-	if len(data) == 0 {
-		return false, nil
-	}
-	var doc map[string]any
-	if err := json.Unmarshal(data, &doc); err != nil {
-		return false, err
-	}
-	envMap, _ := doc["env"].(map[string]any)
-	val, _ := envMap[claude.AgentTeamsEnvVar].(string)
-	return val == "1", nil
+	out, _, err := claude.RenderAgentTeamsEnv(filepath.Dir(filepath.Dir(action.TargetPath)), i.desired)
+	return out, err
 }
 
 // agentTeamsDescription returns the Description string used in PlannedActions.

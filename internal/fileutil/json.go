@@ -1,7 +1,6 @@
 package fileutil
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 )
@@ -21,8 +20,8 @@ func ReadJSONFile(path string) (map[string]interface{}, error) {
 		return nil, nil
 	}
 
-	var result map[string]interface{}
-	if err := json.Unmarshal(data, &result); err != nil {
+	result, err := DecodeJSONObject(data)
+	if err != nil {
 		return nil, fmt.Errorf("parse JSON: %w", err)
 	}
 

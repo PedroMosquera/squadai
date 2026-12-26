@@ -1,0 +1,206 @@
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/PedroMosquera/squadai/internal/domain"
+)
+
+func setClaudeAdapter(t *testing.T, project, field string, value any) {
+	t.Helper()
+	editProjectConfig(t, project, func(cfg map[string]any) {
+		cfg["components"].(map[string]any)["settings"] = map[string]any{"enabled": true}
+		cfg["adapters"].(map[string]any)["claude-code"].(map[string]any)[field] = value
+	})
+}
+
+func claudeDoc(t *testing.T, project string) map[string]any {
+	t.Helper()
+	doc, _ := readExact(t, filepath.Join(project, ".claude", "settings.json")).(map[string]any)
+	return doc
+}
+
+func editClaudeDoc(t *testing.T, project string, edit func(doc map[string]any)) {
+	t.Helper()
+	doc := claudeDoc(t, project)
+	edit(doc)
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeUserFile(t, filepath.Join(project, ".claude", "settings.json"), string(data))
+}
+
+func TestSettings_ShareAKeyWithOtherComponents(t *testing.T) {
+	declare := func(env, allow string) map[string]any {
+		return map[string]any{"env": map[string]any{env: "1"}, "permissions": map[string]any{"allow": []any{allow}}}
+	}
+	for name, first := range map[string]func(t *testing.T, project string){
+		"together": func(*testing.T, string) {},
+		"settings last": func(t *testing.T, project string) {
+			setAgentTeams(t, project, true)
+			mustRun(t, runApply, "--no-review")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := setupHooksProject(t, nil)
+			first(t, project)
+			settled := func(env, allow string, teams bool) {
+				t.Helper()
+				setAgentTeams(t, project, teams)
+				setClaudeAdapter(t, project, "settings", declare(env, allow))
+				mustRun(t, runApply, "--no-review")
+				mustRun(t, runVerify)
+				for _, a := range planActions(t) {
+					if a.Action != domain.ActionSkip && strings.HasSuffix(a.TargetPath, "settings.json") {
+						t.Errorf("%s, %s, teams %v: still planned after apply: %s %s", env, allow, teams, a.Component, a.Action)
+					}
+				}
+				doc := claudeDoc(t, project)
+				want := map[string]any{env: "1"}
+				if teams {
+					want[agentTeamsVar] = "1"
+				}
+				if !reflect.DeepEqual(doc["env"], any(want)) {
+					t.Errorf("env = %v, want %v", doc["env"], want)
+				}
+				permissions, _ := doc["permissions"].(map[string]any)
+				deny, _ := permissions["deny"].([]any)
+				if !reflect.DeepEqual(permissions["allow"], []any{allow}) || len(deny) == 0 {
+					t.Errorf("permissions = %v, want %q allowed and SquadAI's deny rules", permissions, allow)
+				}
+			}
+			settled("FOO", "Read(a)", true)
+			settled("BAR", "Read(b)", true)
+			settled("BAR", "Read(b)", false)
+			settled("BAR", "Read(b)", true)
+
+			mustRun(t, runRemove, "--force")
+			if data, err := os.ReadFile(filepath.Join(project, ".claude", "settings.json")); !os.IsNotExist(err) {
+				t.Errorf("remove left %s, %v", data, err)
+			}
+		})
+	}
+}
+
+func TestSettings_RecordOfAnOlderVersionStaysWholeWithAgentTeams(t *testing.T) {
+	project := setupHooksProject(t, map[string]string{filepath.Join(".claude", "settings.json"): `{"env":{"FOO":"1"}}`})
+	writeUserFile(t, filepath.Join(project, ".squadai", "managed.json"), `{"managed_files":{".claude/settings.json":{"managed_keys":["env"]}}}`)
+	setAgentTeams(t, project, true)
+	for _, name := range []string{"FOO", "BAR"} {
+		setClaudeAdapter(t, project, "settings", map[string]any{"env": map[string]any{name: "1"}})
+		mustRun(t, runApply, "--no-review")
+		mustRun(t, runVerify)
+		if got, want := claudeDoc(t, project)["env"], any(map[string]any{name: "1", agentTeamsVar: "1"}); !reflect.DeepEqual(got, want) {
+			t.Errorf("env = %v, want %v", got, want)
+		}
+	}
+}
+
+func TestSettings_ValueReplacedWithConsentFollowsTheSetup(t *testing.T) {
+	project := setupHooksProject(t, map[string]string{filepath.Join(".claude", "settings.json"): `{"env":{"MY":"x","FOO":"mine"},"model":"m"}`})
+	setAgentTeams(t, project, true)
+	mustRun(t, runApply, "--no-review")
+	setClaudeAdapter(t, project, "settings", map[string]any{"env": map[string]any{"FOO": "1"}})
+	mustRun(t, runApply, "--no-review")
+	if got := claudeDoc(t, project)["env"].(map[string]any)["FOO"]; got != "mine" {
+		t.Errorf("without consent, FOO = %v", got)
+	}
+	if said := mustRun(t, runApply, "--no-review", "--overwrite-unmanaged"); strings.Contains(said, "keeps your own") {
+		t.Errorf("says that it kept what it replaced:\n%s", said)
+	}
+	if got := claudeDoc(t, project)["env"].(map[string]any)["FOO"]; got != "1" {
+		t.Errorf("with consent, FOO = %v", got)
+	}
+	setClaudeAdapter(t, project, "settings", map[string]any{"env": map[string]any{"BAR": "1"}})
+	mustRun(t, runApply, "--no-review")
+	mustRun(t, runVerify)
+	if got, want := claudeDoc(t, project)["env"], any(map[string]any{"MY": "x", "BAR": "1", agentTeamsVar: "1"}); !reflect.DeepEqual(got, want) {
+		t.Errorf("env = %v, want %v", got, want)
+	}
+	mustRun(t, runRemove, "--force")
+	if got, want := claudeDoc(t, project), (map[string]any{"model": "m", "env": map[string]any{"MY": "x"}}); !reflect.DeepEqual(got, want) {
+		t.Errorf("after remove the file holds %v, want %v", got, want)
+	}
+}
+
+func TestAgentTeamsEnv_ValueTheUserChangedLaterStays(t *testing.T) {
+	setups := map[string]func(t *testing.T, project string){
+		"agent teams alone": func(*testing.T, string) {},
+		"settings declare env too": func(t *testing.T, project string) {
+			setClaudeAdapter(t, project, "settings", map[string]any{"env": map[string]any{"FOO": "1"}})
+		},
+	}
+	ways := map[string]func(t *testing.T, project string){
+		"remove": func(t *testing.T, _ string) { mustRun(t, runRemove, "--force") },
+		"Claude Code switched off": func(t *testing.T, project string) {
+			setClaudeAdapter(t, project, "enabled", false)
+			mustRun(t, runApply, "--no-review")
+		},
+		"agent teams switched off": func(t *testing.T, project string) {
+			setAgentTeams(t, project, false)
+			mustRun(t, runApply, "--no-review")
+		},
+		"another apply": func(t *testing.T, _ string) { mustRun(t, runApply, "--no-review"); mustRun(t, runVerify) },
+	}
+	for setup, prepare := range setups {
+		for way, out := range ways {
+			t.Run(setup+", "+way, func(t *testing.T) {
+				project := setupHooksProject(t, nil)
+				prepare(t, project)
+				setAgentTeams(t, project, true)
+				mustRun(t, runApply, "--no-review")
+				editClaudeDoc(t, project, func(doc map[string]any) { doc["env"].(map[string]any)[agentTeamsVar] = "0" })
+
+				out(t, project)
+				env, _ := claudeDoc(t, project)["env"].(map[string]any)
+				if env[agentTeamsVar] != "0" {
+					t.Errorf("env = %v, want the user's 0", env)
+				}
+				if _, declared := env["FOO"]; declared && (way == "remove" || way == "Claude Code switched off") {
+					t.Errorf("env = %v still has what the setup declared", env)
+				}
+			})
+		}
+	}
+}
+
+func TestPermissions_OfAnotherShapeStayAndAreNamed(t *testing.T) {
+	for value, reason := range map[string]string{
+		`{"deny":"Bash(rm *)"}`:                   `"deny" under "permissions" is not a list`,
+		`{"deny":{"Bash":"rm *"},"allow":["x"]}`:  `"deny" under "permissions" is not a list`,
+		`{"deny":["Read(mine)"],"ask":"Bash(x)"}`: `"ask" under "permissions" is not a list`,
+		`["Bash(rm *)"]`:                          `"permissions" is not an object`,
+	} {
+		t.Run(value, func(t *testing.T) {
+			rel := filepath.Join(".claude", "settings.json")
+			user := `{"permissions":` + value + `}`
+			project := setupHooksProject(t, map[string]string{rel: user})
+			setAgentTeams(t, project, true)
+			want := parseExactJSON(t, value)
+			for _, when := range []string{"after apply", "after a second apply"} {
+				said := mustRun(t, runApply, "--no-review")
+				if note := "Note: left " + filepath.Join(project, rel) + " as it is: " + reason; strings.Count(said, note) != 1 {
+					t.Errorf("%s: want one line with %q:\n%s", when, note, said)
+				}
+				doc := claudeDoc(t, project)
+				if !reflect.DeepEqual(doc["permissions"], want) {
+					t.Errorf("%s: permissions = %v, want %v", when, doc["permissions"], want)
+				}
+				if env, _ := doc["env"].(map[string]any); env[agentTeamsVar] != "1" {
+					t.Errorf("%s: the rest of the file was not set up: %v", when, doc)
+				}
+			}
+			mustRun(t, runVerify)
+			mustRun(t, runRemove, "--force")
+			if now := claudeDoc(t, project); !reflect.DeepEqual(any(now), parseExactJSON(t, user)) {
+				t.Errorf("after remove the file holds %v, was %s", now, user)
+			}
+		})
+	}
+}

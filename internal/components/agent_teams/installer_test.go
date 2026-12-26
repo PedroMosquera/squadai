@@ -91,9 +91,9 @@ func TestPlan_EnableWithExistingSettingsFile_PlanUpdate(t *testing.T) {
 
 func TestPlan_DisableWhenSet_PlanUpdate(t *testing.T) {
 	dir := t.TempDir()
-	writeSettings(t, dir, map[string]any{
-		"env": map[string]any{claude.AgentTeamsEnvVar: "1"},
-	})
+	if _, err := claude.SetAgentTeamsEnv(dir, true); err != nil {
+		t.Fatal(err)
+	}
 
 	inst := New(false)
 	actions, err := inst.Plan(claude.New(), "", dir)
@@ -121,6 +121,20 @@ func TestPlan_DisableWhenAlreadyMissing_PlanSkip(t *testing.T) {
 	}
 }
 
+func TestPlan_DisabledSaysNothingAboutAFileItCannotRead(t *testing.T) {
+	dir := t.TempDir()
+	writeSettings(t, dir, nil)
+	if err := os.WriteFile(filepath.Join(dir, ".claude", "settings.json"), []byte("{ // mine\n}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for enabled, mode := range map[bool]string{false: "", true: domain.ModeKeptForUser} {
+		actions, err := New(enabled).Plan(claude.New(), "", dir)
+		if err != nil || len(actions) != 1 || actions[0].Action != domain.ActionSkip || actions[0].Mode != mode {
+			t.Errorf("enabled %v: plan = %+v, %v, want a skip with mode %q", enabled, actions, err, mode)
+		}
+	}
+}
+
 // ─── Apply ──────────────────────────────────────────────────────────────────
 
 func TestApply_EnableWritesEnvVar(t *testing.T) {
@@ -143,9 +157,9 @@ func TestApply_EnableWritesEnvVar(t *testing.T) {
 
 func TestApply_DisableRemovesEnvVar(t *testing.T) {
 	dir := t.TempDir()
-	writeSettings(t, dir, map[string]any{
-		"env": map[string]any{claude.AgentTeamsEnvVar: "1"},
-	})
+	if _, err := claude.SetAgentTeamsEnv(dir, true); err != nil {
+		t.Fatal(err)
+	}
 
 	inst := New(false)
 	actions, _ := inst.Plan(claude.New(), "", dir)
@@ -211,9 +225,9 @@ func TestVerify_DesiredOnButMissing_Fails(t *testing.T) {
 
 func TestVerify_DesiredOffButPresent_Fails(t *testing.T) {
 	dir := t.TempDir()
-	writeSettings(t, dir, map[string]any{
-		"env": map[string]any{claude.AgentTeamsEnvVar: "1"},
-	})
+	if _, err := claude.SetAgentTeamsEnv(dir, true); err != nil {
+		t.Fatal(err)
+	}
 
 	results, err := New(false).Verify(claude.New(), "", dir)
 	if err != nil {
@@ -254,9 +268,9 @@ func TestRenderContent_EnableShowsExpectedJSON(t *testing.T) {
 
 func TestRenderContent_DisableRemovesEnvKeyWhenLastEntry(t *testing.T) {
 	dir := t.TempDir()
-	writeSettings(t, dir, map[string]any{
-		"env": map[string]any{claude.AgentTeamsEnvVar: "1"},
-	})
+	if _, err := claude.SetAgentTeamsEnv(dir, true); err != nil {
+		t.Fatal(err)
+	}
 
 	inst := New(false)
 	actions, _ := inst.Plan(claude.New(), "", dir)

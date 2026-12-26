@@ -1,0 +1,284 @@
+package managed
+
+import (
+	"maps"
+	"slices"
+)
+
+// settingsRecord is what the settings component knows about its parts of one
+// top-level key.
+type settingsRecord struct {
+	// Wrote holds the parts it wrote, with their values.
+	Wrote any `json:"wrote,omitempty"`
+	// Found holds the parts that the setup asks for and the file had already,
+	// or that an older version may have written.
+	Found any `json:"found,omitempty"`
+	// Mixed keys hold something the user would miss. They are not written to
+	// managed_keys, because versions up to 0.11.0 replace those as a whole.
+	Mixed bool `json:"mixed,omitempty"`
+}
+
+func (r settingsRecord) ours() bool { return r.Wrote != nil || r.Found != nil }
+
+func (r settingsRecord) parts(key string) (wrote, found []part) {
+	return partsOf(key, r.Wrote), partsOf(key, r.Found)
+}
+
+type SettingsOptions struct {
+	// Overwrite lists the keys in which the user agreed to have values replaced.
+	Overwrite []string
+	// Elsewhere reports whether another component looks after a hook command or
+	// a variable without a record.
+	Elsewhere func(text string) bool
+}
+
+type SettingsMerge struct {
+	// Values holds the new value of each key, nil for one to take out.
+	Values map[string]any
+	// Changed says whether Values differs from the file.
+	Changed bool
+	// Kept names the user's values that stand where the setup wants another,
+	// Unsure those the setup dropped and SquadAI may not have written.
+	Kept, Unsure []string
+
+	records map[string]settingsRecord
+}
+
+// MergeSettings merges the values that the setup declares for keys into have,
+// part by part. A part that is as SquadAI wrote it follows the setup, any other
+// one is the user's and stays. The record does not change: see RecordSettings.
+func MergeSettings(projectRoot, configFile string, keys []string, want, have map[string]any, opts SettingsOptions) (SettingsMerge, error) {
+	mu.Lock()
+	doc, _, rel, err := loadFor(projectRoot, configFile)
+	mu.Unlock()
+	if err != nil {
+		return SettingsMerge{}, err
+	}
+	entry := doc.ManagedFiles[rel]
+	m := SettingsMerge{Values: make(map[string]any), records: make(map[string]settingsRecord)}
+	for _, key := range keys {
+		_, declared := want[key]
+		record, onRecord := entry.Settings[key]
+		if declared || onRecord || entry.whole(key) && have[key] != nil {
+			m.merge(key, want[key], have[key], entry, record, onRecord, opts)
+		}
+	}
+	return m, nil
+}
+
+func (m *SettingsMerge) merge(key string, want, have any, entry managedFileEntry, record settingsRecord, onRecord bool, opts SettingsOptions) {
+	doc := map[string]any{key: clone(have)}
+	if have == nil {
+		delete(doc, key)
+	}
+	paths, narrowed := entry.recorded(key, have)
+	oldClaim := !onRecord && (narrowed || entry.whole(key) || entry.incomplete())
+	elsewhere := func(p part) bool {
+		text := p.path[len(p.path)-1]
+		if p.kind == hook {
+			fields, _ := p.value.(map[string]any)
+			text, _ = fields["command"].(string)
+		}
+		return opts.Elsewhere != nil && p.kind != element && opts.Elsewhere(text)
+	}
+
+	wroteParts, foundParts := record.parts(key)
+	recorded := make(map[string]any)
+	for _, p := range wroteParts {
+		recorded[p.id] = p.value
+	}
+	var wrote, found []part
+	mine, asked := make(map[string]bool), make(map[string]bool)
+	for _, p := range partsOf(key, want) {
+		if asked[p.id] {
+			continue
+		}
+		asked[p.id] = true
+		current, state := p.find(doc)
+		before, wasMine := recorded[p.id]
+		wasMine = wasMine && same(before, current)
+		switch {
+		case state == absent,
+			state == present && wasMine,
+			state == present && !same(current, p.value) && slices.Contains(opts.Overwrite, key):
+			mine[p.id] = true
+			if state == absent || !same(current, p.value) {
+				p.set(doc, func(id string) bool { return mine[id] })
+			}
+		case state == present && same(current, p.value):
+			mine[p.id] = !onRecord && entry.whole(key) && !p.protects()
+		default:
+			m.Kept = append(m.Kept, p.label())
+			continue
+		}
+		if mine[p.id] {
+			wrote = append(wrote, p)
+		} else if !p.among(paths) {
+			found = append(found, p)
+		}
+	}
+	for _, p := range wroteParts {
+		if current, state := p.find(doc); !asked[p.id] && state == present && same(current, p.value) && !p.among(paths) {
+			p.drop(doc)
+		}
+	}
+	for _, p := range foundParts {
+		if current, state := p.find(doc); !asked[p.id] && state == present && same(current, p.value) {
+			m.Unsure = append(m.Unsure, p.label())
+		}
+	}
+
+	// Of a part that an older version may have written, nothing is lost when one
+	// replaces the key by what the setup asks for.
+	settled := oldClaim || onRecord && !record.Mixed
+	harmless := make(map[string]bool)
+	for _, p := range found {
+		harmless[p.id] = oldClaim || settled && slices.ContainsFunc(foundParts, func(q part) bool { return q.id == p.id })
+	}
+	next := settingsRecord{Wrote: valueOf(key, wrote), Found: valueOf(key, found)}
+	for _, p := range partsOf(key, doc[key]) {
+		if mine[p.id] || harmless[p.id] || p.among(paths) || elsewhere(p) && (settled || p.kind == hook) {
+			continue
+		}
+		next.Mixed = true
+		if oldClaim && !asked[p.id] && !p.protects() {
+			m.Unsure = append(m.Unsure, p.label())
+		}
+	}
+	m.records[key] = next
+	m.Values[key] = doc[key]
+	m.Changed = m.Changed || !same(doc[key], have)
+}
+
+// protects reports whether p is a rule whose loss would let something through.
+func (p part) protects() bool {
+	return p.kind == element && len(p.path) == 2 && (p.path[1] == "deny" || p.path[1] == "ask")
+}
+
+// among reports whether one of paths, as in ManagedPaths, names p.
+func (p part) among(paths [][]string) bool {
+	path := p.path[1:]
+	if p.kind == hook {
+		return false
+	}
+	text, isText := p.value.(string)
+	return slices.ContainsFunc(paths, func(q []string) bool {
+		return p.kind == child && slices.Equal(q, path) || isText && slices.Equal(q, append(slices.Clone(path), text))
+	})
+}
+
+// whole reports whether entry claims all of key, as versions up to 0.11.0 did
+// for what the settings component wrote.
+func (entry managedFileEntry) whole(key string) bool {
+	_, narrowed := entry.recorded(key, nil)
+	_, onRecord := entry.Settings[key]
+	return !narrowed && !onRecord && slices.Contains(entry.ManagedKeys, key)
+}
+
+// incomplete reports whether a version before 0.11.0 made entry. Its permissions
+// step could drop what other components had on record.
+func (entry managedFileEntry) incomplete() bool {
+	for key, rule := range legacyOwned {
+		if _, paths := entry.ManagedPaths[key]; !paths && slices.Contains(entry.ManagedKeys, key) && slices.Contains(entry.ManagedKeys, rule.marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// RecordSettings stores what m says about the parts of each key, and writes
+// nothing when that is on record already.
+func RecordSettings(projectRoot, configFile string, m SettingsMerge) error {
+	mu.Lock()
+	defer mu.Unlock()
+
+	doc, file, configFile, err := loadFor(projectRoot, configFile)
+	if err != nil {
+		return err
+	}
+	if doc.ManagedFiles == nil {
+		doc.ManagedFiles = make(map[string]managedFileEntry)
+	}
+	entry := doc.ManagedFiles[configFile]
+	records := make(map[string]settingsRecord)
+	maps.Copy(records, entry.Settings)
+	for key, record := range m.records {
+		if m.Values[key] == nil {
+			delete(records, key)
+		} else {
+			records[key] = record
+		}
+	}
+	if textOf(records) == textOf(entry.Settings) || len(records) == 0 && len(entry.Settings) == 0 {
+		return nil
+	}
+	entry.Settings = records
+	for key := range m.records {
+		if _, others := entry.recorded(key, nil); others || records[key].ours() {
+			entry.ManagedKeys = union(entry.ManagedKeys, []string{key})
+		} else {
+			entry.ManagedKeys = slices.DeleteFunc(entry.ManagedKeys, func(k string) bool { return k == key })
+		}
+	}
+	if doc.ManagedFiles[configFile] = entry; len(entry.ManagedKeys)+len(entry.Settings) == 0 {
+		delete(doc.ManagedFiles, configFile)
+	}
+	return writeDoc(file, doc)
+}
+
+// WithoutSettings returns value, the one configFile has for key, without the
+// parts that the settings component wrote.
+func WithoutSettings(projectRoot, configFile, key string, value any) (any, error) {
+	mu.Lock()
+	defer mu.Unlock()
+
+	doc, _, configFile, err := loadFor(projectRoot, configFile)
+	if err != nil {
+		return nil, err
+	}
+	return without(key, value, doc.ManagedFiles[configFile].Settings[key].Wrote), nil
+}
+
+// forOlderVersions returns doc with its mixed keys in the form that versions
+// up to 0.11.0 do no harm with. complete is the way back.
+func (doc sidecarDoc) forOlderVersions() sidecarDoc {
+	files := make(map[string]managedFileEntry, len(doc.ManagedFiles))
+	for file, entry := range doc.ManagedFiles {
+		entry.ManagedKeys = slices.DeleteFunc(slices.Clone(entry.ManagedKeys), func(key string) bool { return entry.Settings[key].Mixed })
+		if entry.ManagedKeys == nil {
+			entry.ManagedKeys = []string{}
+		}
+		entry.ManagedEntries = maps.Clone(entry.ManagedEntries)
+		for key, record := range entry.Settings {
+			if record.Mixed && entry.ManagedEntries[key] == nil {
+				if entry.ManagedEntries == nil {
+					entry.ManagedEntries = make(map[string][]string)
+				}
+				entry.ManagedEntries[key] = []string{}
+			}
+		}
+		files[file] = entry
+	}
+	if doc.ManagedFiles != nil {
+		doc.ManagedFiles = files
+	}
+	return doc
+}
+
+func (doc sidecarDoc) complete() {
+	for file, entry := range doc.ManagedFiles {
+		for key, record := range entry.Settings {
+			if names, ok := entry.ManagedEntries[key]; record.Mixed && ok && len(names) == 0 {
+				delete(entry.ManagedEntries, key)
+			}
+			if record.ours() {
+				entry.ManagedKeys = union(entry.ManagedKeys, []string{key})
+			}
+		}
+		keys := slices.Concat(slices.Collect(maps.Keys(entry.ManagedEntries)), slices.Collect(maps.Keys(entry.ManagedPaths)))
+		if missing := slices.DeleteFunc(keys, func(k string) bool { return slices.Contains(entry.ManagedKeys, k) }); len(missing) > 0 {
+			entry.ManagedKeys = union(entry.ManagedKeys, missing)
+		}
+		doc.ManagedFiles[file] = entry
+	}
+}

@@ -1,7 +1,7 @@
 // Package hooks installs Claude Code hook definitions into .claude/settings.json.
 //
-// Hooks are additive: SquadAI-managed entries are merged into any existing user
-// hooks. Deduplication is by Command string within a matched Matcher group.
+// Hooks are additive: SquadAI-managed entries go into groups of their own beside
+// any user hooks, unless a group with the same matcher already runs the command.
 // Budget hooks (budget.go) and the memory capture hook (memory.go) are the
 // exception: SquadAI owns them outright, so they are also updated and removed
 // to follow usage.enforcement and memory.capture_on_stop.
@@ -10,7 +10,7 @@
 package hooks
 
 import (
-	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -46,17 +46,21 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	if adapter.ID() != domain.AgentClaudeCode {
 		return nil, nil
 	}
+	const actionID = "claude-hooks"
 	settingsPath := filepath.Join(projectDir, ".claude", "settings.json")
 
-	installed, err := claudeadapter.HooksInSync(projectDir, i.desired, ownedCommand)
+	data, changed, err := claudeadapter.RenderHooks(settingsPath, i.desired, ownedCommand)
+	if left := leftAsIs(err); left != "" {
+		return keepFile(domain.PlannedAction{ID: actionID, Agent: adapter.ID(), TargetPath: settingsPath}, left, len(i.desired) > 0 || MentionsOwned(data)), nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("check hooks installed: %w", err)
 	}
+	installed := !changed
 	if len(i.desired) == 0 && installed {
 		return nil, nil
 	}
 
-	actionID := "claude-hooks"
 	if installed {
 		return []domain.PlannedAction{{
 			ID:          actionID,
@@ -87,6 +91,24 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	}}, nil
 }
 
+// leftAsIs returns the line that tells the user why SquadAI leaves a file alone,
+// or "" when err does not say that.
+func leftAsIs(err error) string {
+	var left *claudeadapter.LeftAsIsError
+	if !errors.As(err, &left) {
+		return ""
+	}
+	return left.Error() + ", so SquadAI's hooks were not added or changed"
+}
+
+func keepFile(action domain.PlannedAction, why string, concernsHooks bool) []domain.PlannedAction {
+	if !concernsHooks {
+		return nil
+	}
+	action.Component, action.Action, action.Mode, action.Description = domain.ComponentHooks, domain.ActionSkip, domain.ModeKeptForUser, why
+	return []domain.PlannedAction{action}
+}
+
 // Apply merges the desired hooks into .claude/settings.json.
 func (i *Installer) Apply(action domain.PlannedAction) error {
 	if action.Action == domain.ActionSkip {
@@ -114,7 +136,16 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 		return nil, nil
 	}
 
-	installed, err := claudeadapter.HooksInSync(projectDir, i.desired, ownedCommand)
+	_, changed, err := claudeadapter.RenderHooks(filepath.Join(projectDir, ".claude", "settings.json"), i.desired, ownedCommand)
+	if left := leftAsIs(err); left != "" {
+		return []domain.VerifyResult{{
+			Check:     "hooks-installed",
+			Passed:    true,
+			Severity:  domain.SeverityWarning,
+			Component: string(domain.ComponentHooks),
+			Message:   left,
+		}}, nil
+	}
 	if err != nil {
 		return []domain.VerifyResult{{
 			Check:     "hooks-installed",
@@ -125,7 +156,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 		}}, nil
 	}
 
-	if !installed {
+	if changed {
 		return []domain.VerifyResult{{
 			Check:     "hooks-installed",
 			Passed:    false,
@@ -148,27 +179,6 @@ func (i *Installer) RenderContent(action domain.PlannedAction) ([]byte, error) {
 	if budgetHarness(action.Agent) {
 		return i.renderHarnessBudget(action)
 	}
-	existing := make(map[string]any)
-	data, err := os.ReadFile(action.TargetPath)
-	if err != nil && !os.IsNotExist(err) {
-		return nil, fmt.Errorf("read claude settings: %w", err)
-	}
-	if len(data) > 0 {
-		if err := json.Unmarshal(data, &existing); err != nil {
-			return nil, fmt.Errorf("parse claude settings: %w", err)
-		}
-	}
-
-	merged, _ := claudeadapter.ReconcileHooks(claudeadapter.DecodeHooksMap(existing["hooks"]), i.desired, ownedCommand)
-	if len(merged) == 0 {
-		delete(existing, "hooks")
-	} else {
-		existing["hooks"] = claudeadapter.EncodeHooksMap(merged)
-	}
-
-	out, err := json.MarshalIndent(existing, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("marshal claude settings: %w", err)
-	}
-	return append(out, '\n'), nil
+	out, _, err := claudeadapter.RenderHooks(action.TargetPath, i.desired, ownedCommand)
+	return out, err
 }

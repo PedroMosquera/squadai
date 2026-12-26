@@ -226,26 +226,10 @@ func (i *Installer) applyPackages(action domain.PlannedAction) error {
 		return nil
 	}
 	if m.tracked {
-		return forgetManagedKey(i.projectDir, rel, m.key)
-	}
-	return nil
-}
-
-// forgetManagedKey drops key from the file's sidecar record once SquadAI
-// owns nothing under it, so drift checks stop expecting the key.
-func forgetManagedKey(projectDir, rel, key string) error {
-	keys, err := managed.ReadManagedKeys(projectDir, rel)
-	if err != nil {
-		return fmt.Errorf("read managed keys: %w", err)
-	}
-	remaining := slices.DeleteFunc(keys, func(k string) bool { return k == key })
-	if len(remaining) == 0 {
-		err = managed.RemoveManagedFile(projectDir, rel)
-	} else {
-		err = managed.WriteManagedKeys(projectDir, rel, remaining)
-	}
-	if err != nil {
-		return fmt.Errorf("write managed keys: %w", err)
+		// Drift checks would go on expecting the key.
+		if err := managed.ForgetKeys(i.projectDir, rel, m.key); err != nil {
+			return fmt.Errorf("write managed keys: %w", err)
+		}
 	}
 	return nil
 }

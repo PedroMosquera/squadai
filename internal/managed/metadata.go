@@ -53,6 +53,12 @@ type managedFileEntry struct {
 	// beneath it. Each path walks object keys from that key's value; its last
 	// segment names an object child or a string element of an array.
 	ManagedPaths map[string][][]string `json:"managed_paths,omitempty"`
+	// WholeKeys are the top-level keys that the settings component wrote as a
+	// whole. The two records above do not narrow those: they say which part of
+	// the value another component keeps up to date.
+	WholeKeys []string `json:"whole_keys,omitempty"`
+	// Settings has the keys that the settings component writes part by part.
+	Settings map[string]settingsRecord `json:"settings,omitempty"`
 }
 
 // mu guards concurrent reads and writes to the sidecar file within a single
@@ -125,6 +131,7 @@ func WriteManagedKeys(projectRoot, configFile string, keys []string) error {
 	if len(entry.ManagedPaths) == 0 {
 		entry.ManagedPaths = nil
 	}
+	entry.WholeKeys = slices.DeleteFunc(entry.WholeKeys, func(key string) bool { return !containsString(sorted, key) })
 	doc.ManagedFiles[configFile] = entry
 
 	return writeDoc(file, doc)
@@ -329,6 +336,7 @@ func readDoc(path string) (sidecarDoc, error) {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return sidecarDoc{}, fmt.Errorf("parse sidecar: %w", err)
 	}
+	doc.complete()
 
 	return doc, nil
 }
@@ -484,7 +492,7 @@ func writeSidecar(projectRoot string, doc sidecarDoc) error {
 }
 
 func writeDoc(path string, doc sidecarDoc) error {
-	data, err := json.MarshalIndent(doc, "", "  ")
+	data, err := json.MarshalIndent(doc.forOlderVersions(), "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal sidecar: %w", err)
 	}

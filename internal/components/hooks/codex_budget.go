@@ -1,14 +1,16 @@
 package hooks
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	claudeadapter "github.com/PedroMosquera/squadai/internal/adapters/claude"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
+	"github.com/PedroMosquera/squadai/internal/managed"
 )
 
 const codexBudgetActionID = "codex-budget-hooks"
@@ -52,46 +54,35 @@ func (i *Installer) codexDesired() domain.HooksConfig {
 	return out
 }
 
-// renderCodexHooks returns hooks.json with the owned entries reconciled and
-// user entries kept. A nil result with changed set means nothing is left and
-// the file should go.
+// renderCodexHooks returns hooks.json with the owned entries reconciled. A nil
+// result with changed set means that SquadAI created the file and nothing is
+// left in it, so it should go.
 func (i *Installer) renderCodexHooks(path string) (out []byte, changed bool, err error) {
-	data, err := fileutil.ReadFileOrEmpty(path)
+	out, changed, err = claudeadapter.RenderHooks(path, i.codexDesired(), ownedCommand)
+	if err != nil || !changed || strings.TrimSpace(string(out)) != "{}" {
+		return out, changed, err
+	}
+	projectDir := filepath.Dir(filepath.Dir(path))
+	created, err := managed.ListCreatedFiles(projectDir)
 	if err != nil {
-		return nil, false, fmt.Errorf("read codex hooks: %w", err)
+		return nil, false, fmt.Errorf("read created files: %w", err)
 	}
-	doc := map[string]any{}
-	if len(data) > 0 {
-		if err := json.Unmarshal(data, &doc); err != nil {
-			return nil, false, fmt.Errorf("parse %s: %w", path, err)
-		}
-	}
-	merged, changed := claudeadapter.ReconcileHooks(claudeadapter.DecodeHooksMap(doc["hooks"]), i.codexDesired(), ownedCommand)
-	if !changed {
-		return data, false, nil
-	}
-	if len(merged) == 0 {
-		delete(doc, "hooks")
-	} else {
-		doc["hooks"] = claudeadapter.EncodeHooksMap(merged)
-	}
-	if len(doc) == 0 {
+	if slices.Contains(created, filepath.Join(".codex", "hooks.json")) {
 		return nil, true, nil
 	}
-	out, err = json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return nil, false, fmt.Errorf("marshal codex hooks: %w", err)
-	}
-	return append(out, '\n'), true, nil
+	return out, true, nil
 }
 
 func (i *Installer) planCodexBudget(projectDir string) ([]domain.PlannedAction, error) {
 	path := CodexHooksPath(projectDir)
+	desired := i.codexDesired()
 	out, changed, err := i.renderCodexHooks(path)
+	if left := leftAsIs(err); left != "" {
+		return keepFile(domain.PlannedAction{ID: codexBudgetActionID, Agent: domain.AgentCodex, TargetPath: path}, left, len(desired) > 0 || MentionsOwned(out)), nil
+	}
 	if err != nil {
 		return nil, err
 	}
-	desired := i.codexDesired()
 	if !changed && len(desired) == 0 {
 		return nil, nil
 	}
@@ -142,7 +133,10 @@ func (i *Installer) verifyCodexBudget(projectDir string) []domain.VerifyResult {
 		return nil
 	}
 	r := domain.VerifyResult{Check: "codex-budget-hooks", Passed: true, Severity: domain.SeverityInfo, Component: string(domain.ComponentHooks)}
-	if _, changed, err := i.renderCodexHooks(CodexHooksPath(projectDir)); err != nil || changed {
+	_, changed, err := i.renderCodexHooks(CodexHooksPath(projectDir))
+	if left := leftAsIs(err); left != "" {
+		r.Severity, r.Message = domain.SeverityWarning, left
+	} else if err != nil || changed {
 		r.Passed, r.Severity = false, domain.SeverityError
 		r.Message = "SquadAI hooks in .codex/hooks.json are missing or out of date"
 	}

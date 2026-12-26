@@ -110,6 +110,18 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 		}, nil
 	}
 
+	if why := noRoom(existing, adapter.ID()); why != "" {
+		return []domain.PlannedAction{{
+			ID:          actionID,
+			Agent:       adapter.ID(),
+			Component:   domain.ComponentPermissions,
+			Action:      domain.ActionSkip,
+			Mode:        domain.ModeKeptForUser,
+			TargetPath:  targetPath,
+			Description: leftAsIs(targetPath, why),
+		}}, nil
+	}
+
 	action := domain.ActionUpdate
 	if existing == nil {
 		action = domain.ActionCreate
@@ -125,6 +137,46 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 			Description: "merge security permissions overlay",
 		},
 	}, nil
+}
+
+// noRoom says why the overlay cannot go into doc without replacing a value of
+// the user's, or "" when it can.
+func noRoom(doc map[string]any, agent domain.AgentID) string {
+	for _, key := range slices.Sorted(maps.Keys(overlayForAgent(agent))) {
+		sections, isMap := overlayForAgent(agent)[key].(map[string]any)
+		if !isMap || doc[key] == nil {
+			continue
+		}
+		_, isWord := doc[key].(string)
+		if isWord && agent == domain.AgentOpenCode {
+			continue
+		}
+		current, isMap := doc[key].(map[string]any)
+		if !isMap {
+			return fmt.Sprintf("%q is not an object", key)
+		}
+		for _, name := range slices.Sorted(maps.Keys(sections)) {
+			value := current[name]
+			_, isList := value.([]any)
+			_, isMap := value.(map[string]any)
+			_, isWord := value.(string)
+			switch sections[name].(type) {
+			case []any:
+				if value != nil && !isList {
+					return fmt.Sprintf("%q under %q is not a list", name, key)
+				}
+			case map[string]any:
+				if value != nil && !isMap && !isWord {
+					return fmt.Sprintf("%q under %q is not an object", name, key)
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func leftAsIs(path, why string) string {
+	return fmt.Sprintf("left %s as it is: %s, so SquadAI did not add its permission rules", path, why)
 }
 
 // Apply executes a single planned action for the permissions component.
@@ -176,7 +228,16 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 			if _, isMap := v.(map[string]any); !isMap {
 				continue
 			}
-			if err := managed.AddManagedPaths(i.projectDir, relPath, k, addedPaths(before[k], merged[k])); err != nil {
+			// A rule that the settings declare too has to outlive their wish for it.
+			others, err := managed.WithoutSettings(i.projectDir, relPath, k, before[k])
+			if err != nil {
+				return fmt.Errorf("read what the settings set: %w", err)
+			}
+			own := append(addedPaths(before[k], merged[k]), overlayPathsIn(v, merged[k])...)
+			paths := slices.DeleteFunc(addedPaths(others, merged[k]), func(p []string) bool {
+				return !slices.ContainsFunc(own, func(q []string) bool { return slices.Equal(p, q) })
+			})
+			if err := managed.AddManagedPaths(i.projectDir, relPath, k, paths); err != nil {
 				return fmt.Errorf("write permissions managed paths sidecar: %w", err)
 			}
 		}
@@ -213,6 +274,15 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 	}
 
 	if !hasPermissionsMarker(existing) {
+		if why := noRoom(existing, adapter.ID()); why != "" {
+			return []domain.VerifyResult{{
+				Check:     "permissions-overlay-present",
+				Passed:    true,
+				Severity:  domain.SeverityWarning,
+				Component: string(domain.ComponentPermissions),
+				Message:   leftAsIs(targetPath, why),
+			}}, nil
+		}
 		return []domain.VerifyResult{
 			{
 				Check:     "permissions-overlay-present",
@@ -283,7 +353,8 @@ func (i *Installer) RenderContent(action domain.PlannedAction) ([]byte, error) {
 }
 
 // merge returns the settings file as read (before), with the overlay merged in, and that result
-// rendered. before spells out OpenCode's single-word permissions; merged is nil without an overlay.
+// rendered. before spells out OpenCode's single-word permissions; merged is nil when there is no
+// overlay or no room for it.
 func (i *Installer) merge(action domain.PlannedAction) (before, merged map[string]any, content []byte, err error) {
 	before, err = fileutil.ReadJSONFile(action.TargetPath)
 	if err != nil {
@@ -295,7 +366,7 @@ func (i *Installer) merge(action domain.PlannedAction) (before, merged map[strin
 	}
 
 	overlay := overlayForAgent(action.Agent)
-	if overlay == nil {
+	if overlay == nil || noRoom(before, action.Agent) != "" {
 		return before, nil, nil, nil
 	}
 
@@ -507,18 +578,19 @@ func mergeClaudePermissions(existing interface{}, overlay interface{}) interface
 	}
 
 	for key, overlayVal := range overlayMap {
-		overlaySlice, isSlice := toStringSlice(overlayVal)
+		rules, isSlice := overlayVal.([]interface{})
 		if !isSlice {
 			result[key] = overlayVal
 			continue
 		}
-		existingSlice, _ := toStringSlice(result[key])
-		merged := appendMissing(existingSlice, overlaySlice)
-		out := make([]interface{}, len(merged))
-		for i, s := range merged {
-			out[i] = s
+		existing, _ := result[key].([]interface{})
+		merged := slices.Clone(existing)
+		for _, rule := range rules {
+			if !slices.ContainsFunc(merged, func(e any) bool { return reflect.DeepEqual(e, rule) }) {
+				merged = append(merged, rule)
+			}
 		}
-		result[key] = out
+		result[key] = merged
 	}
 	return result
 }
@@ -687,42 +759,6 @@ func mergeMissing(existing, overlay interface{}) interface{} {
 	}
 	for k, v := range existingMap {
 		result[k] = v
-	}
-	return result
-}
-
-// toStringSlice converts an interface{} to []string, handling []interface{}.
-func toStringSlice(v interface{}) ([]string, bool) {
-	switch val := v.(type) {
-	case []string:
-		return val, true
-	case []interface{}:
-		out := make([]string, 0, len(val))
-		for _, item := range val {
-			s, ok := item.(string)
-			if !ok {
-				return nil, false
-			}
-			out = append(out, s)
-		}
-		return out, true
-	}
-	return nil, false
-}
-
-// appendMissing appends entries from src to dst that are not already present.
-func appendMissing(dst, src []string) []string {
-	set := make(map[string]bool, len(dst))
-	for _, s := range dst {
-		set[s] = true
-	}
-	result := make([]string, len(dst), len(dst)+len(src))
-	copy(result, dst)
-	for _, s := range src {
-		if !set[s] {
-			result = append(result, s)
-			set[s] = true
-		}
 	}
 	return result
 }

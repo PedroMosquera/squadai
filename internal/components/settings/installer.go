@@ -3,10 +3,14 @@ package settings
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
+	"strings"
 
+	"github.com/PedroMosquera/squadai/internal/adapters/claude"
+	"github.com/PedroMosquera/squadai/internal/components/hooks"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
@@ -64,70 +68,41 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	// Capture project dir so Apply can write to the centralized sidecar.
 	i.projectDir = projectDir
 
-	agentID := string(adapter.ID())
-	settings, ok := i.adapterSettings[agentID]
-	if !ok || len(settings) == 0 {
-		return nil, nil
-	}
-
 	targetPath := adapter.ProjectConfigFile(projectDir)
 	if targetPath == "" {
 		return nil, nil
 	}
-
-	actionID := fmt.Sprintf("%s-settings", agentID)
-
-	existing, err := fileutil.ReadJSONFile(targetPath)
+	m, err := i.merge(adapter.ID(), projectDir, targetPath, domain.ApplyPolicy{})
 	if err != nil {
-		return nil, fmt.Errorf("read settings file: %w", err)
+		return nil, err
+	}
+	if m.nothingToSay() {
+		return nil, nil
 	}
 
-	if existing == nil {
-		return []domain.PlannedAction{
-			{
-				ID:          actionID,
-				Agent:       adapter.ID(),
-				Component:   domain.ComponentSettings,
-				Action:      domain.ActionCreate,
-				TargetPath:  targetPath,
-				Description: "create settings file with managed keys",
-			},
-		}, nil
+	action := domain.PlannedAction{
+		ID:          fmt.Sprintf("%s-settings", adapter.ID()),
+		Agent:       adapter.ID(),
+		Component:   domain.ComponentSettings,
+		Action:      domain.ActionUpdate,
+		TargetPath:  targetPath,
+		Description: "update managed settings keys",
 	}
-
-	// Check if managed keys are all up to date.
-	// For OpenCode, also check that $schema is present.
-	allExpected := settings
-	if agentID == string(domain.AgentOpenCode) {
-		allExpected = make(map[string]interface{}, len(settings)+1)
-		for k, v := range settings {
-			allExpected[k] = v
+	switch {
+	case m.current():
+		action.Action, action.Description = domain.ActionSkip, "settings file already up to date"
+	case m.existing == nil:
+		action.Action, action.Description = domain.ActionCreate, "create settings file with managed keys"
+	}
+	actions := []domain.PlannedAction{action}
+	for id, note := range map[string]string{"kept": m.keptNote(targetPath), "unsure": m.unsureNote(targetPath)} {
+		if note != "" {
+			action.ID, action.Action, action.Mode, action.Description = fmt.Sprintf("%s-settings-%s", adapter.ID(), id), domain.ActionSkip, domain.ModeKeptForUser, note
+			actions = append(actions, action)
 		}
-		allExpected["$schema"] = "https://opencode.ai/config.json"
 	}
-	if managedKeysMatch(existing, allExpected) {
-		return []domain.PlannedAction{
-			{
-				ID:          actionID,
-				Agent:       adapter.ID(),
-				Component:   domain.ComponentSettings,
-				Action:      domain.ActionSkip,
-				TargetPath:  targetPath,
-				Description: "settings file already up to date",
-			},
-		}, nil
-	}
-
-	return []domain.PlannedAction{
-		{
-			ID:          actionID,
-			Agent:       adapter.ID(),
-			Component:   domain.ComponentSettings,
-			Action:      domain.ActionUpdate,
-			TargetPath:  targetPath,
-			Description: "update managed settings keys",
-		},
-	}, nil
+	slices.SortFunc(actions, func(a, b domain.PlannedAction) int { return strings.Compare(a.ID, b.ID) })
+	return actions, nil
 }
 
 // Apply executes a single planned action. It merges the adapter's managed
@@ -139,93 +114,180 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 		return nil
 	}
 
-	agentID := string(action.Agent)
-	settings := i.adapterSettings[agentID]
-	if len(settings) == 0 {
-		return nil
-	}
-
-	incoming := make(map[string]any, len(settings)+1)
-	incomingKeys := make([]string, 0, len(settings)+1)
-	for key, val := range settings {
-		incoming[key] = val
-		incomingKeys = append(incomingKeys, key)
-	}
-	if agentID == string(domain.AgentOpenCode) {
-		incoming["$schema"] = "https://opencode.ai/config.json"
-		incomingKeys = append(incomingKeys, "$schema")
-	}
-
-	dir := filepath.Dir(action.TargetPath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return fmt.Errorf("create settings dir: %w", err)
-	}
-
-	relPath := action.TargetPath
-	if i.projectDir != "" {
-		if rel, relErr := filepath.Rel(i.projectDir, action.TargetPath); relErr == nil {
-			relPath = rel
-		}
-	}
-
-	var existingManaged []string
-	if i.projectDir != "" {
-		keys, err := managed.ReadManagedKeys(i.projectDir, relPath)
-		if err != nil {
-			return fmt.Errorf("read managed keys sidecar: %w", err)
-		}
-		existingManaged = keys
-	}
-
-	overrides := i.policy.EffectiveOverrides(action.TargetPath, incomingKeys)
-
-	res, err := fileutil.MergeAndWriteJSON(action.TargetPath, incoming, existingManaged, overrides, 0644)
+	m, err := i.merge(action.Agent, i.projectDir, action.TargetPath, i.policy)
 	if err != nil {
-		return fmt.Errorf("merge and write settings: %w", err)
+		return err
 	}
-	if len(res.Conflicts) > 0 && i.policy.KeepUserValues {
-		for _, c := range res.Conflicts {
-			delete(incoming, c.Key)
-		}
-		res, err = fileutil.MergeAndWriteJSON(action.TargetPath, incoming, existingManaged, overrides, 0644)
-		if err != nil {
-			return fmt.Errorf("merge and write settings: %w", err)
-		}
-	}
-	if len(res.Conflicts) > 0 {
+	if len(m.conflicts) > 0 && !i.policy.KeepUserValues {
 		return &domain.ConflictError{
 			TargetPath: action.TargetPath,
-			Conflicts:  conflictsToDomain(res.Conflicts),
+			Conflicts:  conflictsToDomain(m.conflicts),
 		}
 	}
 
-	if i.projectDir != "" {
-		finalManaged := unionKeys(existingManaged, res.NewlyManaged)
-		if err := managed.WriteManagedKeys(i.projectDir, relPath, finalManaged); err != nil {
+	data, err := fileutil.MarshalForFile(action.TargetPath, m.doc)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(action.TargetPath), 0755); err != nil {
+		return fmt.Errorf("create settings dir: %w", err)
+	}
+	if _, err := fileutil.WriteAtomic(action.TargetPath, data, 0644); err != nil {
+		return fmt.Errorf("write settings: %w", err)
+	}
+	if i.projectDir == "" {
+		return nil
+	}
+	if len(m.claimed) > 0 {
+		if err := managed.ClaimKeys(i.projectDir, action.TargetPath, m.claimed); err != nil {
 			return fmt.Errorf("write managed keys sidecar: %w", err)
 		}
 	}
+	return i.recordParts(action.TargetPath, m)
+}
 
+// RecordSkipped implements domain.SkipRecorder. The file can be right while the
+// record, made by an older version, says less than this one needs.
+func (i *Installer) RecordSkipped(action domain.PlannedAction) error {
+	if action.Mode != "" || i.projectDir == "" {
+		return nil
+	}
+	m, err := i.merge(action.Agent, i.projectDir, action.TargetPath, domain.ApplyPolicy{})
+	if err != nil {
+		return err
+	}
+	return i.recordParts(action.TargetPath, m)
+}
+
+func (i *Installer) recordParts(path string, m merge) error {
+	if err := managed.RecordSettings(i.projectDir, path, m.parts); err != nil {
+		return fmt.Errorf("record settings: %w", err)
+	}
 	return nil
 }
 
-// unionKeys returns the sorted, deduped union of two string slices. Used to
-// maintain the sidecar's managed-keys set across merges — keys SquadAI
-// previously claimed must be retained even if this merge didn't touch them.
-func unionKeys(a, b []string) []string {
-	set := make(map[string]bool, len(a)+len(b))
-	for _, k := range a {
-		set[k] = true
+const keptSuffix = "-settings-kept"
+
+// WithConsent returns actions for a user who agreed to have every value of
+// theirs replaced that stands where the setup wants another.
+func WithConsent(actions []domain.PlannedAction) []domain.PlannedAction {
+	out := make([]domain.PlannedAction, 0, len(actions))
+	for _, a := range actions {
+		if a.Component != domain.ComponentSettings || !strings.HasSuffix(a.ID, keptSuffix) {
+			out = append(out, a)
+			continue
+		}
+		main := slices.IndexFunc(out, func(b domain.PlannedAction) bool { return b.ID+"-kept" == a.ID })
+		if main >= 0 && out[main].Action == domain.ActionSkip {
+			out[main].Action, out[main].Description = domain.ActionUpdate, "update managed settings keys"
+		}
 	}
-	for _, k := range b {
-		set[k] = true
-	}
-	out := make([]string, 0, len(set))
-	for k := range set {
-		out = append(out, k)
-	}
-	sort.Strings(out)
 	return out
+}
+
+// partKeys are the keys that the settings share with other components and with
+// the user, so that they own single parts of them.
+func partKeys(agent domain.AgentID) []string {
+	if agent != domain.AgentClaudeCode {
+		return nil
+	}
+	return []string{"env", "hooks", "permissions"}
+}
+
+type merge struct {
+	existing, doc map[string]any
+	declared      bool
+	conflicts     []fileutil.MergeConflict
+	claimed       []string // keys written as a whole
+	parts         managed.SettingsMerge
+}
+
+func (m merge) nothingToSay() bool { return !m.declared && len(m.parts.Values) == 0 }
+
+// current reports whether the file holds what the setup asks for. A conflict is
+// a value that is not what the setup asks for.
+func (m merge) current() bool {
+	return len(m.conflicts) == 0 && len(m.existing) == len(m.doc) && managedKeysMatch(m.existing, m.doc)
+}
+
+func (m merge) keptNote(path string) string {
+	if len(m.parts.Kept) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s keeps your own %s, so SquadAI left its own out", path, listed(m.parts.Kept))
+}
+
+func (m merge) unsureNote(path string) string {
+	if len(m.parts.Unsure) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s keeps %s: the setup does not ask for it, but SquadAI cannot tell whether it is yours", path, listed(m.parts.Unsure))
+}
+
+func listed(names []string) string {
+	const most = 5
+	if more := len(names) - most; more > 0 {
+		return fmt.Sprintf("%s and %d more", strings.Join(names[:most], ", "), more)
+	}
+	if last := len(names) - 1; last > 0 {
+		return strings.Join(names[:last], ", ") + " and " + names[last]
+	}
+	return names[0]
+}
+
+// merge reads the file at path and works out what the settings for agent make
+// of it.
+func (i *Installer) merge(agent domain.AgentID, projectDir, path string, policy domain.ApplyPolicy) (merge, error) {
+	existing, err := fileutil.ReadJSONFile(path)
+	if err != nil {
+		return merge{}, fmt.Errorf("read settings file: %w", err)
+	}
+	whole, owned, err := i.incoming(agent, projectDir, path, existing)
+	if err != nil {
+		return merge{}, err
+	}
+	overrides := policy.EffectiveOverrides(path, slices.Concat(slices.Collect(maps.Keys(whole)), partKeys(agent)))
+	doc, conflicts, claimed, err := fileutil.MergeJSON(existing, whole, owned, overrides)
+	if err != nil {
+		return merge{}, err
+	}
+	if doc == nil {
+		doc = make(map[string]any)
+	}
+	m := merge{existing: existing, doc: doc, declared: len(i.adapterSettings[string(agent)]) > 0, conflicts: conflicts, claimed: claimed}
+	m.parts, err = managed.MergeSettings(projectDir, path, partKeys(agent), i.adapterSettings[string(agent)], existing, managed.SettingsOptions{
+		Overwrite: overrides,
+		Elsewhere: func(text string) bool { return text == claude.AgentTeamsEnvVar || hooks.MentionsOwned([]byte(text)) },
+	})
+	if err != nil {
+		return merge{}, fmt.Errorf("read what the settings set: %w", err)
+	}
+	for key, value := range m.parts.Values {
+		if value == nil {
+			delete(m.doc, key)
+		} else {
+			m.doc[key] = value
+		}
+	}
+	return m, nil
+}
+
+// incoming returns the top-level keys to write as a whole for agent, and those
+// of them that SquadAI may replace in the file at path.
+func (i *Installer) incoming(agent domain.AgentID, projectDir, path string, existing map[string]any) (keys map[string]any, owned []string, err error) {
+	keys = maps.Clone(i.adapterSettings[string(agent)])
+	maps.DeleteFunc(keys, func(key string, _ any) bool { return slices.Contains(partKeys(agent), key) })
+	if agent == domain.AgentOpenCode && len(keys) > 0 {
+		keys["$schema"] = "https://opencode.ai/config.json"
+	}
+	if projectDir == "" {
+		return keys, nil, nil
+	}
+	keys, owned, err = managed.ShareKeys(projectDir, path, keys, existing)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read managed keys sidecar: %w", err)
+	}
+	return keys, owned, nil
 }
 
 // conflictsToDomain adapts fileutil merge conflicts into domain.Conflict.
@@ -261,9 +323,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 		return nil, nil
 	}
 
-	agentID := string(adapter.ID())
-	settings, ok := i.adapterSettings[agentID]
-	if !ok || len(settings) == 0 {
+	if len(i.adapterSettings[string(adapter.ID())]) == 0 {
 		return nil, nil
 	}
 
@@ -272,33 +332,16 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 		return nil, nil
 	}
 
-	var results []domain.VerifyResult
-
-	existing, err := fileutil.ReadJSONFile(targetPath)
-	if err != nil || existing == nil {
-		results = append(results, domain.VerifyResult{
+	m, err := i.merge(adapter.ID(), projectDir, targetPath, domain.ApplyPolicy{})
+	if err != nil || m.existing == nil {
+		return []domain.VerifyResult{{
 			Check:   "settings-file-exists",
 			Passed:  false,
 			Message: fmt.Sprintf("settings file not found: %s", targetPath),
-		})
-		return results, nil
+		}}, nil
 	}
-	results = append(results, domain.VerifyResult{
-		Check:  "settings-file-exists",
-		Passed: true,
-	})
-
-	// Check managed keys match expected values.
-	// For OpenCode, also verify $schema is present.
-	allExpected := settings
-	if agentID == string(domain.AgentOpenCode) {
-		allExpected = make(map[string]interface{}, len(settings)+1)
-		for k, v := range settings {
-			allExpected[k] = v
-		}
-		allExpected["$schema"] = "https://opencode.ai/config.json"
-	}
-	if managedKeysMatch(existing, allExpected) {
+	results := []domain.VerifyResult{{Check: "settings-file-exists", Passed: true}}
+	if m.current() {
 		results = append(results, domain.VerifyResult{
 			Check:  "settings-keys-current",
 			Passed: true,
@@ -310,42 +353,29 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 			Message: "managed settings keys do not match expected values",
 		})
 	}
-
+	if note := m.keptNote(targetPath); note != "" {
+		results = append(results, domain.VerifyResult{
+			Check:     "settings-keys-kept",
+			Passed:    true,
+			Severity:  domain.SeverityWarning,
+			Component: string(domain.ComponentSettings),
+			Message:   note,
+		})
+	}
 	return results, nil
 }
 
 // RenderContent returns the content that Apply would write for the given action,
 // without performing the write. Used by the diff renderer.
 func (i *Installer) RenderContent(action domain.PlannedAction) ([]byte, error) {
-	agentID := string(action.Agent)
-	settings := i.adapterSettings[agentID]
-	if len(settings) == 0 {
-		return nil, nil
+	m, err := i.merge(action.Agent, i.projectDir, action.TargetPath, domain.ApplyPolicy{})
+	if err != nil || !m.declared && m.current() {
+		return nil, err
 	}
-
-	existing, err := fileutil.ReadJSONFile(action.TargetPath)
-	if err != nil {
-		return nil, fmt.Errorf("read target: %w", err)
+	for _, c := range m.conflicts {
+		m.doc[c.Key] = c.IncomingValue
 	}
-	if existing == nil {
-		existing = make(map[string]interface{})
-	}
-
-	managedKeys := make([]string, 0, len(settings)+1)
-	for key, val := range settings {
-		existing[key] = val
-		managedKeys = append(managedKeys, key)
-	}
-
-	// Inject $schema for OpenCode configs.
-	if agentID == string(domain.AgentOpenCode) {
-		existing["$schema"] = "https://opencode.ai/config.json"
-		managedKeys = append(managedKeys, "$schema")
-	}
-
-	sort.Strings(managedKeys)
-
-	return fileutil.MarshalForFile(action.TargetPath, existing)
+	return fileutil.MarshalForFile(action.TargetPath, m.doc)
 }
 
 // managedKeysMatch checks whether all managed settings keys in the document

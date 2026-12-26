@@ -16,6 +16,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/components/legacyinstructions"
 	"github.com/PedroMosquera/squadai/internal/components/mcp"
 	"github.com/PedroMosquera/squadai/internal/components/plugins"
+	"github.com/PedroMosquera/squadai/internal/components/settings"
 	"github.com/PedroMosquera/squadai/internal/config"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
@@ -331,6 +332,9 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			applyPolicy.KeepUserValues = true
 		}
 	}
+	if applyPolicy.OverwriteAll {
+		actions = settings.WithConsent(actions)
+	}
 	if plan.fit != nil {
 		if err := budget.Persist(projectDir, plan.fit); err != nil {
 			fmt.Fprintf(warnings, "warning: could not persist budget: %v\n", err)
@@ -473,6 +477,11 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	if note := keptNote(report); note != "" {
 		fmt.Fprintln(stdout, note)
 	}
+	for _, s := range report.Steps {
+		if s.Action.Mode == domain.ModeKeptForUser && s.Action.Component != domain.ComponentCleanup {
+			fmt.Fprintln(stdout, "Note: "+s.Action.Description+".")
+		}
+	}
 	if note := agentsMDMigrationNote(report); note != "" {
 		fmt.Fprintln(stdout, note)
 	}
@@ -507,7 +516,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 func keptNote(report *domain.ApplyReport) string {
 	var files []string
 	for _, s := range report.Steps {
-		if s.Action.Mode == domain.ModeKeptForUser {
+		if s.Action.Mode == domain.ModeKeptForUser && s.Action.Component == domain.ComponentCleanup {
 			files = append(files, "\n  "+s.Action.Description)
 		}
 	}
