@@ -173,7 +173,7 @@ func RegisterLegacyOwnership(key, marker string, owned func(current any) [][]str
 // returns for a key, or the whole key when it is on record alone. This is the single place that interprets the sidecar for removal.
 // Output matches MergeAndWriteJSON's format and keeps the key order of data.
 func stripOwnedJSON(data []byte, entry managedFileEntry) (out []byte, found, empty bool) {
-	obj, err := fileutil.DecodeJSONObject(data)
+	obj, _ := fileutil.DecodeJSONObject(data)
 	if obj == nil {
 		return data, false, false
 	}
@@ -217,7 +217,7 @@ func stripOwnedJSON(data []byte, entry managedFileEntry) (out []byte, found, emp
 	if !found {
 		return data, false, false
 	}
-	out, err = fileutil.ReadKeyOrder(data).Marshal(obj)
+	out, err := fileutil.ReadKeyOrder(data).Marshal(obj)
 	if err != nil {
 		return data, false, false
 	}
