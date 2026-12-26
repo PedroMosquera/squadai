@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/PedroMosquera/squadai/internal/assets"
 	"github.com/PedroMosquera/squadai/internal/config"
@@ -323,6 +324,9 @@ func RunInit(args []string, stdout io.Writer) error {
 	if proj == nil {
 		proj = buildSmartProjectConfig(meta, selectedAdapters, meth, mcpSelections, pluginSelections, modelTier)
 		withFlags(proj)
+		if !jsonOut {
+			proj.MCP = DefaultMCPServers()
+		}
 	}
 
 	// Create policy config if requested.
@@ -409,6 +413,12 @@ func RunInit(args []string, stdout io.Writer) error {
 		}
 	}
 
+	mcpIDs := make([]string, 0, len(proj.MCP))
+	for k := range proj.MCP {
+		mcpIDs = append(mcpIDs, k)
+	}
+	sort.Strings(mcpIDs)
+
 	if jsonOut {
 		// Build adapter ID list.
 		adapterIDs := make([]string, 0, len(selectedAdapters))
@@ -416,17 +426,11 @@ func RunInit(args []string, stdout io.Writer) error {
 			adapterIDs = append(adapterIDs, string(a.ID()))
 		}
 
-		// Build component/MCP/plugin state from the computed project config.
+		// Build component/plugin state from the computed project config.
 		componentMap := make(map[string]bool, len(proj.Components))
 		for k, v := range proj.Components {
 			componentMap[k] = v.Enabled
 		}
-
-		mcpIDs := make([]string, 0, len(proj.MCP))
-		for k := range proj.MCP {
-			mcpIDs = append(mcpIDs, k)
-		}
-		sort.Strings(mcpIDs)
 
 		pluginIDs := make([]string, 0, len(proj.Plugins))
 		for k := range proj.Plugins {
@@ -482,14 +486,15 @@ func RunInit(args []string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "  Methodology: %s — %s\n", meth, methodologyDescription(meth))
 		fmt.Fprintf(stdout, "  Team roles:  %s\n", strings.Join(roleNames, ", "))
 	}
-	mcpServers := DefaultMCPServers()
-	if len(mcpServers) > 0 {
-		mcpNames := make([]string, 0, len(mcpServers))
-		for name := range mcpServers {
-			mcpNames = append(mcpNames, name)
+	if len(mcpIDs) == 0 {
+		fmt.Fprintln(stdout, "  MCP servers: none")
+	} else {
+		for i, id := range mcpIDs {
+			if strings.ContainsFunc(id, func(r rune) bool { return !unicode.IsPrint(r) }) {
+				mcpIDs[i] = fmt.Sprintf("%q", id)
+			}
 		}
-		sort.Strings(mcpNames)
-		fmt.Fprintf(stdout, "  MCP servers: %s\n", strings.Join(mcpNames, ", "))
+		fmt.Fprintf(stdout, "  MCP servers: %s\n", strings.Join(mcpIDs, ", "))
 	}
 	fmt.Fprintln(stdout)
 	fmt.Fprintln(stdout, "Next steps:")

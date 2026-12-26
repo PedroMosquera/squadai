@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -478,29 +480,76 @@ func TestRunInit_MCPContext7EnabledByDefault(t *testing.T) {
 }
 
 func TestRunInit_MCPSummaryPrinted(t *testing.T) {
-	dir := t.TempDir()
-	// Create a go.mod so we get project metadata (triggers the summary block).
-	goMod := "module github.com/example/test\n\ngo 1.24\n"
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0644); err != nil {
-		t.Fatal(err)
-	}
-	orig, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chdir(orig) })
-	if err := os.Chdir(dir); err != nil {
-		t.Fatalf("chdir: %v", err)
-	}
+	const custom = `{"mcp":{"z-custom":{"enabled":true,"url":"private-value"},"a-disabled":{"enabled":false}}}`
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		saved string
+		want  []string
+	}{
+		{"none", []string{"--mcp=none"}, "", []string{}},
+		{"default", nil, "", []string{"context7", "github", "memory", "sentry", "sequential-thinking", "squadai"}},
+		{"one", []string{"--mcp=context7"}, "", []string{"context7"}},
+		{"force", []string{"--force", "--mcp=none"}, custom, []string{}},
+		{"merge", []string{"--merge", "--mcp=context7"}, custom, []string{"a-disabled", "context7", "z-custom"}},
+		{"control", []string{"--merge", "--mcp=none"}, `{"mcp":{"a\u202eb":{}}}`, []string{"a\u202eb"}},
+	} {
+		for _, mode := range []string{"human", "json"} {
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				path := config.ProjectConfigPath(setupInitDir(t))
+				if tc.saved != "" {
+					writeUserFile(t, path, tc.saved)
+				}
+				args := append([]string{"--methodology=tdd", "--without-memory"}, tc.args...)
+				if mode == "json" {
+					args = append(args, "--json")
+				}
+				var buf bytes.Buffer
+				if err := RunInit(args, &buf); err != nil {
+					t.Fatal(err)
+				}
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var project domain.ProjectConfig
+				if err := json.Unmarshal(data, &project); err != nil {
+					t.Fatal(err)
+				}
+				ids := slices.Sorted(maps.Keys(project.MCP))
+				if !slices.Equal(ids, tc.want) {
+					t.Fatalf("project MCP = %q, want %q", ids, tc.want)
+				}
+				if strings.Contains(buf.String(), "private-value") {
+					t.Error("output contains server definition")
+				}
+				if mode == "json" {
+					var result initResult
+					if err := json.Unmarshal(buf.Bytes(), &result); err != nil {
+						t.Fatal(err)
+					}
+					if result.MCPServers == nil || !slices.Equal(result.MCPServers, ids) {
+						t.Errorf("mcp_servers = %#v, want array %q", result.MCPServers, ids)
+					}
+					if result.Methodology != "tdd" || !result.Components["agents"] || len(result.SkillsWritten) == 0 {
+						t.Error("expected TDD methodology, agents and starter skills")
+					}
+					return
+				}
 
-	var buf bytes.Buffer
-	if err := RunInit([]string{"--methodology=tdd"}, &buf); err != nil {
-		t.Fatalf("RunInit error: %v", err)
-	}
-
-	out := buf.String()
-	if !strings.Contains(out, "MCP servers: context7") {
-		t.Errorf("output should contain 'MCP servers: context7', got:\n%s", out)
+				want := strings.Join(ids, ", ")
+				if len(ids) == 0 {
+					want = "none"
+				} else if tc.name == "control" {
+					want = `"a\u202eb"`
+				}
+				_, after, ok := strings.Cut(buf.String(), "\n  MCP servers: ")
+				got, _, _ := strings.Cut(after, "\n")
+				if !ok || got != want || strings.Count(buf.String(), "MCP servers:") != 1 {
+					t.Errorf("MCP summary = %q, want %q", got, want)
+				}
+			})
+		}
 	}
 }
 
