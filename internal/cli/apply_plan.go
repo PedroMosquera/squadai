@@ -192,6 +192,7 @@ func planApply(homeDir, projectDir string, opts applyOptions) (applyPlan, error)
 	if err != nil {
 		return applyPlan{}, err
 	}
+	base := *merged
 	applyProfileToConfig(merged, profileName, profile)
 
 	if opts.settle {
@@ -221,7 +222,12 @@ func planApply(homeDir, projectDir string, opts applyOptions) (applyPlan, error)
 	if err != nil {
 		return applyPlan{}, err
 	}
-	plan.actions = plan.fit.Actions
+	form := setupForm{merged: merged, planner: plan.planner, actions: plan.actions}
+	outdated, err := form.outdatedParts(plan.fit, &base, departure(plan), plan.adapters, homeDir, projectDir)
+	if err != nil {
+		return applyPlan{}, err
+	}
+	plan.actions = append(plan.fit.Actions, outdated...)
 	return plan, nil
 }
 

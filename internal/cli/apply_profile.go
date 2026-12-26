@@ -181,7 +181,11 @@ func plainForm(base *domain.MergedConfig, adapters []domain.Adapter, homeDir, pr
 	if err != nil {
 		return form, err
 	}
-	form.actions = fit.Actions
+	outdated, err := form.outdatedParts(fit, base, nil, adapters, homeDir, projectDir)
+	if err != nil {
+		return form, err
+	}
+	form.actions = append(fit.Actions, outdated...)
 	return form, nil
 }
 

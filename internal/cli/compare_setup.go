@@ -38,6 +38,14 @@ type limitedForm struct {
 // compareWithSetup plans the whole setup and settles each file that is exactly
 // what the default profile, or the one of the last apply, gives instead.
 func compareWithSetup(base *domain.MergedConfig, adapters []domain.Adapter, homeDir, projectDir string) (comparison, error) {
+	applied, err := managed.ReadApplied(projectDir)
+	if err != nil {
+		return comparison{}, err
+	}
+	return compareAfter(base, applied, adapters, homeDir, projectDir)
+}
+
+func compareAfter(base *domain.MergedConfig, applied *managed.AppliedSetup, adapters []domain.Adapter, homeDir, projectDir string) (comparison, error) {
 	full, err := planForm(base, "", adapters, homeDir, projectDir)
 	c := comparison{setupForm: full, followed: make(map[domain.ComponentID]string)}
 	if err != nil {
@@ -52,10 +60,6 @@ func compareWithSetup(base *domain.MergedConfig, adapters []domain.Adapter, home
 		}
 	}
 	c.differ = slices.DeleteFunc(serversNotAsSetUp(whole.actions), func(a domain.PlannedAction) bool { return !insideDir(projectDir, a.TargetPath) })
-	applied, err := managed.ReadApplied(projectDir)
-	if err != nil {
-		return c, err
-	}
 	if applied != nil && applied.Profile != "" {
 		if _, known := base.Context.Profiles[applied.Profile]; !known {
 			c.notes = append(c.notes, domain.VerifyResult{
@@ -103,6 +107,51 @@ func compareWithSetup(base *domain.MergedConfig, adapters []domain.Adapter, home
 		}
 	}
 	return c, nil
+}
+
+// outdatedParts returns the actions of f that fit leaves out although the file
+// has the part, and verify would not take it as it is: an older version wrote it.
+func (f setupForm) outdatedParts(fit *budget.FitResult, base *domain.MergedConfig, applied *managed.AppliedSetup, adapters []domain.Adapter, homeDir, projectDir string) ([]domain.PlannedAction, error) {
+	leftOut := make(map[domain.ComponentID]bool)
+	for _, d := range fit.Decisions {
+		leftOut[d.Component] = d.Mode == budget.ModeOmit
+	}
+	var parts []domain.PlannedAction
+	for _, a := range f.actions {
+		if leftOut[a.Component] && a.Action != domain.ActionSkip && !a.Stays() && !f.onlyAdds(a, homeDir, projectDir) {
+			parts = append(parts, a)
+		}
+	}
+	if len(parts) == 0 {
+		return nil, nil
+	}
+	c, err := compareAfter(base, applied, adapters, homeDir, projectDir)
+	if err != nil {
+		return nil, err
+	}
+	parts = slices.DeleteFunc(parts, func(a domain.PlannedAction) bool {
+		return !c.pending(func(b domain.PlannedAction) bool { return b.Component == a.Component && b.TargetPath == a.TargetPath })
+	})
+	return slices.DeleteFunc(slices.Clone(f.actions), func(a domain.PlannedAction) bool {
+		return a.Action == domain.ActionSkip || !slices.ContainsFunc(parts, func(b domain.PlannedAction) bool {
+			// Servers move from one file of a tool to the other.
+			return a.Component == b.Component && (a.TargetPath == b.TargetPath || a.Component == domain.ComponentMCP && a.Agent == b.Agent)
+		})
+	}), nil
+}
+
+func (f setupForm) onlyAdds(a domain.PlannedAction, homeDir, projectDir string) bool {
+	if a.Action == domain.ActionDelete {
+		return false
+	}
+	old, full, err := f.planner.RenderAction(a, homeDir, projectDir)
+	if err != nil || len(old) == 0 {
+		return true
+	}
+	if strings.EqualFold(filepath.Ext(a.TargetPath), ".json") {
+		return lacksOnlyEntries(old, full, false)
+	}
+	return lacksOnlySections(string(old), string(full))
 }
 
 // limitForm plans for every tool of the setup: the more tools, the more a

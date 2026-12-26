@@ -468,3 +468,18 @@ func TestTokenCap_NeverLeavesOutProtection(t *testing.T) {
 		})
 	}
 }
+
+func TestDefaultProfile_AfterAnOlderVersion_VerifyPasses(t *testing.T) {
+	for _, version := range olderProjects {
+		for _, name := range limitingProfiles {
+			t.Run(version+" "+name, func(t *testing.T) {
+				project := projectFrom(t, version)
+				newMachineWithEveryTool(t)
+				t.Chdir(project)
+				editProject(t, project, setDefaultProfileOf(name))
+				applyProject(t)
+				passesEveryVerify(t)
+			})
+		}
+	}
+}
