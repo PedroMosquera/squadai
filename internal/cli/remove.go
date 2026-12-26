@@ -301,6 +301,7 @@ func RunRemove(args []string, stdout io.Writer) error {
 		deleted := slices.Clone(result.Deleted)
 		result.Deleted = append(result.Deleted, setup...)
 		result.Deleted = append(result.Deleted, dryRunEmptyManagedDirs(projectDir, deleted)...)
+		stay = append(stay, removeGitHooks(projectDir, true, &result)...)
 
 		if jsonOut {
 			return printRemoveJSON(stdout, result)
@@ -366,6 +367,7 @@ func RunRemove(args []string, stdout io.Writer) error {
 		_ = os.Remove(filepath.Join(projectDir, ".squadai"))
 	}
 	result.Deleted = slices.Concat(result.Deleted, setup, removedDirs)
+	stay = append(stay, removeGitHooks(projectDir, false, &result)...)
 
 	notes := stdout
 	if jsonOut {

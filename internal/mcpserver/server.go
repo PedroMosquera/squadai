@@ -317,7 +317,7 @@ func buildToolDefs() []toolDef {
 		},
 		{
 			Name:        "install_hooks",
-			Description: "Install a Git pre-commit hook that runs 'squadai verify --strict'.",
+			Description: "Install Git hooks: pre-commit refuses a commit when managed project files are out of date, post-merge and post-checkout tell when .squadai changed.",
 			InputSchema: schema(nil, map[string]any{
 				"json": boolProp("Return result as JSON"),
 			}),

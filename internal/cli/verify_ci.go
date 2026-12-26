@@ -36,32 +36,17 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 	}
 	defer os.RemoveAll(bareHome)
 
-	base, err := loadAndMerge(bareHome, projectDir)
-	if err != nil {
-		return err
-	}
-
 	// Every adapter goes to the planner: enabled ones are planned, and disabled
 	// ones still get their stale squadai content flagged for cleanup.
-	files, err := compareWithSetup(base, allAdapters(), bareHome, projectDir)
+	files, err := planCheckout(bareHome, projectDir, allAdapters())
 	if err != nil {
 		return err
 	}
-	merged, p := files.merged, files.planner
-
-	pending, inSync := projectPending(files.actions, projectDir)
-	ignored := gitIgnored(projectDir, pending)
+	p, merged, drifted, skipped, inSync := files.planner, files.merged, files.drifted, files.skipped, files.inSync
 
 	report := &domain.VerifyReport{AllPass: true}
-	var drifted []domain.PlannedAction
-	var skipped []string
-	for _, a := range pending {
+	for _, a := range drifted {
 		rel := filepath.ToSlash(relPath(projectDir, a.TargetPath))
-		if ignored[rel] {
-			skipped = append(skipped, rel)
-			continue
-		}
-		drifted = append(drifted, a)
 		report.AllPass = false
 		report.Results = append(report.Results, domain.VerifyResult{
 			Check:     ciCheckName(a.Action),
@@ -78,7 +63,7 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 			left = append(left, a)
 		}
 	}
-	ignored = gitIgnored(projectDir, slices.Concat(left, files.differ))
+	ignored := gitIgnored(projectDir, slices.Concat(left, files.differ))
 	userParts := managed.LeftAsIsResults(projectDir, left, true)
 	for _, a := range files.differ {
 		path := filepath.ToSlash(relPath(projectDir, a.TargetPath))
@@ -234,29 +219,61 @@ func userFiles(actions []domain.PlannedAction, projectDir string) []string {
 	return kept
 }
 
-// projectPending returns the non-skip actions that target files inside
-// projectDir, one per file, and how many project files are already in sync.
-// Several components and adapters can plan the same file (AGENTS.md is shared
-// by OpenCode, Pi and Codex), so the file is reported once.
+// checkoutPlan is what apply would do to the files of a checkout.
+type checkoutPlan struct {
+	comparison
+	drifted []domain.PlannedAction
+	skipped []string // files git ignores
+	inSync  int
+}
+
+// planCheckout plans adapters against the empty home bareHome, and keeps only
+// files inside projectDir that a commit could contain.
+func planCheckout(bareHome, projectDir string, adapters []domain.Adapter) (*checkoutPlan, error) {
+	base, err := loadAndMerge(bareHome, projectDir)
+	if err != nil {
+		return nil, err
+	}
+	files, err := compareWithSetup(base, adapters, bareHome, projectDir)
+	if err != nil {
+		return nil, err
+	}
+	plan := &checkoutPlan{comparison: files}
+	pending, inSync := projectPending(files.actions, projectDir)
+	plan.inSync = inSync
+	ignored := gitIgnored(projectDir, pending)
+	for _, a := range pending {
+		if rel := filepath.ToSlash(relPath(projectDir, a.TargetPath)); ignored[rel] {
+			plan.skipped = append(plan.skipped, rel)
+		} else {
+			plan.drifted = append(plan.drifted, a)
+		}
+	}
+	return plan, nil
+}
+
+// projectPending returns one pending action per file in projectDir, and how many
+// files are in sync. The banner only stands for a file when nothing else differs.
 func projectPending(actions []domain.PlannedAction, projectDir string) ([]domain.PlannedAction, int) {
-	seen := make(map[string]bool)
-	pendingPaths := make(map[string]bool)
+	at := make(map[string]int)
 	var pending []domain.PlannedAction
 	for _, a := range actions {
 		if a.TargetPath == "" || !insideDir(projectDir, a.TargetPath) || a.Action == domain.ActionSkip {
 			continue
 		}
-		pendingPaths[a.TargetPath] = true
-		if seen[a.TargetPath] {
-			continue
+		if i, ok := at[a.TargetPath]; !ok {
+			at[a.TargetPath] = len(pending)
+			pending = append(pending, a)
+		} else if pending[i].Component == domain.ComponentBrand {
+			pending[i] = a
 		}
-		seen[a.TargetPath] = true
-		pending = append(pending, a)
 	}
 	inSync := make(map[string]bool)
 	for _, a := range actions {
-		if a.Action == domain.ActionSkip && !a.Stays() && a.TargetPath != "" && insideDir(projectDir, a.TargetPath) && !pendingPaths[a.TargetPath] {
-			inSync[a.TargetPath] = true
+		if a.Action == domain.ActionSkip && !a.Stays() && a.TargetPath != "" && insideDir(projectDir, a.TargetPath) {
+			if _, ok := at[a.TargetPath]; !ok {
+				inSync[a.TargetPath] = true
+			}
 		}
 	}
 	return pending, len(inSync)

@@ -3,7 +3,9 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -41,42 +43,6 @@ func TestRunPlan_HelpText(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestRunInstallHooks_PostApplyHooksUseSupportedFlags(t *testing.T) {
-	dir := t.TempDir()
-	hooksDir := filepath.Join(dir, ".git", "hooks")
-	if err := os.MkdirAll(hooksDir, 0755); err != nil {
-		t.Fatalf("mkdir hooks: %v", err)
-	}
-
-	orig, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chdir(orig) })
-	if err := os.Chdir(dir); err != nil {
-		t.Fatalf("chdir: %v", err)
-	}
-
-	var buf bytes.Buffer
-	if err := RunInstallHooks(nil, &buf); err != nil {
-		t.Fatalf("RunInstallHooks: %v", err)
-	}
-
-	for _, hook := range []string{"post-merge", "post-checkout"} {
-		data, err := os.ReadFile(filepath.Join(hooksDir, hook))
-		if err != nil {
-			t.Fatalf("read %s: %v", hook, err)
-		}
-		body := string(data)
-		if strings.Contains(body, "--quiet") {
-			t.Fatalf("%s hook should not use unsupported --quiet flag:\n%s", hook, body)
-		}
-		if !strings.Contains(body, "squadai apply --no-review --json >/dev/null") {
-			t.Fatalf("%s hook should use supported non-interactive apply flags, got:\n%s", hook, body)
-		}
 	}
 }
 
@@ -2455,64 +2421,14 @@ func TestRunApply_HelpText_IncludesModelFlag(t *testing.T) {
 	}
 }
 
-// ─── hooksInstalled helper ────────────────────────────────────────────────────
-
-func TestHooksInstalled_NonePresent(t *testing.T) {
-	dir := t.TempDir()
-	hooksDir := filepath.Join(dir, ".git", "hooks")
-	if err := os.MkdirAll(hooksDir, 0755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	if hooksInstalled(dir) {
-		t.Error("expected hooksInstalled=false when no hook files exist")
-	}
-}
-
-func TestHooksInstalled_AllPresent(t *testing.T) {
-	dir := t.TempDir()
-	hooksDir := filepath.Join(dir, ".git", "hooks")
-	if err := os.MkdirAll(hooksDir, 0755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	// Write hook files with the squadai markers.
-	if err := os.WriteFile(filepath.Join(hooksDir, "pre-commit"), []byte("#!/bin/sh\nsquadai verify --strict\n"), 0755); err != nil {
-		t.Fatalf("write pre-commit: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(hooksDir, "post-merge"), []byte("#!/bin/sh\n# squadai: post-merge\necho hi\n"), 0755); err != nil {
-		t.Fatalf("write post-merge: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(hooksDir, "post-checkout"), []byte("#!/bin/sh\n# squadai: post-checkout\necho hi\n"), 0755); err != nil {
-		t.Fatalf("write post-checkout: %v", err)
-	}
-	if !hooksInstalled(dir) {
-		t.Error("expected hooksInstalled=true when all three hook files contain squadai markers")
-	}
-}
-
-func TestHooksInstalled_PartialInstall(t *testing.T) {
-	dir := t.TempDir()
-	hooksDir := filepath.Join(dir, ".git", "hooks")
-	if err := os.MkdirAll(hooksDir, 0755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	// Only pre-commit installed.
-	if err := os.WriteFile(filepath.Join(hooksDir, "pre-commit"), []byte("#!/bin/sh\nsquadai verify --strict\n"), 0755); err != nil {
-		t.Fatalf("write pre-commit: %v", err)
-	}
-	if hooksInstalled(dir) {
-		t.Error("expected hooksInstalled=false when only one of three hooks is present")
-	}
-}
-
-func TestHooksInstalled_NoGitDir(t *testing.T) {
-	dir := t.TempDir()
-	// No .git directory at all.
-	if hooksInstalled(dir) {
-		t.Error("expected hooksInstalled=false when no .git directory exists")
-	}
-}
-
 // ─── Post-apply nudge ─────────────────────────────────────────────────────────
+
+func initGitRepo(t *testing.T, dir string) {
+	t.Helper()
+	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+}
 
 func TestRunApply_NudgeShown_WhenHooksNotInstalled(t *testing.T) {
 	home := t.TempDir()
@@ -2527,15 +2443,12 @@ func TestRunApply_NudgeShown_WhenHooksNotInstalled(t *testing.T) {
 		t.Fatalf("chdir: %v", err)
 	}
 
-	// Create .git/hooks dir but do NOT install squadai hooks.
-	if err := os.MkdirAll(filepath.Join(dir, ".git", "hooks"), 0755); err != nil {
-		t.Fatalf("mkdir hooks: %v", err)
-	}
+	initGitRepo(t, dir)
 
 	var buf bytes.Buffer
 	_ = RunApply([]string{"--force"}, &buf)
 	out := buf.String()
-	const wantNudge = "Tip: run 'squadai install-hooks' to auto-verify on commit and re-apply on merge/checkout."
+	const wantNudge = "Tip: run 'squadai install-hooks'"
 	if !strings.Contains(out, wantNudge) {
 		t.Errorf("apply output should contain nudge when hooks not installed, got:\n%s", out)
 	}
@@ -2554,19 +2467,9 @@ func TestRunApply_NudgeAbsent_WhenHooksInstalled(t *testing.T) {
 		t.Fatalf("chdir: %v", err)
 	}
 
-	// Create .git/hooks dir and install all three squadai hooks.
-	hooksDir := filepath.Join(dir, ".git", "hooks")
-	if err := os.MkdirAll(hooksDir, 0755); err != nil {
-		t.Fatalf("mkdir hooks: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(hooksDir, "pre-commit"), []byte("#!/bin/sh\nsquadai verify --strict\n"), 0755); err != nil {
-		t.Fatalf("write pre-commit: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(hooksDir, "post-merge"), []byte("#!/bin/sh\n# squadai: post-merge\necho hi\n"), 0755); err != nil {
-		t.Fatalf("write post-merge: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(hooksDir, "post-checkout"), []byte("#!/bin/sh\n# squadai: post-checkout\necho hi\n"), 0755); err != nil {
-		t.Fatalf("write post-checkout: %v", err)
+	initGitRepo(t, dir)
+	if err := RunInstallHooks(nil, io.Discard); err != nil {
+		t.Fatalf("RunInstallHooks: %v", err)
 	}
 
 	var buf bytes.Buffer
@@ -2591,10 +2494,7 @@ func TestRunApply_NudgeAbsent_InJSONMode(t *testing.T) {
 		t.Fatalf("chdir: %v", err)
 	}
 
-	// Create .git/hooks dir but do NOT install hooks (nudge would appear without --json).
-	if err := os.MkdirAll(filepath.Join(dir, ".git", "hooks"), 0755); err != nil {
-		t.Fatalf("mkdir hooks: %v", err)
-	}
+	initGitRepo(t, dir)
 
 	var buf bytes.Buffer
 	_ = RunApply([]string{"--force", "--json"}, &buf)

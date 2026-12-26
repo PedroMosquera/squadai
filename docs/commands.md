@@ -285,7 +285,13 @@ $ squadai verify
 All checks passed.
 ```
 
-Failed checks include a message explaining what's wrong.
+Failed checks include a message explaining what's wrong. A tool that the project uses and this machine does not have is a warning (`agent-<name>-detected`), because a teammate may have it.
+
+`--strict` adds a drift check of the project files that git does not ignore. With `--json` it gives the same result and exit code.
+
+- It exits 4 (`E-401`), also when other checks fail, when a file differs both from what the project's setup gives and from what `apply` would write on this machine. So your own settings in `~/.squadai`, a tool that only a teammate has, and everything outside the project are no drift, and `squadai apply` always clears it
+- It exits 2 (`E-301`) when a file on record in `.squadai/managed.json` is damaged or gone and `apply` does not write it here, for example because it belongs to a tool you do not have. Get it back from git
+- A missing brand banner is no drift, because `apply --no-brand` leaves it out
 
 **Files that SquadAI leaves as they are.** A JSON file with a comment, a trailing comma or a key that is there twice is a warning, because apply can never change that and the tools that allow comments still read the file. The warning names what is missing from it, such as a deny rule, a hook or an MCP server. With `--ci` a file that lacks something fails until you add that by hand. A JSON file that no tool can read always fails until you fix it.
 
@@ -587,6 +593,7 @@ Behavior:
 - Hooks that `project.json` declares stay in `.claude/settings.json`. Take them out by hand
 - `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`, the switch for Claude Code agent teams in `.claude/settings.json`, goes only when `.squadai/managed.json` has on record that SquadAI set it and it still is `1`. v0.11.0 and older kept no such record, so take out their value by hand. The same holds when you switch agent teams off in the setup
 - The `.squadai/` folder is deleted too, after a backup. In your home folder only the files of the project go, because `~/.squadai` also holds your settings and backups. A backup folder inside `.squadai/` stays
+- SquadAI's part of the Git hooks goes, also for the other worktrees of the repository. The backup does not hold it, `squadai install-hooks` writes it again. With `--agent` the hooks stay
 
 **One tool (`--agent=<csv>`):** takes out only the files, sections and entries of the named tools that no other enabled tool needs, and sets them to `"enabled": false` in `.squadai/project.json`. Everything else in that file and in `.squadai/` stays, also when the last tool goes. The output and `--json` (`switched_off`) name the tools. `updated` lists `AGENTS.md` when its text depends on the tools that are left. A tool that `policy.json` requires, an unknown name or an empty `--agent=` is an error and changes nothing. A `remove` without `--agent` still cleans up everything later.
 
@@ -613,6 +620,32 @@ Dry run: would remove 87 file(s), strip 1 file(s).
   strip:   AGENTS.md (user content preserved)
   kept:    .claude/agents/implementer.md (you changed it after SquadAI wrote it)
 ```
+
+---
+
+## `squadai install-hooks`
+
+Install Git hooks for the repository. Run it in the root folder.
+
+```sh
+squadai install-hooks [--json]
+```
+
+| Hook | What it does |
+|---|---|
+| `pre-commit` | Runs `squadai verify --strict` and refuses the commit on drift (exit code 4) in the project files that git does not ignore. `git commit --no-verify` skips it |
+| `post-merge`, `post-checkout` | Print one line when `.squadai/` changed, so you can review the change and run `squadai apply` |
+
+- The hooks change no files. In releases v0.9.0 to v0.11.0 a merge or checkout ran `squadai apply` without a review, so checking out a branch could add its MCP servers to your settings
+- They never block git because of the machine: without `squadai` on PATH, without `.squadai/project.json` in the checkout, when your home folder is not set up as the project says, or when `squadai` itself fails, git goes on
+- A declaration outside the policy does not refuse a commit. The hook prints one line about it, and `squadai verify --ci` fails on it
+- Your own `sh`, `bash`, `zsh` or `dash` hook keeps its lines. SquadAI's marked part goes in front of them
+- Nothing is written to a hook in another language, a hook that is a link, not executable or names its own file (`$0`, `BASH_SOURCE`), or a repository whose `core.hooksPath` leads to another folder (husky, lefthook). The command then prints the line to add by hand, before any `exec` or `exit` in the hook. With `--json` the hook is in `skipped`. It exits 6 only when it could install no hook at all
+- Behind the pre-commit framework, whose own script is written anew by `pre-commit install`, SquadAI's part goes into `<name>.legacy`, which the framework runs first. `pre-commit install --overwrite` deletes that file, so run `squadai install-hooks` again after it
+- All worktrees of a repository share the hooks
+- `squadai remove --force` takes them out again. A line you added by hand stays, and does nothing without `.squadai/project.json`
+
+**Hooks from v0.9.0 to v0.11.0** are replaced by the next `squadai apply` or `squadai install-hooks`, also when the pre-commit framework renamed them to `<name>.legacy`. Until then a newer `squadai` skips the `apply` they start and says so. If somebody changed the old lines, both commands name the file and the lines to delete, and leave them.
 
 ---
 

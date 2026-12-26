@@ -5,12 +5,18 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
+	"strings"
+	"unicode"
 
+	"github.com/PedroMosquera/squadai/internal/components/brand"
 	"github.com/PedroMosquera/squadai/internal/components/mcp"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
 	"github.com/PedroMosquera/squadai/internal/governance"
+	"github.com/PedroMosquera/squadai/internal/marker"
 	"github.com/PedroMosquera/squadai/internal/verify"
 )
 
@@ -41,7 +47,9 @@ func RunVerify(args []string, stdout io.Writer) error {
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "Flags:")
 			fmt.Fprintln(stdout, "  --json    Output the full verification report as JSON.")
-			fmt.Fprintln(stdout, "  --strict  Also run a drift check; fail if any managed file has drifted.")
+			fmt.Fprintln(stdout, "  --strict  Also run a drift check on the project files that git does not ignore. Exits 4,")
+			fmt.Fprintln(stdout, "            whatever else fails, when a file differs both from the project's setup and")
+			fmt.Fprintln(stdout, "            from what apply would write here. Other files that are gone exit 2.")
 			fmt.Fprintln(stdout, "  --ci      Check committed project files against what apply would write for every")
 			fmt.Fprintln(stdout, "            agent enabled in project config, installed or not. Skips machine checks")
 			fmt.Fprintln(stdout, "            (agent binaries, user config, home files) and gitignored files. Exits 4")
@@ -72,33 +80,81 @@ func RunVerify(args []string, stdout io.Writer) error {
 		return fmt.Errorf("resolve home directory: %w", err)
 	}
 
-	merged, err := loadAndMerge(homeDir, projectDir)
-	if err != nil {
-		return err
-	}
-
-	report, err := verifyProject(merged, DetectAdapters(homeDir), homeDir, projectDir)
-	if err != nil {
-		return err
+	report, machineErr := verifyMachine(homeDir, projectDir)
+	drift := &strictDrift{}
+	if strict {
+		if drift, err = checkStrictDrift(homeDir, projectDir); err != nil {
+			drift = &strictDrift{}
+			if machineErr == nil {
+				machineErr = fmt.Errorf("the drift check did not run: %w", err)
+			}
+		}
 	}
 
 	if jsonOut {
+		if report == nil && drift.pending == 0 {
+			return machineErr
+		}
+		if report == nil {
+			report = &domain.VerifyReport{}
+		}
+		if machineErr != nil {
+			report.Results = append(report.Results, domain.VerifyResult{
+				Check: "verify", Severity: domain.SeverityError, Component: "health", Message: machineErr.Error(),
+			})
+			report.AllPass = false
+		}
+		report.Results = append(report.Results, drift.results...)
+		report.AllPass = report.AllPass && !slices.ContainsFunc(drift.results, func(r domain.VerifyResult) bool { return !r.Passed })
 		data, err := json.MarshalIndent(report, "", "  ")
 		if err != nil {
 			return fmt.Errorf("marshal verify report: %w", err)
 		}
 		fmt.Fprintln(stdout, string(data))
-		if !report.AllPass {
-			return exitcode.New(exitcode.Config, "E-301",
-				"verification failed",
-				"Run 'squadai diff' to see what's out of sync, then 'squadai apply' to fix.")
+	} else {
+		if report != nil {
+			printVerifyReport(stdout, report)
 		}
-		return nil
+		printStrictDrift(stdout, drift)
 	}
 
+	// Drift wins over what is wrong on the machine: the pre-commit hook goes by
+	// the exit code, and only drift may refuse a commit.
+	switch {
+	case drift.pending > 0:
+		if machineErr != nil && !jsonOut {
+			fmt.Fprintf(stdout, "\n%s\n", printable(machineErr.Error()))
+		}
+		return exitcode.New(exitcode.Drift, "E-401",
+			fmt.Sprintf("drift check failed: %d file(s) have drifted", drift.pending),
+			"If you did not change them, they were probably written with other personal settings or another version of SquadAI, and 'squadai apply' brings them in line with the project.")
+	case machineErr != nil:
+		return machineErr
+	case !report.AllPass:
+		return exitcode.New(exitcode.Config, "E-301",
+			"verification failed",
+			"Run 'squadai diff' to see what's out of sync, then 'squadai apply' to fix.")
+	case drift.gone > 0:
+		return exitcode.New(exitcode.Config, "E-301",
+			fmt.Sprintf("verification failed: %d file(s) that apply does not write here are damaged or gone", drift.gone),
+			"Get them back from git, or run 'squadai apply' on a machine that has their tools.")
+	}
+	return nil
+}
+
+// verifyMachine checks the project and what SquadAI wrote to the home folder.
+func verifyMachine(homeDir, projectDir string) (*domain.VerifyReport, error) {
+	merged, err := loadAndMerge(homeDir, projectDir)
+	if err != nil {
+		return nil, err
+	}
+	return verifyProject(merged, DetectAdapters(homeDir), homeDir, projectDir)
+}
+
+func printVerifyReport(stdout io.Writer, report *domain.VerifyReport) {
 	if len(report.Results) == 0 {
 		fmt.Fprintln(stdout, "No checks to run (no components or adapters enabled).")
-		return nil
+		return
 	}
 
 	// Group results by component if there are enough.
@@ -109,23 +165,7 @@ func RunVerify(args []string, stdout io.Writer) error {
 			printVerifyResult(stdout, r)
 		}
 	}
-
-	// Print summary line.
 	printVerifySummary(stdout, report.Results)
-
-	if !report.AllPass {
-		return exitcode.New(exitcode.Config, "E-301",
-			"verification failed",
-			"Run 'squadai diff' to see what's out of sync, then 'squadai apply' to fix.")
-	}
-
-	if strict {
-		if err := runStrictDriftCheck(projectDir, stdout, jsonOut); err != nil {
-			return err
-		}
-	}
-
-	return nil
 }
 
 // verifyProject checks the files against the setup. A part that is as the
@@ -163,49 +203,125 @@ func verifyProject(base *domain.MergedConfig, adapters []domain.Adapter, homeDir
 	return report, nil
 }
 
-// runStrictDriftCheck runs governance.CheckDrift and fails if any files have drifted.
-func runStrictDriftCheck(projectDir string, stdout io.Writer, jsonOut bool) error {
-	results, err := governance.CheckDrift(projectDir)
+func printStrictDrift(stdout io.Writer, drift *strictDrift) {
+	if len(drift.results) == 1 && drift.results[0].Passed {
+		fmt.Fprintf(stdout, "  [PASS] drift check: %s\n", drift.results[0].Message)
+		return
+	}
+	for i, r := range drift.results {
+		if i == 0 {
+			fmt.Fprintln(stdout, "\nDrift detected (--strict):")
+		}
+		fmt.Fprintf(stdout, "  [FAIL] %s\n", printable(r.Message))
+	}
+}
+
+type strictDrift struct {
+	results []domain.VerifyResult
+	pending int // files that apply would bring up to date here
+	gone    int // files on record that it would not
+}
+
+func driftResult(passed bool, path, message string) domain.VerifyResult {
+	severity := domain.SeverityError
+	if passed {
+		severity = domain.SeverityInfo
+	}
+	return domain.VerifyResult{Check: "strict-drift", Passed: passed, Severity: severity, Component: "drift", Path: path, Message: message}
+}
+
+// checkStrictDrift compares with two plans, because the user's own settings and
+// a teammate's tools each make a file differ from one of them without drift.
+func checkStrictDrift(homeDir, projectDir string) (*strictDrift, error) {
+	bareHome, err := os.MkdirTemp("", "squadai-strict-home-")
 	if err != nil {
-		return fmt.Errorf("strict drift check: %w", err)
+		return nil, fmt.Errorf("create scratch home: %w", err)
+	}
+	defer os.RemoveAll(bareHome)
+
+	shared, err := planCheckout(bareHome, projectDir, DetectAdapters(homeDir))
+	if err != nil {
+		return nil, err
+	}
+	recorded, err := governance.CheckDrift(projectDir)
+	if err != nil {
+		return nil, fmt.Errorf("strict drift check: %w", err)
 	}
 
-	var drifted []governance.DriftResult
-	for _, r := range results {
-		if r.Drifted() {
-			drifted = append(drifted, r)
+	drift := &strictDrift{}
+	seen := make(map[string]bool)
+	if len(shared.drifted) > 0 {
+		here, _, err := pendingActions(homeDir, projectDir)
+		if err != nil {
+			return nil, err
+		}
+		here = slices.DeleteFunc(here, onlyBannerMissing)
+		for _, a := range shared.drifted {
+			rel := filepath.ToSlash(relPath(projectDir, a.TargetPath))
+			if slices.ContainsFunc(here, func(b domain.PlannedAction) bool { return b.TargetPath == a.TargetPath }) {
+				seen[rel] = true
+				drift.pending++
+				drift.results = append(drift.results, driftResult(false, rel, ciMessage(a, rel)))
+			}
 		}
 	}
+	recorded = slices.DeleteFunc(recorded, func(r governance.DriftResult) bool {
+		return !r.Drifted() || seen[filepath.ToSlash(r.Path)] || !insideDir(projectDir, filepath.Join(projectDir, r.Path))
+	})
+	for _, r := range inCommits(projectDir, recorded) {
+		drift.gone++
+		drift.results = append(drift.results, driftResult(false, filepath.ToSlash(r.Path), fmt.Sprintf("%s: %s (%s)", r.Path, r.Detail, r.Kind)))
+	}
+	if len(drift.results) == 0 {
+		drift.results = append(drift.results, driftResult(true, "", "no managed files have drifted"))
+	}
+	return drift, nil
+}
 
-	if len(drifted) == 0 {
-		if !jsonOut {
-			fmt.Fprintln(stdout, "  [PASS] drift check — no managed files have drifted")
-		}
+// onlyBannerMissing reports whether a would add the brand banner to a file that
+// has none, as `apply --no-brand` leaves it.
+func onlyBannerMissing(a domain.PlannedAction) bool {
+	if a.Component != domain.ComponentBrand || a.Action == domain.ActionDelete {
+		return false
+	}
+	data, err := os.ReadFile(a.TargetPath)
+	if err != nil {
+		return os.IsNotExist(err)
+	}
+	return !marker.HasSection(string(data), brand.SectionIDForAgentID(a.Agent)) && !marker.HasSection(string(data), brand.SectionID)
+}
+
+// inCommits returns the drift of files that the last commit or the index has.
+// A clone cannot have the others, such as those of a teammate's own tool.
+func inCommits(projectDir string, drift []governance.DriftResult) []governance.DriftResult {
+	if len(drift) == 0 {
 		return nil
 	}
-
-	if jsonOut {
-		type driftEntry struct {
-			Path   string `json:"path"`
-			Kind   string `json:"kind"`
-			Detail string `json:"detail"`
-		}
-		out := make([]driftEntry, len(drifted))
-		for i, r := range drifted {
-			out[i] = driftEntry{Path: r.Path, Kind: string(r.Kind), Detail: r.Detail}
-		}
-		data, _ := json.MarshalIndent(map[string]any{"drift": out}, "", "  ")
-		fmt.Fprintln(stdout, string(data))
-	} else {
-		fmt.Fprintln(stdout)
-		fmt.Fprintln(stdout, "Drift detected (--strict):")
-		for _, r := range drifted {
-			fmt.Fprintf(stdout, "  [FAIL] %s — %s (%s)\n", r.Path, r.Detail, r.Kind)
-		}
+	args := []string{"--literal-pathspecs", "ls-files", "-z", "--with-tree=HEAD", "--"}
+	for _, r := range drift {
+		args = append(args, filepath.ToSlash(r.Path))
 	}
-	return exitcode.New(exitcode.Drift, "E-401",
-		fmt.Sprintf("drift check failed: %d file(s) have drifted", len(drifted)),
-		"Run 'squadai apply' to restore managed files to their expected state.")
+	cmd := exec.Command("git", args...)
+	cmd.Dir = projectDir
+	out, err := cmd.Output()
+	if err != nil {
+		return drift // not a repository, or nothing committed yet
+	}
+	known := strings.Split(string(out), "\x00")
+	return slices.DeleteFunc(drift, func(r governance.DriftResult) bool {
+		return !slices.Contains(known, filepath.ToSlash(r.Path))
+	})
+}
+
+// printable replaces what could send commands to a terminal: names of files
+// come with a cloned repository.
+func printable(text string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || unicode.IsPrint(r) {
+			return r
+		}
+		return '?'
+	}, text)
 }
 
 // printVerifyResult prints a single verification result line.
@@ -221,7 +337,7 @@ func printVerifyResult(stdout io.Writer, r domain.VerifyResult) {
 	if r.Message != "" {
 		line += " — " + r.Message
 	}
-	fmt.Fprintln(stdout, line)
+	fmt.Fprintln(stdout, printable(line))
 }
 
 // printGroupedResults groups verification results by Component field and prints them.

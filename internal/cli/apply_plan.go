@@ -38,6 +38,14 @@ type applyPlan struct {
 // delete here now. kept holds the files that differ from the setup only in what
 // the user wrote, which apply leaves alone. It writes nothing.
 func PendingFiles(homeDir, projectDir string) (pending, kept []string, err error) {
+	actions, kept, err := pendingActions(homeDir, projectDir)
+	for _, a := range actions {
+		pending = append(pending, a.TargetPath)
+	}
+	return pending, kept, err
+}
+
+func pendingActions(homeDir, projectDir string) (pending []domain.PlannedAction, kept []string, err error) {
 	plan, err := planApply(homeDir, projectDir, applyOptions{})
 	if err != nil {
 		return nil, nil, err
@@ -61,7 +69,7 @@ func PendingFiles(homeDir, projectDir string) (pending, kept []string, err error
 			}
 		}
 		if a.Action != domain.ActionSkip {
-			pending = append(pending, a.TargetPath)
+			pending = append(pending, a)
 		}
 	}
 	return pending, kept, nil

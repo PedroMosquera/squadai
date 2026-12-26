@@ -327,8 +327,8 @@ func checkCodexProjectDocSize(adapter domain.Adapter, homeDir, projectDir string
 	}}
 }
 
-// checkAgentHealth verifies that configured adapters are detected and reports
-// any detected-but-unconfigured agents as informational warnings.
+// checkAgentHealth warns about agents that are configured but not detected and
+// about agents that are detected but not configured. Neither fails verify.
 func (v *Verifier) checkAgentHealth(cfg *domain.MergedConfig, adapters []domain.Adapter, homeDir string) []domain.VerifyResult {
 	var results []domain.VerifyResult
 
@@ -357,8 +357,8 @@ func (v *Verifier) checkAgentHealth(cfg *domain.MergedConfig, adapters []domain.
 		} else {
 			results = append(results, domain.VerifyResult{
 				Check:     fmt.Sprintf("agent-%s-detected", id),
-				Passed:    false,
-				Severity:  domain.SeverityError,
+				Passed:    true, // a teammate may use it
+				Severity:  domain.SeverityWarning,
 				Component: "health",
 				Message:   fmt.Sprintf("agent %s is configured but not detected on this system", id),
 			})

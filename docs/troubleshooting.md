@@ -146,7 +146,11 @@ The marker block was removed from a file that SquadAI shares with user content (
 
 **`squadai verify --strict` fails but `verify` passes**
 
-`--strict` treats warnings as failures. Review the warning messages in the output; they describe which optional checks did not pass. These are typically non-critical issues that `apply` can resolve.
+`--strict` also looks for project files that differ from what `apply` would write, or that SquadAI wrote and are gone. The output names each one. Run `squadai apply` when it exits 4, or get the file back from git when it belongs to a tool you do not have.
+
+**`git commit` is refused by SquadAI**
+
+The hook from `squadai install-hooks` found project files that are out of date and names them. If you did not change them, they were probably written by someone with other settings in `~/.squadai` or another version of SquadAI. Look at the change in `.squadai/` if it is not yours, run `squadai apply`, add what it changed and commit again, or skip the check with `git commit --no-verify`. If the output is a long list of checks, or says that an agent is configured but not detected, the hook or your `squadai` is from v0.11.0 or older: update `squadai` and run `squadai install-hooks`.
 
 ---
 

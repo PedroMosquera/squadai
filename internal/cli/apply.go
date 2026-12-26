@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -267,6 +266,13 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		return fmt.Errorf("resolve working directory: %w", err)
 	}
 
+	if noReview && !dryRun {
+		if hook := startedByOldGitHook(projectDir, jsonOut); hook != "" {
+			fmt.Fprintf(os.Stderr, "squadai: skipped an apply that git started, because the old hook %s applies any branch unasked. Run 'squadai install-hooks' to replace it, then 'squadai apply'.\n", hook)
+			return nil
+		}
+	}
+
 	// Guard: require project.json to exist unless --force is given.
 	projectConfigPath := config.ProjectConfigPath(projectDir)
 	if _, statErr := os.Stat(projectConfigPath); os.IsNotExist(statErr) {
@@ -486,13 +492,19 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		}
 	}
 
+	var hookNotes []string
+	hooksMissing := false
+	if report.Success {
+		hookNotes, hooksMissing = refreshGitHooks(projectDir)
+	}
+
 	if jsonOut {
 		data, err := json.MarshalIndent(report, "", "  ")
 		if err != nil {
 			return fmt.Errorf("marshal apply report: %w", err)
 		}
 		fmt.Fprintln(stdout, string(data))
-		for _, note := range []string{earlierValuesNote(p), leftOutNote(merged)} {
+		for _, note := range append([]string{earlierValuesNote(p), leftOutNote(merged)}, hookNotes...) {
 			if note != "" && report.Success {
 				fmt.Fprintln(warnings, note)
 			}
@@ -578,15 +590,11 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		}
 	}
 
-	// Repeats on every apply until hooks are installed. Detection errors are
-	// swallowed so the nudge never fails apply or shows outside a git repo.
-	if !jsonOut {
-		if !hooksInstalled(projectDir) {
-			gitDir := filepath.Join(projectDir, ".git")
-			if _, statErr := os.Stat(gitDir); statErr == nil {
-				fmt.Fprintln(stdout, "Tip: run 'squadai install-hooks' to auto-verify on commit and re-apply on merge/checkout.")
-			}
-		}
+	for _, note := range hookNotes {
+		fmt.Fprintln(stdout, note)
+	}
+	if hooksMissing {
+		fmt.Fprintln(stdout, "Tip: run 'squadai install-hooks' to check every commit, and to hear when a merge or checkout changed .squadai.")
 	}
 
 	return nil

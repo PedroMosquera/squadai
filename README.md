@@ -335,6 +335,7 @@ Maintenance:
 squadai update              # self-update (--check, --enable-checks, or download the latest)
 squadai backup create       # snapshot managed files manually
 squadai restore <id>        # restore from a backup
+squadai install-hooks       # check managed files on every commit, hear when a merge or checkout changed the setup
 squadai remove --force      # remove everything SquadAI wrote, keep what is yours
 ```
 
