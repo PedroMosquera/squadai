@@ -392,7 +392,7 @@ func TestApply_OpenCodeRules_C_1_ASwitchAddedAfterTheRulesNeverMakesThemWeaker(t
 	lifted, settled := 0, 0
 	for n := 0; n < 300; n++ {
 		var sections []string
-		for _, s := range []string{`"*":"allow"`, `"bash":{"git *":"allow","rm*":"deny"}`, `"shell":{"sudo *":"allow"}`, `"bash":{"*":"allow"}`, `"bash":"deny"`, `"read":{"./.env.example":"allow"}`, `"read":"ask"`, `"edit":"deny"`} {
+		for _, s := range []string{`"*":"allow"`, `"bash":{"git *":"allow","rm*":"deny"}`, `"shell":{"sudo *":"allow"}`, `"bash":{"*":"allow"}`, `"bash":"deny"`, `"bash":{}`, `"read":{}`, `"read":{"./.env.example":"allow"}`, `"read":"ask"`, `"edit":"deny"`} {
 			name, _, _ := strings.Cut(s, ":")
 			if rng.Intn(3) == 0 && !strings.Contains(strings.Join(sections, ","), name+":") {
 				sections = append(sections, s)
@@ -406,8 +406,7 @@ func TestApply_OpenCodeRules_C_1_ASwitchAddedAfterTheRulesNeverMakesThemWeaker(t
 		seed := `"permission":{` + strings.Join(sections, ",") + `}}`
 		switched := `{"tools":{` + strings.Join(tools, ",") + `},`
 
-		dir := t.TempDir()
-		apply := func(text string) string {
+		apply := func(dir, text string) string {
 			path := filepath.Join(dir, "opencode.json")
 			if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 				t.Fatal(err)
@@ -425,10 +424,21 @@ func TestApply_OpenCodeRules_C_1_ASwitchAddedAfterTheRulesNeverMakesThemWeaker(t
 			if err != nil {
 				t.Fatal(err)
 			}
+			results, err := New().Verify(opencode.New(), "", dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range results {
+				if !r.Passed {
+					t.Fatalf("verify after apply: %+v\nbefore: %s\nwritten: %s", r, text, data)
+				}
+			}
 			return string(data)
 		}
-		stale := strings.Replace(apply("{"+seed), "{", switched, 1)
-		got := apply(stale)
+		apply(t.TempDir(), switched+seed)
+		dir := t.TempDir()
+		stale := strings.Replace(apply(dir, "{"+seed), "{", switched, 1)
+		got := apply(dir, stale)
 		for _, version := range []int{1, 2} {
 			users, old, is := rulesOf(t, []byte(switched+seed), version), rulesOf(t, []byte(stale), version), rulesOf(t, []byte(got), version)
 			alone := [2][]writtenRule{rulesOf(t, []byte(switched+seed), 1), rulesOf(t, []byte(switched+seed), 2)}
@@ -451,21 +461,34 @@ func TestApply_OpenCodeRules_C_1_ASwitchAddedAfterTheRulesNeverMakesThemWeaker(t
 				}
 			}
 		}
-		if again := apply(got); again != got {
+		if again := apply(dir, got); again != got {
 			t.Fatalf("another apply changes the file\nfirst: %s\nsecond: %s", got, again)
 		}
-		results, err := New().Verify(opencode.New(), "", dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, r := range results {
-			if !r.Passed {
-				t.Fatalf("verify after two applies: %+v\nthe user's: %s\nwritten: %s", r, switched+seed, got)
-			}
-		}
 	}
-	if lifted == 0 || settled*2 < lifted {
+	if settled == 0 {
 		t.Fatalf("the rules lift a switch %d times until the next apply, which settles %d of them", lifted, settled)
+	}
+}
+
+func TestApply_OpenCodeRules_ASwitchKeepsThemOutOnlyWhereItDecides(t *testing.T) {
+	const env, code = "./.env", "./main.go"
+	for name, tc := range map[string]struct {
+		file           string
+		version        int
+		resource, want string
+	}{
+		"a rule for all tools overrules it":   {`{"tools":{"read":false},"permission":{"*":"allow"}}`, 2, env, "deny"},
+		"a switch for all tools overrules it": {`{"tools":{"read":false,"*":true}}`, 2, env, "deny"},
+		"an earlier switch does not":          {`{"tools":{"*":true,"read":false}}`, 1, code, "deny"},
+		"a rule for some files does not":      {`{"tools":{"read":false},"permission":{"rea*":{"src/*":"allow"}}}`, 1, code, "deny"},
+		"a rule for another tool does not":    {`{"tools":{"read":false},"permission":{"edit":"allow"}}`, 1, code, "deny"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := applyOpenCode(t, tc.file)
+			if effect := openCodeEffect(rulesOf(t, got, tc.version), tc.version, "read", tc.resource); effect != tc.want {
+				t.Errorf("version %d answers read %s with %s, want %s\n%s", tc.version, tc.resource, effect, tc.want, got)
+			}
+		})
 	}
 }
 

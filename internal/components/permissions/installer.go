@@ -1041,6 +1041,19 @@ func (t toolSwitches) deny(permission map[string]any, order *fileutil.KeyOrder, 
 	})
 }
 
+// overruled reports whether version 1 reads a rule for the whole tool after the switch name, which
+// then decides nothing.
+func (t toolSwitches) overruled(sections map[string]map[string]any, order *fileutil.KeyOrder, name string) bool {
+	behind := false
+	for _, under := range openCodeVersion(1).read(sections, order, t) {
+		if behind && Covers(under.name, name) && slices.ContainsFunc(under.globs, func(glob string) bool { return Covers(glob, "*") }) {
+			return true
+		}
+		behind = behind || under.name == name
+	}
+	return false
+}
+
 // rulesUnder is what OpenCode reads under one name, in "tools" or in "permission".
 type rulesUnder struct {
 	name     string
@@ -1284,7 +1297,7 @@ func openCodeSection(value any, order *fileutil.KeyOrder) map[string]any {
 // in the version where that comes first. ok is false when the user already decided pattern, when a
 // deny covers it in every version with the tool, or when an ask would weaken a deny in one of them.
 func placeRule(sections map[string]map[string]any, order *fileutil.KeyOrder, tools toolSwitches, target, pattern string, want any) (at int, ok bool) {
-	if tools.words[target] == "deny" && sections[target] == nil {
+	if tools.words[target] == "deny" && len(sections[target]) == 0 && !tools.overruled(sections, order, target) {
 		return 0, false // a first rule would replace the switch in version 1
 	}
 	at = len(sections[target])
