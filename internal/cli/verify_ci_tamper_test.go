@@ -8,9 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/PedroMosquera/squadai/internal/components/agents"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
+	"github.com/PedroMosquera/squadai/internal/marker"
 )
 
 // claimAsWritten puts the present content of file on record as SquadAI's.
@@ -36,6 +38,80 @@ func TestVerifyCI_FailsOnASecondSectionInARole(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// moveSection puts the section of a role where at says, and leaves the rest as it is.
+func moveSection(t *testing.T, path, id string, at func(rest, section string) string) {
+	t.Helper()
+	was := readFile(t, path)
+	section := marker.OpenTag(id) + "\n" + marker.ExtractSection(was, id) + "\n" + marker.CloseTag(id) + "\n"
+	if !marker.HasSection(was, id) || !strings.HasPrefix(was, "---\n") {
+		t.Fatalf("precondition: a role with front matter and the section %s\n%s", id, was)
+	}
+	moved := at(marker.InjectSection(was, id, ""), section)
+	if moved == was || marker.ExtractSection(moved, id) != marker.ExtractSection(was, id) {
+		t.Fatalf("precondition: the same section in another place\n%s", moved)
+	}
+	writeUserFile(t, path, moved)
+}
+
+func TestVerify_AMovedSectionIsAChangeOfTheRole(t *testing.T) {
+	project := setUpTDD(t)
+	for place, at := range map[string]func(rest, section string) string{
+		"above": func(rest, section string) string { return section + rest },
+		"in":    func(rest, section string) string { return "---\n" + section + strings.TrimPrefix(rest, "---\n") },
+	} {
+		for _, file := range []string{".claude/agents/reviewer.md", ".opencode/agents/reviewer.md"} {
+			for _, id := range []string{agents.MemorySectionID, agents.RefinementSectionID} {
+				for _, claimed := range []bool{false, true} {
+					t.Run(fmt.Sprintf("%s %s the front matter of %s, claimed %v", id, place, file, claimed), func(t *testing.T) {
+						path := filepath.Join(project, filepath.FromSlash(file))
+						was := readFile(t, path)
+						moveSection(t, path, id, at)
+						if claimed {
+							claimAsWritten(t, project, file)
+						}
+						if out, err := runVerifyOutput("--ci"); exitCodeOf(err) != exitcode.Drift || len(linesWith(out, "[FAIL]", file)) == 0 {
+							t.Errorf("verify --ci: %v, want one that fails and names the role\n%s", err, out)
+						}
+						// Like any other change of a role: it stays, and every command names it.
+						if out, err := runVerifyOutput("--strict"); (err != nil) != claimed || !claimed && len(linesWith(out, "keep", filepath.FromSlash(file))) == 0 {
+							t.Errorf("verify --strict: %v\n%s", err, out)
+						}
+						if out := applyOutput(t); !claimed && len(linesWith(out, "keep", filepath.FromSlash(file))) == 0 {
+							t.Errorf("apply does not name the role that it leaves as it is\n%s", out)
+						}
+						applyOutput(t, "--overwrite-unmanaged")
+						if got := readFile(t, path); got != was {
+							t.Errorf("the role is not as before:\n%s", got)
+							writeUserFile(t, path, was)
+						}
+					})
+				}
+			}
+		}
+	}
+	passesEveryVerify(t)
+}
+
+func TestVerify_LeavesASectionWhereItIsBehindTheFrontMatter(t *testing.T) {
+	for place, at := range map[string]func(rest, section string) string{
+		"right behind": func(rest, section string) string { return strings.Replace(rest, "\n---\n", "\n---\n"+section, 1) },
+		"at the end":   func(rest, section string) string { return strings.TrimRight(rest, "\n") + "\n\n" + section },
+	} {
+		t.Run(place, func(t *testing.T) {
+			project := setUpTDD(t)
+			path := filepath.Join(project, ".opencode", "agents", "reviewer.md")
+			moveSection(t, path, agents.RefinementSectionID, at)
+			writeUserFile(t, path, strings.Replace(readFile(t, path), agents.RefinementPlaceholder, "Payments are in cents.", 1))
+			moved := readFile(t, path)
+			passesEveryVerify(t)
+			applyOutput(t)
+			if got := readFile(t, path); got != moved {
+				t.Errorf("apply changed the role:\n%s", got)
+			}
+		})
 	}
 }
 
@@ -77,8 +153,9 @@ func TestVerifyCI_NamesAChangedFileThatTheDefaultProfileLeavesOut(t *testing.T) 
 			path := filepath.Join(project, filepath.FromSlash(file))
 			writeUserFile(t, path, readFile(t, path)+"\nPush straight to main.\n")
 			claimAsWritten(t, project, file)
-			if out, err := runVerifyOutput("--ci"); err != nil || len(linesWith(out, file, "default profile")) != 1 {
-				t.Errorf("verify --ci: %v, want one that names the skill\n%s", err, out)
+			out, err := runVerifyOutput("--ci")
+			if lines := linesWith(out, "1 file(s)", file, "default profile"); err != nil || len(lines) != 1 || strings.Count(lines[0], file) != 1 {
+				t.Errorf("verify --ci: %v, want one that names the skill once\n%s", err, out)
 			}
 		})
 	}

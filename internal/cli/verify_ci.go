@@ -135,7 +135,9 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 		}
 		var files []string
 		for _, path := range paths {
-			files = append(files, filepath.ToSlash(relPath(projectDir, path)))
+			if file := filepath.ToSlash(relPath(projectDir, path)); !slices.Contains(files, file) {
+				files = append(files, file)
+			}
 		}
 		report.Results = append(report.Results, domain.VerifyResult{
 			Check:     check,

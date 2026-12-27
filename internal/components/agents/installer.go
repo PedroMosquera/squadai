@@ -299,21 +299,12 @@ func (i *Installer) planNativeAgentFile(adapter domain.Adapter, projectDir, agen
 		return domain.PlannedAction{}, fmt.Errorf("read team agent %s: %w", roleName, err)
 	}
 
-	// Strip the refinement and memory-protocol blocks from the existing file before
-	// comparing so that /squadai-init content and the injected memory-protocol section
-	// do not trigger spurious updates on re-plan.
-	// Trim trailing newlines from both sides so that blank lines inserted by
-	// InjectSection before each block do not cause a spurious mismatch.
-	stripped := marker.InjectSection(string(existing), refinementSectionID, "")
-	stripped = marker.InjectSection(stripped, memorySectionID, "")
-	existingWithoutRefinement := strings.TrimRight(stripped, "\n")
-
 	// The memory-protocol block is compared separately: when the protocol asset
 	// or the profile memory scope changes, the file needs a rewrite even though
 	// the body is unchanged.
 	memoryCurrent := hasOnly(string(existing), memorySectionID, i.desiredNativeMemoryContent(adapter.ID(), roleName))
 
-	if existingWithoutRefinement == strings.TrimRight(content, "\n") && memoryCurrent {
+	if isRole(string(existing), content) && memoryCurrent {
 		return domain.PlannedAction{
 			ID:          actionID,
 			Agent:       adapter.ID(),
@@ -337,6 +328,24 @@ func (i *Installer) planNativeAgentFile(adapter domain.Adapter, projectDir, agen
 		TargetPath:  targetPath,
 		Description: description,
 	}, nil
+}
+
+// isRole reports whether text is the role content plus sections, which all stand
+// behind its front matter: tools read that only at the start of a file.
+func isRole(text, content string) bool {
+	rest := marker.InjectSection(text, refinementSectionID, "")
+	rest = marker.InjectSection(rest, memorySectionID, "")
+	return strings.TrimRight(rest, "\n") == strings.TrimRight(content, "\n") && strings.HasPrefix(text, frontMatter(content))
+}
+
+// frontMatter returns the front matter that text starts with, "" when it has none.
+func frontMatter(text string) string {
+	const end = "\n---\n"
+	at := strings.Index(text, end)
+	if at < 0 || !strings.HasPrefix(text, "---\n") {
+		return ""
+	}
+	return text[:at+len(end)]
 }
 
 // hasOnly reports whether document has the section once, with content, or not at all
@@ -684,15 +693,7 @@ func verifyFileContent(projectDir, path, expected, checkName string) domain.Veri
 			Message: fmt.Sprintf("file not found: %s", path),
 		}
 	}
-	// Strip both the refinement and memory-protocol blocks from disk content before
-	// comparing so that /squadai-init output and the injected memory-protocol section
-	// do not cause spurious "content does not match" failures.
-	// Trim trailing newlines for consistent comparison (InjectSection adds a blank
-	// line before each injected block on append).
-	stripped := marker.InjectSection(string(data), refinementSectionID, "")
-	stripped = marker.InjectSection(stripped, memorySectionID, "")
-	diskWithoutRefinement := strings.TrimRight(stripped, "\n")
-	if diskWithoutRefinement == strings.TrimRight(expected, "\n") {
+	if isRole(string(data), expected) {
 		return domain.VerifyResult{
 			Check:  fmt.Sprintf("%s-current", checkName),
 			Passed: true,
