@@ -316,7 +316,7 @@ func (s *scanner) read(path string) ([]byte, bool, error) {
 		return nil, false, nil
 	}
 	s.seen[path] = true
-	if fileutil.LeadsOutside(s.projectDir, path) {
+	if s.leadsAway(path) {
 		s.skip(path, errors.New("a link leads out of the project"))
 		return nil, false, nil
 	}
@@ -331,6 +331,16 @@ func (s *scanner) read(path string) ([]byte, bool, error) {
 	s.report.Scanned = append(s.report.Scanned, file)
 	s.sources[file] = data
 	return data, true, nil
+}
+
+// leadsAway reports whether path is a link out of the project and its repository.
+// What is in the repository comes with it, so a link must not hide it.
+func (s *scanner) leadsAway(path string) bool {
+	if !fileutil.LeadsOutside(s.projectDir, path) {
+		return false
+	}
+	repository := fileutil.Repository(s.projectDir)
+	return repository == "" || fileutil.LeadsOutside(repository, path)
 }
 
 func (s *scanner) skip(path string, err error) {

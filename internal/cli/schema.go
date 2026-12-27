@@ -103,14 +103,14 @@ func writeSchema(dest string, data []byte) error {
 	if err != nil {
 		return fmt.Errorf("resolve working directory: %w", err)
 	}
-	if root := folderAbove(project, func(dir string) bool { _, err := os.Lstat(filepath.Join(dir, ".git")); return err == nil }); root != "" {
+	if root := fileutil.Repository(project); root != "" {
 		project = root
 	}
 	path, err := filepath.Abs(dest)
 	if err != nil {
 		return fmt.Errorf("resolve %s: %w", dest, err)
 	}
-	within := folderAbove(filepath.Dir(path), func(dir string) bool { return fileutil.SameFile(dir, project) })
+	within := fileutil.FolderAbove(filepath.Dir(path), func(dir string) bool { return fileutil.SameFile(dir, project) })
 	if within == "" {
 		within = filepath.Dir(path)
 	}
@@ -121,17 +121,6 @@ func writeSchema(dest string, data []byte) error {
 		return exitcode.ErrPermission(dest, err)
 	}
 	return nil
-}
-
-// folderAbove returns the first of dir and the folders above it that is one, or "".
-func folderAbove(dir string, is func(string) bool) string {
-	for !is(dir) {
-		if filepath.Dir(dir) == dir {
-			return ""
-		}
-		dir = filepath.Dir(dir)
-	}
-	return dir
 }
 
 // buildProjectSchema returns the JSON Schema for .squadai/project.json.

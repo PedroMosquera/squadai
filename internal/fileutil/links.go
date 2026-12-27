@@ -35,6 +35,22 @@ func LeadsOutside(projectDir, path string) bool {
 	return err != nil || !reallyInside(root, target) || inGit(root, target)
 }
 
+// Repository returns the folder with the Git repository that dir is in, or "".
+func Repository(dir string) string {
+	return FolderAbove(dir, func(dir string) bool { _, err := os.Lstat(filepath.Join(dir, ".git")); return err == nil })
+}
+
+// FolderAbove returns the first of dir and the folders above it that is one, or "".
+func FolderAbove(dir string, is func(string) bool) string {
+	for !is(dir) {
+		if filepath.Dir(dir) == dir {
+			return ""
+		}
+		dir = filepath.Dir(dir)
+	}
+	return dir
+}
+
 // inGit reports whether target, below root, is in a .git folder, by whatever
 // name the disk accepts for it.
 func inGit(root, target string) bool {
