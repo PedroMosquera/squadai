@@ -131,7 +131,7 @@ func (p part) protects() bool {
 	return p.kind == element && len(p.path) == 2 && (p.path[1] == "deny" || p.path[1] == "ask")
 }
 
-// loosens reports whether p can let through what rule, of the same set, is stricter about.
+// loosens reports whether p is less strict than rule, which is in the same set and for the same tool.
 func (p part) loosens(rule part) bool {
 	set := ruleSet(p.path)
 	return set != nil && slices.Equal(ruleSet(rule.path), set) && sameTool(p.path[len(set):], rule.path[len(set):]) &&

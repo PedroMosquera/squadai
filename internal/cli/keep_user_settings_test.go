@@ -809,6 +809,27 @@ func TestPermissions_AnOldRuleThatLetsMoreThroughIsNamed(t *testing.T) {
 	}
 }
 
+func TestPermissions_TheNoteStartsWithTheRulesThatLetThrough(t *testing.T) {
+	project := setUpTDD(t)
+	declareForOpenCode(t, project, map[string]any{"edit": map[string]any{"zz*": "deny", "src/**": "allow"}})
+	mustRun(t, runApply, "--no-review")
+	asRecordedBy0_11(t, project, "opencode.json")
+	mine := map[string]any{"a\x1b[31m\u202e\nb*": "allow"}
+	for _, dir := range []string{"api", "build", "ci", "db", "docs"} {
+		mine[dir+"/**"] = "ask"
+	}
+	addRules(t, "opencode.json", map[string]any{"edit": mine})
+	declareForOpenCode(t, project, map[string]any{"edit": map[string]any{"zz*": "deny"}})
+	out := runApplyOutput(t)
+	notes := linesWith(out, "opencode.json keeps", "cannot tell whether it is yours")
+	if len(notes) == 0 || !strings.Contains(notes[0], "permission.edit.src/**") || !strings.Contains(notes[0], "and 2 more") {
+		t.Errorf("the allow is not in the note: %q\n%s", notes, out)
+	}
+	if strings.Contains(out, "\x1b[31m") || strings.Contains(out, "\u202e") || !strings.Contains(out, "permission.edit.a") {
+		t.Errorf("a name in the note can change what the terminal shows: %q", notes)
+	}
+}
+
 func TestPermissions_ADeclaredDenyCountsAfterABroadAllowOfTheUser(t *testing.T) {
 	project := setUpTDD(t)
 	path := filepath.Join(project, "opencode.json")

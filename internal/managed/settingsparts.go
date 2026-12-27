@@ -44,7 +44,8 @@ type SettingsMerge struct {
 	// and has to give way, as they are when the user agrees. Values keeps it.
 	Conflicts map[string]any
 	// Kept names the user's values that stand where the setup wants another,
-	// Unsure those the setup dropped and SquadAI may not have written.
+	// Unsure those the setup dropped and SquadAI may not have written, first the
+	// ones that let something through.
 	Kept, Unsure []string
 	// Others holds the parts of each key that other components have on record,
 	// as paths beneath it.
@@ -53,6 +54,7 @@ type SettingsMerge struct {
 	Gone map[string][][]string
 
 	records map[string]settingsRecord
+	strict  []string // the part of Unsure that asks or denies
 }
 
 // Wrote returns the parts of key that are the settings component's own.
@@ -94,6 +96,7 @@ func MergeSettings(projectRoot, configFile string, yielding []string, want, have
 			m.merge(key, want[key], have[key], entry, record, onRecord, !slices.Contains(yielding, key), opts)
 		}
 	}
+	m.Unsure = append(m.Unsure, m.strict...)
 	return m, nil
 }
 
@@ -240,9 +243,12 @@ func (m *SettingsMerge) merge(key string, want, have any, entry managedFileEntry
 			continue
 		}
 		next.Mixed = true
-		tooWeak := slices.ContainsFunc(wanted, p.loosens)
-		if oldClaim && !asked[p.id] && (tooWeak || !p.protects()) {
+		switch {
+		case !oldClaim || asked[p.id]:
+		case !p.protects():
 			m.Unsure = append(m.Unsure, p.label())
+		case slices.ContainsFunc(wanted, p.loosens):
+			m.strict = append(m.strict, p.label())
 		}
 	}
 	m.records[key], m.Others[key] = next, paths

@@ -253,7 +253,7 @@ func (m merge) unsureNote(path string) string {
 	if len(m.parts.Unsure) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("%s keeps %s: the setup does not ask for it, but SquadAI cannot tell whether it is yours", path, listed(m.parts.Unsure))
+	return fmt.Sprintf("%s keeps %s: the setup does not ask for it, but SquadAI cannot tell whether it is yours", path, domain.OneLine(listed(m.parts.Unsure)))
 }
 
 func listed(names []string) string {
