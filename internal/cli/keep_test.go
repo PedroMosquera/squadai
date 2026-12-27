@@ -452,3 +452,92 @@ func TestKeep_BeforeTheFirstApplyAfterAnUpgradeTheOtherRolesAreUpdated(t *testin
 	}
 	keptInCI(t, mine)
 }
+
+func TestKeep_HoldsWhenAToolComesThatHasTheFileUnderAnotherName(t *testing.T) {
+	const older = ".agents/skills/testing/SKILL.md"
+	olderText := readFile(t, filepath.Join("testdata", "skill-testing-0.8.1.md"))
+	for name, then := range map[string]func(t *testing.T, project string) (file, text string){
+		"as the setup wants it": func(t *testing.T, project string) (string, string) {
+			was := readFile(t, filepath.Join(project, keptSkill))
+			changeFiles(t, project, "Ask before every push.", keptSkill)
+			keepOutput(t, keptSkill)
+			return keptSkill, was
+		},
+		"as an older version wrote it": func(t *testing.T, project string) (string, string) {
+			changeFiles(t, project, "Ask before every push.", older)
+			keepOutput(t, older)
+			return older, olderText
+		},
+		"with a change": func(t *testing.T, project string) (string, string) {
+			mine := changeFiles(t, project, "Ask before every push.", keptSkill)
+			keepOutput(t, keptSkill)
+			return keptSkill, mine[keptSkill]
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, project := setUpTeam(t)
+			switchTool := func(on bool) {
+				changeProjectSetup(t, func(setup map[string]any) { object(setup, "adapters", "claude-code")["enabled"] = on })
+				applyOutput(t)
+			}
+			switchTool(false)
+			if err := os.MkdirAll(filepath.Join(project, ".claude"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("../.agents/skills", filepath.Join(project, ".claude", "skills")); err != nil {
+				t.Fatal(err)
+			}
+			file, text := then(t, project)
+			writeUserFile(t, filepath.Join(project, file), text)
+			switchTool(true)
+			if _, err := os.Stat(filepath.Join(project, strings.Replace(file, ".agents", ".claude", 1))); err != nil {
+				t.Fatalf("precondition: the tool finds the file under its own name: %v", err)
+			}
+			holds(t, project, map[string]string{file: text})
+			mine := changeFiles(t, project, "Ask twice.", file)
+			applyOutput(t)
+			holds(t, project, mine)
+			keptInCI(t, mine)
+		})
+	}
+}
+
+func TestKeep_RecordsTheNameThatTheFileHasOnDisk(t *testing.T) {
+	const skill = ".agents/skills/testing/SKILL.md"
+	for _, typed := range []string{".agents/skills/testing/skill.md", ".agents/skills/Testing/SKILL.md"} {
+		t.Run(typed, func(t *testing.T) {
+			text := readFile(t, filepath.Join("testdata", "skill-testing-0.8.1.md"))
+			_, project := setUpTeam(t)
+			writeUserFile(t, filepath.Join(project, skill), text)
+			if _, err := os.Stat(filepath.Join(project, typed)); err != nil {
+				t.Skip("this file system tells the two names apart")
+			}
+			editJSON(t, ".squadai/managed.json", func(record map[string]any) {
+				delete(object(record, "contents"), skill)
+				record["created_files"] = slices.DeleteFunc(record["created_files"].([]any), func(f any) bool { return f == skill })
+			})
+			keepOutput(t, typed)
+			if kept := object(jsonObject(t, ".squadai/managed.json"), "kept"); len(kept) != 1 || !slices.Contains(slices.Collect(maps.Keys(kept)), skill) {
+				t.Errorf("on record: %v", kept)
+			}
+			applyOutput(t)
+			holds(t, project, map[string]string{skill: text})
+		})
+	}
+}
+
+func TestKeep_NamesASharedSkillOnce(t *testing.T) {
+	_, project := setUpTeam(t)
+	was := readFile(t, filepath.Join(project, keptSkill))
+	changeFiles(t, project, "Ask before every push.", keptSkill)
+	keepOutput(t, keptSkill)
+	writeUserFile(t, filepath.Join(project, keptSkill), was)
+	if lines := linesWith(applyOutput(t), "Note", keptSkill); len(lines) > 1 {
+		t.Errorf("apply names it %d times: %q", len(lines), lines)
+	}
+	var out bytes.Buffer
+	_ = RunVerify([]string{"--ci"}, &out)
+	if n := strings.Count(out.String(), keptSkill); n != 1 || !strings.Contains(out.String(), "1 file(s)") {
+		t.Errorf("verify --ci names it %d times:\n%s", n, out.String())
+	}
+}

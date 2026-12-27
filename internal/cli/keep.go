@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/cleanup"
@@ -126,7 +127,28 @@ func changedNames(projectDir, file string) ([]string, error) {
 		names = append(names, name)
 	}
 	if !known {
-		return []string{path}, nil
+		return []string{nameOnDisk(projectDir, path)}, nil
 	}
 	return names, nil
+}
+
+// nameOnDisk returns path, a file in projectDir, as its folders spell it, since a
+// file system can ignore case.
+func nameOnDisk(projectDir, path string) string {
+	rel, err := filepath.Rel(projectDir, path)
+	if err != nil {
+		return path
+	}
+	at := projectDir
+	for _, name := range strings.Split(rel, string(filepath.Separator)) {
+		entries, _ := os.ReadDir(at)
+		is := func(same func(a, b string) bool) int {
+			return slices.IndexFunc(entries, func(e os.DirEntry) bool { return same(e.Name(), name) })
+		}
+		if i := is(strings.EqualFold); i >= 0 && is(func(a, b string) bool { return a == b }) < 0 {
+			name = entries[i].Name()
+		}
+		at = filepath.Join(at, name)
+	}
+	return at
 }

@@ -633,6 +633,7 @@ squadai keep <file>...
 Run it in the root folder after you changed the file on purpose. From then on the file is yours, as if you had written it yourself:
 
 - `verify --ci` passes and names the file in its `project-content-kept` line, or in `project-files-unused` when the setup no longer uses it. Later edits pass too
+- `verify --ci` looks only at the tools and parts that `project.json` mentions. When you delete a tool there, instead of setting it to `"enabled": false`, its files are no longer named
 - `apply` no longer updates it, also when the setup changes, and `remove` leaves it
 - The file is listed under `kept` in `.squadai/managed.json`. Commit that file together with your change, so a reviewer sees both
 - To go back, delete the file and run `squadai apply`. `apply --overwrite-unmanaged` replaces it too

@@ -98,7 +98,11 @@ func (w *wholeFiles) keepUserFiles(actions []domain.PlannedAction, overwrite boo
 	var out []domain.PlannedAction
 	kept := map[string]bool{}
 	for _, a := range actions {
-		if a.Action == domain.ActionSkip && a.Mode == "" && !overwrite && slices.Contains(own, relTo(w.projectDir, a.TargetPath)) {
+		if a.Action == domain.ActionSkip && a.Mode == "" && !overwrite && managed.IsOneOf(w.projectDir, own, a.TargetPath) {
+			if kept[a.TargetPath] {
+				continue
+			}
+			kept[a.TargetPath] = true
 			a.Mode = domain.ModeKeptForUser
 			a.Description = fmt.Sprintf("keep %s: %s", a.TargetPath, cleanup.KeptByUser)
 		}
@@ -146,14 +150,6 @@ func (w *wholeFiles) keepUserFiles(actions []domain.PlannedAction, overwrite boo
 		out = append(out, a)
 	}
 	return out, nil
-}
-
-func relTo(dir, path string) string {
-	rel, err := filepath.Rel(dir, path)
-	if err != nil {
-		return path
-	}
-	return rel
 }
 
 // writesWholeFile reports whether a replaces its file instead of a part of it.

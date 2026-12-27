@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"maps"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 
@@ -66,14 +68,32 @@ func CompareContent(projectRoot, path string, content []byte) (ContentRecord, er
 	if err != nil {
 		return ContentRecord{}, err
 	}
+	if _, kept := doc.Kept[rel]; kept || IsOneOf(projectRoot, slices.Collect(maps.Keys(doc.Kept)), path) {
+		return ContentRecord{Kept: true}, nil
+	}
 	sum, known := doc.Contents[rel]
-	_, kept := doc.Kept[rel]
 	return ContentRecord{
 		Created: slices.Contains(doc.CreatedFiles, rel),
 		Known:   known,
 		Same:    known && sum == Digest(content),
-		Kept:    kept,
 	}, nil
+}
+
+// IsOneOf reports whether path is one of files, which are relative to projectRoot,
+// or leads to the same file under another name, as through a linked folder.
+func IsOneOf(projectRoot string, files []string, path string) bool {
+	if len(files) == 0 {
+		return false
+	}
+	info, err := os.Stat(path)
+	return slices.ContainsFunc(files, func(file string) bool {
+		known := filepath.Join(projectRoot, file)
+		if known == path {
+			return true
+		}
+		other, missing := os.Stat(known)
+		return err == nil && missing == nil && os.SameFile(info, other)
+	})
 }
 
 // Digest identifies the content of a file. It ignores line endings, which git

@@ -40,7 +40,7 @@ type sidecarDoc struct {
 	Contents map[string]string `json:"contents,omitempty"`
 	// Kept are files that the user keeps as their own, and whether SquadAI
 	// created them. It comes with a cloned repository, so every check has to
-	// name them.
+	// name those that a tool of the setup reads.
 	Kept map[string]bool `json:"kept,omitempty"`
 	// PersonalTools are the tools that someone applied with although the
 	// project does not mention them.
