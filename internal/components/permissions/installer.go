@@ -192,6 +192,44 @@ func chosenByUser(doc map[string]any, agent domain.AgentID) []string {
 	return keys
 }
 
+// weakRule is a rule in place of one of SquadAI's that lets more through.
+type weakRule struct {
+	name       string
+	is, wanted any
+}
+
+// weakRules finds the rules in doc for the very patterns of SquadAI's that are
+// weaker. A stricter one is no reason to say anything.
+func weakRules(doc map[string]any, agent domain.AgentID) []weakRule {
+	var found []weakRule
+	compare := func(where string, rules, wanted any) {
+		has, _ := rules.(map[string]any)
+		wants, _ := wanted.(map[string]any)
+		for _, pattern := range slices.Sorted(maps.Keys(wants)) {
+			is, set := has[pattern]
+			if set && (is == false || managed.RuleStrength(is) >= 0 && managed.RuleStrength(is) < managed.RuleStrength(wants[pattern])) {
+				found = append(found, weakRule{where + " " + jsonNote(pattern), is, wants[pattern]})
+			}
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(overlayForAgent(agent))) {
+		overlay, _ := overlayForAgent(agent)[key].(map[string]any)
+		if agent != domain.AgentOpenCode {
+			compare(key, doc[key], overlay)
+			continue
+		}
+		sections, _ := doc[key].(map[string]any)
+		for _, name := range slices.Sorted(maps.Keys(sections)) {
+			for _, tool := range slices.Sorted(maps.Keys(overlay)) {
+				if name == tool || SameTool(name, tool) {
+					compare(key+"."+name, sections[name], overlay[tool])
+				}
+			}
+		}
+	}
+	return found
+}
+
 func planDescription(agent domain.AgentID, doc map[string]any) string {
 	return "merge security permissions overlay" + keptNotes(agent, doc)
 }
@@ -202,6 +240,9 @@ func keptNotes(agent domain.AgentID, doc map[string]any) string {
 	var notes []string
 	for _, key := range chosenByUser(doc, agent) {
 		notes = append(notes, fmt.Sprintf("%s=%s kept, you set it yourself", key, jsonNote(doc[key])))
+	}
+	for _, r := range weakRules(doc, agent) {
+		notes = append(notes, fmt.Sprintf("%s=%s kept, SquadAI would set %s", r.name, jsonNote(r.is), jsonNote(r.wanted)))
 	}
 	if agent == domain.AgentOpenCode {
 		word := func(name string, value any) {
@@ -398,7 +439,8 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 }
 
 // SetByUser warns about each setting in the file at path that has one value, and
-// there another one of the user's than SquadAI would set.
+// there another one of the user's than SquadAI would set, and about each rule that
+// is weaker than SquadAI's.
 func SetByUser(projectDir, path string, agent domain.AgentID) []domain.VerifyResult {
 	doc, err := readSettings(projectDir, path, agent)
 	if err != nil && !managed.Unwritable(err) {
@@ -413,6 +455,15 @@ func SetByUser(projectDir, path string, agent domain.AgentID) []domain.VerifyRes
 			Severity:  domain.SeverityWarning,
 			Component: string(domain.ComponentPermissions),
 			Message:   fmt.Sprintf("%s keeps your own %s: %s (SquadAI would set %v)", path, key, value, overlayForAgent(agent)[key]),
+		})
+	}
+	for _, r := range weakRules(doc, agent) {
+		results = append(results, domain.VerifyResult{
+			Check:     "permissions-weaker-rule",
+			Passed:    true,
+			Severity:  domain.SeverityWarning,
+			Component: string(domain.ComponentPermissions),
+			Message:   fmt.Sprintf("%s has %s: %s, which lets more through than SquadAI's own rule, %s", path, r.name, jsonNote(r.is), jsonNote(r.wanted)),
 		})
 	}
 	return results
@@ -793,13 +844,14 @@ func mergeOpenCodePermission(existing, overlay any, order *fileutil.KeyOrder) (u
 }
 
 // GiveWay moves the asks of the overlay in recorded to where they do not stand
-// against a rule of declared: OpenCode applies the last match. It takes out those
+// against a rule of declared, which can also have the same ask: then it is no rule of
+// the overlay. OpenCode applies the last match. It takes out those
 // with no such place and returns them as gone. The rules have the order next then,
 // which is nil when rules can stay as they are.
 func GiveWay(rules, declared any, order *fileutil.KeyOrder, recorded [][]string) (moved any, next *fileutil.KeyOrder, gone [][]string, err error) {
 	current, _ := rules.(map[string]any)
 	asks := slices.DeleteFunc(slices.Clone(recorded), func(path []string) bool {
-		return len(path) != 2 || valueIn(current, path) != "ask" || !decides(declared, path[0], path[1])
+		return len(path) != 2 || valueIn(current, path) != "ask" || asksFor(declared, path) || !decides(declared, path[0], path[1])
 	})
 	if len(asks) == 0 {
 		return rules, nil, nil, nil
@@ -883,7 +935,7 @@ func valueIn(rules map[string]any, path []string) any {
 	return section[path[1]]
 }
 
-// rulesBefore lists the rules for the tool of path that OpenCode reads ahead of it, but those in skip.
+// rulesBefore lists the rules for a command of path that OpenCode reads ahead of it, but those in skip.
 func rulesBefore(rules any, order *fileutil.KeyOrder, path []string, skip [][]string) []string {
 	sections, _ := rules.(map[string]any)
 	var before []string
@@ -900,7 +952,7 @@ func rulesBefore(rules any, order *fileutil.KeyOrder, path []string, skip [][]st
 			if name == path[0] && glob == path[1] {
 				return before
 			}
-			if section[glob] != nil && !isAmong(skip, name, glob) {
+			if section[glob] != nil && !isAmong(skip, name, glob) && Overlap(glob, path[1]) {
 				before = append(before, name+" "+glob)
 			}
 		}
@@ -911,6 +963,17 @@ func rulesBefore(rules any, order *fileutil.KeyOrder, path []string, skip [][]st
 // coversSection reports whether the rules under name are for section, in a version of OpenCode.
 func coversSection(name, section string) bool {
 	return slices.ContainsFunc([]openCodeVersion{1, 2}, func(v openCodeVersion) bool { return Covers(v.section(name), v.section(section)) })
+}
+
+// asksFor reports whether rules have the very ask at path, under either name of its tool.
+func asksFor(rules any, path []string) bool {
+	sections, _ := rules.(map[string]any)
+	for name := range sections {
+		if (name == path[0] || SameTool(name, path[0])) && valueIn(sections, []string{name, path[1]}) == "ask" {
+			return true
+		}
+	}
+	return false
 }
 
 // decides reports whether rules allow or deny something that pattern matches in section.

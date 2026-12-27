@@ -271,6 +271,61 @@ func TestPermissions_OwnAskGivesWayToADeclaredDenyAndComesBack(t *testing.T) {
 	}
 }
 
+func TestPermissions_DeclaredRulesBesideTheOnesOfSquadAISettleAtOnce(t *testing.T) {
+	const force = "git push --force*"
+	for name, c := range map[string]struct {
+		declared map[string]any
+		command  string
+		want     string
+	}{
+		"ask below a deny of everything": {map[string]any{"*": "deny", force: "ask"}, "git push --force x", "ask"},
+		"ask below a deny":               {map[string]any{"git push*": "deny", force: "ask"}, "git push --force x", "deny"},
+		"ask below an allow":             {map[string]any{"git push*": "allow", force: "ask"}, "git push --force x", "ask"},
+		"deny below an allow":            {map[string]any{"git push*": "allow", force: "deny"}, "git push --force x", "deny"},
+		"ask below an allow of all":      {map[string]any{"*": "allow", force: "ask"}, "git push --force x", "ask"},
+		"another ask below its deny":     {map[string]any{"sudo *": "deny", "sudo rm*": "ask"}, "sudo rm x", "ask"},
+		"not one of SquadAI's":           {map[string]any{"npm publish*": "allow", "npm publish --dry*": "ask"}, "npm publish --dry x", "ask"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := setUpTDD(t)
+			editProjectConfig(t, project, func(cfg map[string]any) {
+				object(cfg, "components")["settings"] = map[string]any{"enabled": true}
+				object(object(cfg, "adapters"), "opencode")["settings"] = map[string]any{"permission": map[string]any{"bash": c.declared}}
+			})
+			file := filepath.Join(project, "opencode.json")
+			var first string
+			for n := range 3 {
+				mustRun(t, runApply, "--no-review")
+				body := readFile(t, file)
+				if n == 0 {
+					first = body
+				}
+				if body != first {
+					t.Errorf("apply %d changed the file again:\n%s\nwas\n%s", n+1, body, first)
+				}
+				if got := effectOf(t, body, c.command); got != c.want {
+					t.Errorf("after apply %d %q gets %s, want %s:\n%s", n+1, c.command, got, c.want, body)
+				}
+				passesEveryVerify(t)
+			}
+		})
+	}
+}
+
+// effectOf returns what OpenCode does with command: the last rule that matches counts.
+func effectOf(t *testing.T, config, command string) string {
+	t.Helper()
+	order := fileutil.ReadKeyOrder([]byte(config)).Child("permission").Child("bash")
+	rules := object(parseJSON(t, config), "permission", "bash")
+	effect := "allow"
+	for _, glob := range order.Keys() {
+		if permissions.Covers(glob, command) {
+			effect = rules[glob].(string)
+		}
+	}
+	return effect
+}
+
 func TestPermissions_ADeclaredDenyCountsTheSameInAnOldAndANewProject(t *testing.T) {
 	for name, declared := range map[string]map[string]any{
 		"part of a command":        {"bash": map[string]any{"*prod*": "deny"}},

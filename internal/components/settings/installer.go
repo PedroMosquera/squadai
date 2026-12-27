@@ -225,6 +225,8 @@ type merge struct {
 	declared      bool
 	conflicts     []fileutil.MergeConflict
 	parts         managed.SettingsMerge
+	// want are the settings that the setup declares.
+	want map[string]any
 	// rules is the new order of OpenCode's permission, nil when it does not change.
 	rules *fileutil.KeyOrder
 }
@@ -281,7 +283,7 @@ func (i *Installer) merge(agent domain.AgentID, projectDir, path string, policy 
 		return merge{}, fmt.Errorf("read what the settings set: %w", err)
 	}
 
-	m := merge{existing: existing, doc: make(map[string]any), declared: len(want) > 0, parts: parts}
+	m := merge{existing: existing, doc: make(map[string]any), declared: len(want) > 0, parts: parts, want: want}
 	maps.Copy(m.doc, existing)
 	for key, value := range parts.Values {
 		if m.doc[key] = value; value == nil {
@@ -370,7 +372,7 @@ func (m merge) order(agent domain.AgentID, projectDir, path string, doc map[stri
 				at = at.Child(name)
 			}
 			of := func(values any) any { return valueAt(map[string]any{path[0]: values}, path) }
-			placeRules(at, valueAt(doc, path), of(m.parts.Wrote(path[0])), of(m.parts.Shared(path[0])), of(treeOf(m.parts.Others[path[0]])))
+			placeRules(at, valueAt(doc, path), of(m.parts.Wrote(path[0])), withSame(of(m.parts.Shared(path[0])), of(m.want[path[0]]), valueAt(doc, path)), of(treeOf(m.parts.Others[path[0]])))
 		}
 	}
 	return order, nil
@@ -380,7 +382,8 @@ func (m merge) order(agent domain.AgentID, projectDir, path string, doc map[stri
 // one that matches: a rule of the setup goes after those it asks for that sort
 // before it, the general ones, and after each that it restricts, but ahead of a
 // deny that is not its own and that it is weaker than, of a stricter rule that
-// only the user has, and of each stricter one of the setup that sorts after it.
+// only the user has, and of each stricter one of the setup that sorts after it or
+// that it would cover.
 func placeRules(order *fileutil.KeyOrder, rules, own, shared, overlay any) {
 	all, _ := rules.(map[string]any)
 	mine, _ := own.(map[string]any)
@@ -397,7 +400,7 @@ func placeRules(order *fileutil.KeyOrder, rules, own, shared, overlay any) {
 				}
 			}
 			stricter := slices.IndexFunc(keys, func(key string) bool {
-				return mine[key] != nil && key > name && managed.RuleStrength(all[key]) > strength && permissions.Overlap(key, name)
+				return (mine[key] != nil || both[key] != nil) && managed.RuleStrength(all[key]) > strength && (key > name && permissions.Overlap(key, name) || permissions.Covers(name, key))
 			})
 			if stricter >= 0 {
 				at = min(at, stricter)
@@ -415,6 +418,25 @@ func placeRules(order *fileutil.KeyOrder, rules, own, shared, overlay any) {
 		}
 		placeRules(order.Child(name), all[name], mine[name], both[name], asks[name])
 	}
+}
+
+// withSame returns shared together with the rules of declared that rules have too:
+// SquadAI's own overlay can have written one before the setup declared it.
+func withSame(shared, declared, rules any) any {
+	out := map[string]any{}
+	if both, _ := shared.(map[string]any); both != nil {
+		maps.Copy(out, both)
+	}
+	asked, _ := declared.(map[string]any)
+	all, _ := rules.(map[string]any)
+	for name, value := range asked {
+		if _, isMap := value.(map[string]any); isMap {
+			out[name] = withSame(out[name], value, all[name])
+		} else if value == all[name] {
+			out[name] = value
+		}
+	}
+	return out
 }
 
 // treeOf returns nested objects in which each of paths leads to a value.
