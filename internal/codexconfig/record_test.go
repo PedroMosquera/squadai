@@ -611,7 +611,9 @@ func TestPlanFor_NamesTheValuesThatNoRecordExplains(t *testing.T) {
 		"env":                   {context7 + env, "context7", context7, []string{"env.A", "env.B"}},
 		"headers":               {api + headers, "api", api, []string{"http_headers.X", "http_headers.Y"}},
 		"one that is asked for": {context7 + env, "context7", context7 + "\nenv = { A = \"1\" }", []string{"env.B"}},
-		"asked for otherwise":   {context7 + env, "context7", context7 + "\nenv = { A = \"3\", B = \"2\" }", nil},
+		"asked for otherwise":   {context7 + env, "context7", context7 + "\nenv = { A = \"3\", B = \"2\" }", []string{"env.A"}},
+		"a header otherwise":    {api + headers, "api", api + "\nhttp_headers = { X = \"3\", Y = \"2\" }", []string{"http_headers.X"}},
+		"in a table, otherwise": {context7 + table, "context7", context7 + "\nenv = { A = \"1\", B = \"3\" }", []string{"env.B"}},
 		"in a table":            {context7 + table, "context7", context7, []string{"env.A", "env.B"}},
 		"headers in a table":    {api + "\n\n[mcp_servers.api.http_headers]\nX = \"1\"", "api", api, []string{"http_headers.X"}},
 		"in a table, asked for": {context7 + table, "context7", context7 + "\nenv = { A = \"1\", B = \"2\" }", nil},
@@ -628,7 +630,7 @@ func TestPlanFor_NamesTheValuesThatNoRecordExplains(t *testing.T) {
 				t.Errorf("unknown = %v, want %v:\n%s", p.Unknown, c.want, p.Next)
 			}
 			for _, setting := range c.want {
-				if _, key, _ := strings.Cut(setting, "."); !strings.Contains(p.Next, key+" = ") {
+				if _, key, _ := strings.Cut(setting, "."); !strings.Contains(p.Next, key+" = ") || strings.Contains(p.Next, "\"3\"") {
 					t.Errorf("%s is gone:\n%s", setting, p.Next)
 				}
 			}
@@ -896,7 +898,8 @@ func TestPlanFor_ABlockWithoutARecord(t *testing.T) {
 		"nothing asked for":              {olderContext + "\n\n" + squadai + "\n\n" + oldGitHub, nil, nil, []string{"mcp_servers"}},
 		"newer version":                  {olderContext, one("context7", context7), []string{"4.3.0"}, []string{"4.2.0"}},
 		"new way to start":               {oldGitHub, one("github", newGitHub), []string{"docker"}, []string{"npx"}},
-		"old value in the setup's env":   {"[mcp_servers.api]\ncommand = \"a\"\nenv = { TOKEN = \"old\", KEY = \"s\" }", one("api", "[mcp_servers.api]\ncommand = \"a\"\nenv = { TOKEN = \"new\" }"), []string{"new"}, []string{"old", "KEY"}},
+		"old value in the setup's env":   {"[mcp_servers.api]\ncommand = \"a\"\nenv = { TOKEN = \"old\", KEY = \"s\" }", one("api", "[mcp_servers.api]\ncommand = \"a\"\nenv = { TOKEN = \"new\" }"), []string{"old", "KEY"}, []string{"new"}},
+		"another variable in the setup":  {"[mcp_servers.api]\ncommand = \"a\"\nenv = { TOKEN = \"old\", KEY = \"s\" }", one("api", "[mcp_servers.api]\ncommand = \"a\"\nenv = { TOKEN = \"old\", URL = \"new\" }"), []string{"old", "new"}, []string{"KEY"}},
 		"env that the user added":        {olderContext + "\nenv = { KEY = \"s\" }", one("context7", context7), []string{"4.3.0", `KEY = "s"`}, []string{"4.2.0"}},
 		"setting that the user added":    {olderContext + "\nstartup_timeout_sec = 20\nenv_vars = [\"MINE\"]", one("context7", context7), []string{"4.3.0", "startup_timeout_sec = 20", "MINE"}, []string{"4.2.0"}},
 		"list the setup has too":         {"[mcp_servers.api]\ncommand = \"a\"\nenv_vars = [\"MINE\", \"T\"]", one("api", "[mcp_servers.api]\ncommand = \"a\"\nenv_vars = [\"T\"]"), []string{"MINE", "T"}, nil},

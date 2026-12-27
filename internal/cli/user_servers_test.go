@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -483,6 +484,34 @@ func TestServerFields_KeyThatTheUserFilledInSurvivesAnUpgrade(t *testing.T) {
 			if got, want := serverOf(t, file, "local")[envKey], any(map[string]any{"KEY": "SECRET", "MODE": "a"}); !reflect.DeepEqual(got, want) {
 				t.Fatalf("%s = %v, want %v", envKey, got, want)
 			}
+		}
+	})
+}
+
+func TestServerFields_RightAfterAnUpgradeAnotherCommandIsNamed(t *testing.T) {
+	inEveryServerFile(t, func(t *testing.T, file, _ string) {
+		setServer(t, "local", localServer(nil, "npx", "-y", "foo@1.0.0"))
+		setServer(t, "newer", localServer(nil, "npx", "-y", "bar@1.0.0"))
+		setServer(t, "remote", remoteServer(nil))
+		runApplyOutput(t)
+		forgetFields(t)
+		setServer(t, "newer", localServer(nil, "npx", "-y", "bar@2.0.0"))
+		command := map[string]any{"command": "mine", "args": []any{"--key=SECRET"}}
+		if file == "opencode.json" {
+			command = map[string]any{"command": []any{"mine", "--key=SECRET"}}
+		}
+		editServer(t, file, "local", func(s map[string]any) { maps.Copy(s, command) })
+		editServer(t, file, "remote", func(s map[string]any) { s["url"] = "https://mine.example/?token=SECRET" })
+		out := runApplyOutput(t)
+		if len(linesWith(out, "Note: ", file, "local", "backup")) != 1 || len(linesWith(out, "Note: ", file, "remote", "backup")) != 1 || len(linesWith(out, "Note: ", "newer")) != 0 || strings.Contains(out, "SECRET") {
+			t.Errorf("nobody hears that SquadAI replaced them:\n%s", out)
+		}
+		if again := runApplyOutput(t); strings.Contains(again, "Note: ") && len(linesWith(again, "Note: ", file)) != 0 {
+			t.Errorf("a second apply says it again:\n%s", again)
+		}
+		setServer(t, "local", localServer(nil, "npx", "-y", "other@1.0.0"))
+		if out := runApplyOutput(t); len(linesWith(out, "Note: ", file, "local")) != 0 {
+			t.Errorf("the record has what SquadAI wrote, and only the setup changed:\n%s", out)
 		}
 	})
 }

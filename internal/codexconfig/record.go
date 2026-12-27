@@ -395,7 +395,7 @@ func (p *Plan) wrote(servers map[string]string) map[string]string {
 		if twice(name) || older && offered || !p.known && same(StartOf(asked)) {
 			out[name] = f.common(t, asked)
 			known, all := serverIn(out[name]), serverIn(f.serverText(name, &t))
-			for _, key := range []string{"env", "http_headers"} {
+			for _, key := range keyHolders {
 				for _, setting := range missing(key, all[key], known[key]) {
 					if asked != nil && slices.Contains(missing(key, all[key], asked[key]), setting) {
 						p.Unknown[name] = append(p.Unknown[name], setting)
@@ -442,15 +442,21 @@ func settingsOf(table string) map[string]any {
 
 // common returns t with what starts the server, and of its other values the parts
 // that server has too, whatever their value: without a record nobody can say who
-// changed one, and older versions replaced it at every apply.
+// changed one, and older versions replaced it at every apply. A variable or header
+// that differs is not what SquadAI wrote: people fill in their keys there.
 func (f *file) common(t table, server map[string]any) string {
 	out := f.lines[t.header]
-	in := serverIn(f.text(t))
+	in := serverIn(f.serverText(t.server(), &t))
 	for _, key := range slices.Sorted(maps.Keys(in)) {
 		value := in[key]
 		if parts, ok := value.(map[string]any); ok {
 			has, _ := server[key].(map[string]any)
 			maps.DeleteFunc(parts, func(part string, _ any) bool { return has[part] == nil })
+			if slices.Contains(keyHolders, key) {
+				for part := range parts {
+					parts[part] = has[part]
+				}
+			}
 		} else if _, ok := value.([]any); ok && !slices.Contains(startKeys, key) {
 			value = server[key]
 		}
@@ -465,6 +471,9 @@ func (f *file) common(t table, server map[string]any) string {
 	}
 	return out
 }
+
+// keyHolders are the settings in which people fill in their keys.
+var keyHolders = []string{"env", "http_headers"}
 
 // oldGitHub is how versions before 0.10 started the github server.
 var oldGitHub = []string{"npx", "-y", "@modelcontextprotocol/server-github"}

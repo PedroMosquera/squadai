@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -703,7 +704,7 @@ func TestCodexConfig_AfterAnUpgradeTheReasonForLeavingSettingsOutIsTrue(t *testi
 		says   string
 		not    string
 	}{
-		"other values":    {map[string]any{"enabled": true, "command": []string{"npx", "-y", "foo@1.0.0"}, "environment": map[string]string{"A": "2"}}, "other values", "something else"},
+		"other values":    {map[string]any{"enabled": true, "command": []string{"npx", "-y", "foo@1.0.0"}, "environment": map[string]string{"A": "1", "B": "2"}}, "other values", "something else"},
 		"another command": {map[string]any{"enabled": true, "command": []string{"npx", "-y", "foo@2.0.0"}, "environment": map[string]string{"A": "1"}}, "something else", "other values"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -717,6 +718,18 @@ func TestCodexConfig_AfterAnUpgradeTheReasonForLeavingSettingsOutIsTrue(t *testi
 				t.Errorf("the reason is not true: %q", lines)
 			}
 		})
+	}
+}
+
+func TestCodexConfig_AKeyThatTheUserFilledInSurvivesAnUpgrade(t *testing.T) {
+	path := codexProject(t, "model = \"x\"\n\n# squadai:mcp:start\n[mcp_servers.foo]\ncommand = \"npx\"\nargs = [\"-y\", \"foo@1.0.0\"]\nenv = { KEY = \"SECRET\", MODE = \"a\" }\n# squadai:mcp:end\n")
+	changeServers(t, map[string]any{"foo": map[string]any{"enabled": true, "command": []string{"npx", "-y", "foo@1.0.0"}, "environment": map[string]string{"KEY": "put-yours-here", "MODE": "a"}}})
+	if out := runApplyOutput(t); len(linesWith(out, "Note: ", "foo", path, "env.KEY")) != 1 || strings.Contains(out, "env.MODE") || strings.Contains(out, "SECRET") {
+		t.Errorf("nobody hears that the key differs from the setup:\n%s", out)
+	}
+	runApplyOutput(t)
+	if got, want := codexServers(t, path)["foo"]["env"], any(map[string]any{"KEY": "SECRET", "MODE": "a"}); !reflect.DeepEqual(got, want) {
+		t.Errorf("env = %v, want %v", got, want)
 	}
 }
 

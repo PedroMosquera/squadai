@@ -611,8 +611,8 @@ func TestOwnership_WithoutARecordOfValuesEachOneThatGoesIsNamed(t *testing.T) {
 		now  domain.MCPServerDef
 		want string
 	}{
-		"another address": {moved, ": headers.KEY, headers.X."},
-		"now local":       {local, ": headers.KEY, headers.X."},
+		"another address": {moved, ": headers.KEY, headers.X, url."},
+		"now local":       {local, "command, headers.KEY, headers.X, url."},
 	} {
 		for _, adapter := range ownershipAdapters() {
 			t.Run(name+", "+string(adapter.ID()), func(t *testing.T) {

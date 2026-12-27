@@ -45,6 +45,8 @@ type keptServer struct {
 	left   bool     // the setup dropped it, and SquadAI cannot take it out
 	gone   bool     // the setup dropped it, and SquadAI takes it out
 	stays  bool     // the setup dropped it, and nothing proves that it is SquadAI's
+	// replaced says that it started something else, and no record tells who changed it.
+	replaced bool
 }
 
 func (m serverMerge) changed() bool { return !reflect.DeepEqual(m.before, m.doc) }
@@ -195,8 +197,13 @@ func (i *Installer) mergeServers(agent domain.AgentID, path, projectDir string, 
 		case isMap && (claimed || lost):
 			var dropped []string
 			merged, dropped, conflict = cfg.mergeFields(have, want, record, known, override, moved)
+			replaced := !known && moved && !same
+			if replaced {
+				starts := slices.DeleteFunc(cfg.differences(have, want), func(field string) bool { return !slices.Contains(startFields, field) })
+				dropped = slices.Sorted(slices.Values(append(starts, dropped...)))
+			}
 			if len(dropped) > 0 {
-				m.dropped = append(m.dropped, keptServer{name: name, fields: dropped})
+				m.dropped = append(m.dropped, keptServer{name: name, fields: dropped, replaced: replaced})
 			}
 			claimed = claimed || !reflect.DeepEqual(merged, have)
 		case claimed || override:
@@ -386,6 +393,8 @@ func (i *Installer) planServers(adapter domain.Adapter, targetPath, projectDir, 
 			note = wentNote
 		} else if d.stays {
 			note = staysNote
+		} else if d.replaced {
+			note = replacedNote
 		}
 		i.leave(targetPath, note(d.name, targetPath, d.fields))
 	}
