@@ -323,7 +323,7 @@ func rankFiles(r *tokenprofile.Report) []fileRow {
 func printTokenBudgetJSON(w io.Writer, r *tokenprofile.Report) error {
 	files := []tokenBudgetFileJSON{}
 	for _, f := range rankFiles(r) {
-		files = append(files, tokenBudgetFileJSON{Path: f.Path, Category: f.Category, Bytes: f.Bytes, Tokens: f.Tokens})
+		files = append(files, tokenBudgetFileJSON(f))
 	}
 	out := tokenBudgetJSON{
 		Files:       files,
