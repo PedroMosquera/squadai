@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"maps"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 
@@ -34,6 +36,7 @@ func RecordContents(projectRoot string, contents map[string][]byte) error {
 			doc.Contents = make(map[string]string)
 		}
 		doc.Contents[rel] = sum
+		doc.endKeeping(rel)
 		changed = true
 	}
 	if !changed {
@@ -51,6 +54,9 @@ type ContentRecord struct {
 	Known bool
 	// Same reports whether the given content is the recorded one.
 	Same bool
+	// Kept reports whether the user keeps the file as their own. Nothing else is
+	// known about it then.
+	Kept bool
 }
 
 // CompareContent looks up the file at path and compares content with its record.
@@ -62,12 +68,38 @@ func CompareContent(projectRoot, path string, content []byte) (ContentRecord, er
 	if err != nil {
 		return ContentRecord{}, err
 	}
+	if IsKept(projectRoot, doc.Kept, path) {
+		return ContentRecord{Kept: true}, nil
+	}
 	sum, known := doc.Contents[rel]
 	return ContentRecord{
 		Created: slices.Contains(doc.CreatedFiles, rel),
 		Known:   known,
 		Same:    known && sum == Digest(content),
 	}, nil
+}
+
+// IsKept reports whether the user keeps the file at path, by one of the names in
+// kept or through a link. No link reaches a file that nobody can keep.
+func IsKept(projectRoot string, kept map[string]bool, path string) bool {
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(projectRoot, path)
+	}
+	if len(kept) == 0 || canKeep != nil && !canKeep(projectRoot, path) {
+		return false
+	}
+	info, err := os.Stat(path)
+	for name := range kept {
+		known := filepath.Join(projectRoot, name)
+		if known == path {
+			return true
+		}
+		other, missing := os.Stat(known)
+		if err == nil && missing == nil && os.SameFile(info, other) {
+			return true
+		}
+	}
+	return false
 }
 
 // Digest identifies the content of a file. It ignores line endings, which git
@@ -87,7 +119,7 @@ func ListRecordedFiles(projectRoot string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	all := slices.Concat(doc.CreatedFiles, slices.Collect(maps.Keys(doc.ManagedFiles)), slices.Collect(maps.Keys(doc.Contents)))
+	all := slices.Concat(doc.CreatedFiles, slices.Collect(maps.Keys(doc.ManagedFiles)), slices.Collect(maps.Keys(doc.Contents)), slices.Collect(maps.Keys(doc.Kept)))
 	slices.Sort(all)
 	return slices.Compact(all), nil
 }
@@ -153,4 +185,38 @@ func ListPersonalTools(projectRoot string) ([]string, error) {
 
 	doc, err := readSidecar(projectRoot)
 	return doc.PersonalTools, err
+}
+
+// ListKept returns the files that the user keeps as their own (relative paths),
+// and whether SquadAI created them.
+func ListKept(projectRoot string) (map[string]bool, error) {
+	mu.Lock()
+	defer mu.Unlock()
+
+	doc, err := readSidecar(projectRoot)
+	return doc.Kept, err
+}
+
+// KeepFiles records that the user keeps the files at paths, all inside the
+// project, as their own. That ends when SquadAI writes the file again.
+func KeepFiles(projectRoot string, paths []string) error {
+	mu.Lock()
+	defer mu.Unlock()
+
+	doc, err := readSidecar(projectRoot)
+	if err != nil {
+		return err
+	}
+	for _, path := range paths {
+		_, rel, err := locate(projectRoot, path)
+		if err != nil {
+			return err
+		}
+		if doc.Kept == nil {
+			doc.Kept = make(map[string]bool)
+		}
+		doc.Kept[rel] = doc.Kept[rel] || slices.Contains(doc.CreatedFiles, rel)
+	}
+	doc.releaseKept()
+	return writeSidecar(projectRoot, doc)
 }

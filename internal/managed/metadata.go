@@ -38,6 +38,10 @@ type sidecarDoc struct {
 	// Contents holds a digest of each file SquadAI writes as a whole, as it
 	// last wrote it, so a later change by the user can be told apart.
 	Contents map[string]string `json:"contents,omitempty"`
+	// Kept are files that the user keeps as their own, and whether SquadAI
+	// created them. It comes with a cloned repository, so every check has to
+	// name those that a tool of the setup reads.
+	Kept map[string]bool `json:"kept,omitempty"`
 	// PersonalTools are the tools that someone applied with although the
 	// project does not mention them.
 	PersonalTools []string `json:"personal_tools,omitempty"`
@@ -365,7 +369,43 @@ func readSidecar(projectRoot string) (sidecarDoc, error) {
 			delete(doc.Contents, f)
 		}
 	}
+	maps.DeleteFunc(doc.Kept, func(f string, _ bool) bool {
+		return !insideProject(f) || canKeep != nil && !canKeep(projectRoot, filepath.Join(projectRoot, f))
+	})
+	doc.releaseKept()
 	return doc, nil
+}
+
+// canKeep says which files a record can give to the user. Without a limit, one
+// that comes with a repository could hide any file from the checks.
+var canKeep func(projectRoot, path string) bool
+
+// RegisterCanKeep sets the limit. Call it from init only.
+func RegisterCanKeep(can func(projectRoot, path string) bool) { canKeep = can }
+
+// releaseKept drops what else the record says about the files in Kept. Another
+// branch or an older version may have put it back.
+func (doc *sidecarDoc) releaseKept() {
+	doc.CreatedFiles = slices.DeleteFunc(doc.CreatedFiles, func(f string) bool {
+		_, kept := doc.Kept[f]
+		if kept {
+			doc.Kept[f] = true
+		}
+		return kept
+	})
+	for f := range doc.Kept {
+		delete(doc.Contents, f)
+		delete(doc.ManagedFiles, f)
+	}
+}
+
+// endKeeping makes file SquadAI's again, which has written it.
+func (doc *sidecarDoc) endKeeping(file string) {
+	if doc.Kept[file] && !slices.Contains(doc.CreatedFiles, file) {
+		doc.CreatedFiles = append(doc.CreatedFiles, file)
+		slices.Sort(doc.CreatedFiles)
+	}
+	delete(doc.Kept, file)
 }
 
 // readDoc returns an empty doc if the file does not exist; returns an error
@@ -431,6 +471,7 @@ func TrackCreatedFile(projectRoot, relPath string) error {
 		}
 	}
 
+	delete(doc.Kept, relPath)
 	doc.CreatedFiles = append(doc.CreatedFiles, relPath)
 	sort.Strings(doc.CreatedFiles)
 

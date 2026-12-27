@@ -337,6 +337,10 @@ func ForgetFile(projectRoot, path string) error {
 		delete(doc.Contents, rel)
 		changed = true
 	}
+	if _, ok := doc.Kept[rel]; ok {
+		delete(doc.Kept, rel)
+		changed = true
+	}
 	kept := doc.CreatedFiles[:0]
 	for _, f := range doc.CreatedFiles {
 		if f == rel {

@@ -145,6 +145,9 @@ func Run(args []string, stdout, stderr io.Writer) error {
 	case "audit":
 		return cli.RunAudit(args[1:], stdout)
 
+	case "keep":
+		return cli.RunKeep(args[1:], stdout)
+
 	case "install-hooks":
 		return cli.RunInstallHooks(args[1:], stdout)
 
@@ -484,6 +487,11 @@ func buildCommandRegistry() helpOutput {
 					{Name: "--since", Type: "duration", Description: "Filter events newer than duration (e.g. 24h)"},
 					{Name: "--filter", Type: "string", Description: "Filter by event kind (e.g. drift)"},
 				},
+			},
+			{
+				Name:        "keep",
+				Group:       groupAdvanced,
+				Description: "Keep your own version of a role, skill, command or workflow that SquadAI wrote.",
 			},
 			{
 				Name:        "install-hooks",

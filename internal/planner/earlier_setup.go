@@ -112,6 +112,9 @@ func (w *wholeFiles) rolesWithoutRecord() map[string]string {
 		if err != nil || record.Known {
 			return nil
 		}
+		if record.Kept {
+			continue
+		}
 		if component == domain.ComponentAgents {
 			roles[path] = w.plainText(path, data)
 		}

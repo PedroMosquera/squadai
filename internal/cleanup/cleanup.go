@@ -46,6 +46,7 @@ const (
 	NotPlainTOML = "SquadAI cannot take its MCP servers out of it: "
 	Unreadable   = "it cannot be read"
 	NotWritten   = "SquadAI did not write it"
+	KeptByUser   = "you keep it as your own"
 	ThereBefore  = "it was there before SquadAI used it"
 	NoOrigin     = "nothing on record says that SquadAI created it"
 	Outside      = "a link leads out of the project"
@@ -162,6 +163,8 @@ func inspectWhole(projectDir, path string, component domain.ComponentID, data []
 		return Removal{}, err
 	}
 	switch {
+	case record.Kept:
+		return Removal{Kind: Keep, Why: KeptByUser}, nil
 	case record.Known && !record.Same:
 		return Removal{Kind: Keep, Why: Changed}, nil
 	case !record.Same && !record.Created:
@@ -264,10 +267,22 @@ func Record(projectDir string, actions []domain.PlannedAction) error {
 		}
 		contents[path] = SquadAIText(component, data)
 	}
+	paths := slices.Collect(maps.Keys(contents))
+	kept, err := managed.ListKept(projectDir)
+	if err != nil {
+		return err
+	}
+	for name, created := range kept {
+		for _, path := range paths {
+			if managed.IsKept(projectDir, map[string]bool{name: created}, path) {
+				contents[filepath.Join(projectDir, name)] = contents[path]
+			}
+		}
+	}
 	if err := managed.RecordContents(projectDir, contents); err != nil {
 		return err
 	}
-	return forgetOtherNames(projectDir, slices.Collect(maps.Keys(contents)))
+	return forgetOtherNames(projectDir, paths)
 }
 
 // forgetOtherNames drops what is on record under any other name that leads to
@@ -406,6 +421,17 @@ func WholeFileComponent(projectDir, path string) domain.ComponentID {
 		}
 	}
 	return ""
+}
+
+func init() { managed.RegisterCanKeep(CanKeep) }
+
+// CanKeep reports whether the user can make the file at path their own.
+func CanKeep(projectDir, path string) bool {
+	switch WholeFileComponent(projectDir, path) {
+	case domain.ComponentAgents, domain.ComponentCommands, domain.ComponentSkills, domain.ComponentWorkflows:
+		return true
+	}
+	return false
 }
 
 // ToolComponent is WholeFileComponent for the role, skill, command and
