@@ -267,8 +267,8 @@ type AgentDef struct {
 	Permission  map[string]string `json:"permission,omitempty"`
 
 	// Tools is the allowlist of tool names this agent may use (e.g. ["Read","Bash"]).
-	// Empty means all tools are permitted. For Claude Code the list is rendered as a
-	// comma-separated string; for OpenCode it is rendered as a YAML bool map.
+	// Empty means all tools are permitted. Claude Code gets the list. OpenCode gets a
+	// deny for each of its built-in tools that is not on it. Other tools get nothing.
 	Tools []string `json:"tools,omitempty"`
 
 	// Skills lists skill file paths relative to the project's skills directory.

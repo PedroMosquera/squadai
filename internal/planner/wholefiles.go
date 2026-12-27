@@ -230,6 +230,11 @@ func (w *wholeFiles) texts(setup *domain.MergedConfig) map[string]bool {
 						own[w.digest(a.TargetPath, earlier)] = true
 					}
 				}
+				if def, custom := setup.Agents[agents.CustomName(a)]; custom && a.Component == domain.ComponentAgents {
+					if earlier, err := agents.EarlierCustomRole(a.Agent, agents.CustomName(a), def); err == nil {
+						own[w.digest(a.TargetPath, []byte(earlier))] = true
+					}
+				}
 			})
 		}
 	}
@@ -280,5 +285,8 @@ func (w *wholeFiles) digest(path string, data []byte) string {
 func (w *wholeFiles) plainText(path string, data []byte) string {
 	text := fileutil.PlainText(string(data))
 	text = string(cleanup.SquadAIText(cleanup.WholeFileComponent(w.projectDir, path), []byte(text)))
+	if filepath.Dir(path) == filepath.Join(w.projectDir, ".opencode", "agents") {
+		text = agents.WithoutToolsOn(text)
+	}
 	return strings.TrimRight(earlierPhrases.Replace(text), "\n")
 }

@@ -2,8 +2,10 @@ package agents
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/assets"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
+	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/marker"
 	"github.com/PedroMosquera/squadai/internal/model"
 	"github.com/PedroMosquera/squadai/internal/modelcatalog"
@@ -861,7 +864,7 @@ func (i *Installer) renderMarkerInjectionContent(action domain.PlannedAction, va
 
 // renderCustomAgentContent computes the content for a custom agent file.
 func (i *Installer) renderCustomAgentContent(action domain.PlannedAction) (string, error) {
-	return i.customAgentContent(action.Agent, strings.TrimPrefix(action.ID, string(action.Agent)+"-agent-"))
+	return i.customAgentContent(action.Agent, CustomName(action))
 }
 
 // customAgentNames lists the single-file agents this installer manages for
@@ -899,9 +902,7 @@ func (i *Installer) customAgentContent(agentID domain.AgentID, name string) (str
 }
 
 // renderAgent generates the markdown content for an agent definition with YAML frontmatter.
-// New Claude-specific fields (Tools, Skills, MaxTurns, Memory, Effort) are rendered here
-// in a neutral format; TranslateFrontmatter converts them to Claude-native syntax when
-// the agent is destined for .claude/agents/.
+// TranslateFrontmatter turns it into what Claude Code reads.
 func renderAgent(name string, def domain.AgentDef) string {
 	var b strings.Builder
 	b.WriteString("---\n")
@@ -923,16 +924,8 @@ func renderAgent(name string, def domain.AgentDef) string {
 			b.WriteString(fmt.Sprintf("  %s: %s\n", k, def.Permission[k]))
 		}
 	}
-	// Tools: emit as OpenCode-style bool map; TranslateFrontmatter converts to
-	// comma-separated list for Claude Code.
 	if len(def.Tools) > 0 {
-		toolKeys := make([]string, len(def.Tools))
-		copy(toolKeys, def.Tools)
-		sort.Strings(toolKeys)
-		b.WriteString("tools:\n")
-		for _, t := range toolKeys {
-			b.WriteString(fmt.Sprintf("  %s: true\n", strings.ToLower(t)))
-		}
+		b.WriteString(fmt.Sprintf("tools: %s\n", strings.Join(def.Tools, ", ")))
 	}
 	// Skills: list of skill file paths (Claude Code only).
 	if len(def.Skills) > 0 {
@@ -967,56 +960,58 @@ func renderAgent(name string, def domain.AgentDef) string {
 	return b.String()
 }
 
-// renderAgentForAdapter renders an agent definition for a specific adapter.
-// For Claude Code the content is translated to Claude-native frontmatter.
-// For all other adapters, Claude-only fields (skills, max_turns, memory, effort,
-// and the tools bool map) are stripped so they don't pollute adapter configs that
-// don't understand them.
+// renderAgentForAdapter renders a role of the setup for one tool. Only Claude Code
+// reads skills, max_turns, memory and effort.
 func renderAgentForAdapter(agentID domain.AgentID, name string, def domain.AgentDef) (string, error) {
-	content := renderAgent(name, def)
 	if agentID == domain.AgentClaudeCode {
-		return claude.TranslateFrontmatter(content, name, "project")
+		return claude.TranslateFrontmatter(renderAgent(name, def), name, "project")
 	}
-	return stripClaudeOnlyFields(content), nil
+	if agentID == domain.AgentOpenCode && len(def.Tools) > 0 {
+		def.Permission = deniedBesides(def.Tools, def.Permission)
+	}
+	def.Tools, def.Skills, def.MaxTurns, def.Memory, def.Effort = nil, nil, 0, nil, ""
+	return renderAgent(name, def), nil
 }
 
-// stripClaudeOnlyFields removes frontmatter keys that are only meaningful for
-// Claude Code agents so they don't appear in Cursor / Windsurf / OpenCode files.
-func stripClaudeOnlyFields(content string) string {
-	const sep = "---\n"
-	// Split on the closing frontmatter delimiter.
-	first := strings.Index(content, sep)
-	if first < 0 {
-		return content
-	}
-	second := strings.Index(content[first+len(sep):], sep)
-	if second < 0 {
-		return content
-	}
-	fmStart := first + len(sep)
-	fmEnd := fmStart + second
+// openCodeTools are the permissions of OpenCode's built-in tools.
+var openCodeTools = []string{"bash", "edit", "glob", "grep", "read", "skill", "task", "todowrite", "webfetch", "websearch"}
 
-	frontmatter := content[fmStart:fmEnd]
-	body := content[fmEnd+len(sep):]
-
-	// Strip known Claude-only keys and their multi-line values.
-	claudeOnlyKeys := []string{"skills", "max_turns", "memory", "effort", "tools"}
-	var kept []string
-	lines := strings.Split(frontmatter, "\n")
-	skip := false
-	for _, line := range lines {
-		// Detect a new top-level key (no leading space).
-		if len(line) > 0 && line[0] != ' ' && strings.Contains(line, ":") {
-			key := strings.SplitN(line, ":", 2)[0]
-			skip = containsStr(claudeOnlyKeys, strings.TrimSpace(key))
-		}
-		if !skip {
-			kept = append(kept, line)
+// deniedBesides returns permission with a deny for each tool that is neither in it
+// nor in tools. OpenCode puts the rules of a role over those of the user, so an
+// allow for the tools in the list would lift a deny of theirs.
+func deniedBesides(tools []string, permission map[string]string) map[string]string {
+	named := map[string]bool{}
+	for _, tool := range slices.Concat(tools, slices.Collect(maps.Keys(permission))) {
+		named[managed.ToolOf(strings.ToLower(tool))] = true
+	}
+	all := maps.Clone(permission)
+	for _, tool := range openCodeTools {
+		if !named[managed.ToolOf(tool)] {
+			if all == nil {
+				all = map[string]string{}
+			}
+			all[tool] = "deny"
 		}
 	}
+	return all
+}
 
-	rebuilt := sep + strings.Join(kept, "\n") + sep + body
-	return rebuilt
+// EarlierCustomRole returns how versions up to 0.11.0 wrote a role of the setup
+// that says more than its description, mode, model, permission and prompt.
+func EarlierCustomRole(agentID domain.AgentID, name string, def domain.AgentDef) (string, error) {
+	brokeOff := agentID != domain.AgentClaudeCode &&
+		(len(def.Tools) > 0 || len(def.Skills) > 0 || def.MaxTurns > 0 || len(def.Memory) > 0 || def.Effort != "")
+	def.Tools = nil
+	text, err := renderAgentForAdapter(agentID, name, def)
+	if brokeOff {
+		text = strings.Replace(text, "\n---\n", "---\n", 1)
+	}
+	return text, err
+}
+
+// CustomName returns the name that a role from config has there.
+func CustomName(action domain.PlannedAction) string {
+	return strings.TrimPrefix(action.ID, string(action.Agent)+"-agent-")
 }
 
 // memoryProtocolAsset returns the path of the per-adapter memory-protocol asset
@@ -1139,19 +1134,24 @@ func sortedTeamRoles(m map[string]domain.TeamRole) []string {
 // maybeTranslateContent translates the rendered agent content to the adapter-native
 // frontmatter format. For Claude Code, this converts OpenCode-style YAML frontmatter
 // to Claude's native format (name, color, model, memory fields; stripped mode field).
-// For all other adapters the content is returned unchanged.
 func (i *Installer) maybeTranslateContent(agentID domain.AgentID, roleName, content string) (string, error) {
-	if agentID != domain.AgentClaudeCode {
-		return content, nil
+	switch agentID {
+	case domain.AgentClaudeCode:
+		return claude.TranslateFrontmatter(content, roleName, "project")
+	case domain.AgentOpenCode:
+		return WithoutToolsOn(content), nil
 	}
-	return claude.TranslateFrontmatter(content, roleName, "project")
+	return content, nil
 }
 
-func containsStr(slice []string, s string) bool {
-	for _, v := range slice {
-		if v == s {
-			return true
-		}
-	}
-	return false
+var (
+	toolOn  = regexp.MustCompile(`(?m)^  (?:bash|edit|glob|grep|read|write): true\n`)
+	noTools = regexp.MustCompile(`(?m)^tools:\n([^ ])`)
+)
+
+// WithoutToolsOn returns a role of SquadAI's without the tools that its front matter
+// switches on. OpenCode has them on anyway, and would put this over a deny of the user.
+func WithoutToolsOn(role string) string {
+	front := frontMatter(role)
+	return noTools.ReplaceAllString(toolOn.ReplaceAllString(front, ""), "$1") + role[len(front):]
 }
