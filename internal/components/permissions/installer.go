@@ -1199,16 +1199,20 @@ func GiveWay(doc map[string]any, declared any, places *fileutil.KeyOrder, record
 		}
 		setRule(own, path, "ask")
 	}
-	if next, err = reordered(order, left); err != nil {
-		return nil, nil, nil, err
-	}
-	_, merged := mergeOpenCodePermission(left, own, next, switchesIn(doc, places))
-	placed, _ := merged.(map[string]any)
-	for _, path := range asks {
-		if valueIn(placed, path) == "ask" {
-			setRule(left, path, "ask")
-		} else {
-			gone = append(gone, path)
+	next = order
+	// An ask without a place beside the switches gets the one it has without them:
+	// next to a rule for the tool, OpenCode 1 does not read its switch.
+	for _, tools := range []toolSwitches{switchesIn(doc, places), {}} {
+		if next, err = reordered(next, left); err != nil {
+			return nil, nil, nil, err
+		}
+		_, merged := mergeOpenCodePermission(left, own, next, tools)
+		placed, _ := merged.(map[string]any)
+		gone = slices.DeleteFunc(slices.Clone(asks), func(path []string) bool { return valueIn(placed, path) == "ask" })
+		for _, path := range asks {
+			if !isAmong(gone, path[0], path[1]) {
+				setRule(left, path, "ask")
+			}
 		}
 	}
 	stays := func(path []string) bool {

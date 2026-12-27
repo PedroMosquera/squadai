@@ -221,6 +221,21 @@ func TestPermissions_AForgedRecordTakesNoRuleOfTheUser(t *testing.T) {
 	}
 }
 
+func TestPermissions_AForgedRecordTakesNoRuleOfTheUserBesideADeclaredOne(t *testing.T) {
+	project, path := setUpRules(t, `{"theme": "mine"}`)
+	declareForOpenCode(t, project, map[string]any{"bash": map[string]any{"deploy prod*": "allow"}})
+	applyOutput(t)
+	addRules(t, path, map[string]any{"bash": map[string]any{"deploy *": "ask"}})
+	if err := managed.AddManagedPaths(project, "opencode.json", "permission", [][]string{{"bash", "deploy *"}}); err != nil {
+		t.Fatal(err)
+	}
+	switchTools(t, path, `{"bash": false}`)
+	applyOutput(t)
+	if bash := object(jsonObject(t, path), "permission", "bash"); bash["deploy *"] != "ask" {
+		t.Errorf("apply takes out a rule of the user: %v", bash)
+	}
+}
+
 func TestPermissions_ARuleTheUserWritesForASwitchedOffToolIsTheirs(t *testing.T) {
 	project := setUpTDD(t)
 	path := filepath.Join(project, "opencode.json")
@@ -336,6 +351,31 @@ func TestPermissions_C_2_VerifyPassesWhereSwitchesMeetDeclaredRules(t *testing.T
 				t.Errorf("another apply changes the file:\n%s\nbefore:\n%s", readFile(t, path), before)
 			}
 		})
+	}
+}
+
+// Beside a rule for bash, OpenCode 1 does not read the switch for it, and asks only because of SquadAI's rules.
+func TestPermissions_C_1_AnAskStaysBesideADeclaredExceptionWhenTheToolIsSwitchedOff(t *testing.T) {
+	for ask, exception := range map[string]string{
+		"git push --force*": "git push --force-with-lease*",
+		"sudo rm*":          "sudo rm -i*",
+	} {
+		for _, tools := range []string{`{"bash": false}`, `{"shell": false}`} {
+			t.Run(exception+" "+tools, func(t *testing.T) {
+				project, path := setUpRules(t, `{"theme": "mine"}`)
+				declareForOpenCode(t, project, map[string]any{"bash": map[string]any{exception: "allow"}})
+				applyOutput(t)
+				switchTools(t, path, tools)
+				before := readFile(t, path)
+				if !strings.Contains(before, `"`+ask+`": "ask"`) {
+					t.Fatalf("precondition: SquadAI asks for %s:\n%s", ask, before)
+				}
+				if applyOutput(t); readFile(t, path) != before {
+					t.Errorf("apply changes the rules:\n%s\nbefore:\n%s", readFile(t, path), before)
+				}
+				passesEveryVerify(t)
+			})
+		}
 	}
 }
 
