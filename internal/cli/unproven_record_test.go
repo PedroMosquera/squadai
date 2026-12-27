@@ -156,6 +156,21 @@ func TestRecordWithoutValues_ServerThatTheSetupDroppedStaysAndIsNamed(t *testing
 	})
 }
 
+func TestRecordWithoutValues_NoNoteAboutAServerThatIsGoneAlready(t *testing.T) {
+	newMachineWithEveryTool(t)
+	t.Chdir(t.TempDir())
+	initAndApply(t, "--methodology=tdd", "--agents=claude-code,cursor", "--mcp=context7")
+	setServer(t, "local", localServer(nil, "x"))
+	applyOutput(t)
+	forgetFields(t)
+	changeProjectSetup(t, func(setup map[string]any) { delete(object(setup, "mcp"), "local") })
+	editJSON(t, ".cursor/mcp.json", func(doc map[string]any) { delete(object(doc, "mcpServers"), "local") })
+	out := applyOutput(t)
+	if len(linesWith(out, ".mcp.json", "local", "may be yours")) != 1 || len(linesWith(out, ".cursor/mcp.json", "local")) != 0 {
+		t.Errorf("only the file that still has the server is worth a note:\n%s", out)
+	}
+}
+
 func TestRecordWithoutValues_WhatThePolicyRequiresGoes(t *testing.T) {
 	project := t.TempDir()
 	newMachineWithEveryTool(t)
@@ -363,7 +378,7 @@ func TestRecordWithoutValues_VariablesOfAServerThatGoesAreNamedForEveryKindOfRec
 				if serverIn(t, file, "mcpServers", "context7") != nil || serverIn(t, file, "mcpServers", "other") == nil {
 					t.Fatalf("precondition: only SquadAI's own server goes:\n%s\n%s", readFile(t, file), out)
 				}
-				if len(linesWith(out, "context7", "env.MY_KEY")) != 1 || strings.Contains(out, "SECRET") || strings.Contains(out, "STAYS") {
+				if len(linesWith(out, "context7 (env.MY_KEY, nothing on record says who set this)")) != 1 || strings.Contains(out, "SECRET") || strings.Contains(out, "STAYS") {
 					t.Errorf("only the variable that goes has to be named, without its value:\n%s", out)
 				}
 			})
