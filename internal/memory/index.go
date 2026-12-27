@@ -158,14 +158,12 @@ func Reindex(projectDir string) (int, error) {
 	return len(entries), nil
 }
 
-// LoadIndex reads .squadai/memory-index.json. Returns empty Index if absent.
+// LoadIndex reads .squadai/memory-index.json. Returns empty Index if absent, or if
+// it is a link out of the project: the index of another one is not for this one's agents.
 func LoadIndex(projectDir string) (Index, error) {
 	path := filepath.Join(projectDir, indexPath)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return Index{}, nil
-		}
+	data, err := fileutil.ReadTarget(projectDir, path)
+	if err != nil || len(data) == 0 {
 		return Index{}, err
 	}
 

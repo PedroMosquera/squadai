@@ -316,6 +316,10 @@ func (s *scanner) read(path string) ([]byte, bool, error) {
 		return nil, false, nil
 	}
 	s.seen[path] = true
+	if fileutil.LeadsOutside(s.projectDir, path) {
+		s.skip(path, errors.New("a link leads out of the project"))
+		return nil, false, nil
+	}
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return nil, false, nil

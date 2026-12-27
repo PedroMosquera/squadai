@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -166,5 +167,54 @@ func TestPromote_LeavesTheFileBehindALinkedNote(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(project, "docs", "memory", "decisions", "n.md")); !os.IsNotExist(err) {
 		t.Errorf("a copy was made: %v", err)
+	}
+}
+
+func TestSearch_UsesNoIndexBehindALinkOutOfTheProject(t *testing.T) {
+	note := func(project, text string) {
+		t.Helper()
+		path := filepath.Join(project, "docs", "memory", "decisions", "plan.md")
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("# "+text+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other, project := t.TempDir(), t.TempDir()
+	note(other, "PRIVATE acquisition of a company")
+	note(project, "own acquisition")
+	for _, dir := range []string{other, project} {
+		if _, err := Reindex(dir); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReindexTFIDF(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if found, err := Search(other, "acquisition"); err != nil || !strings.Contains(strings.ToLower(fmt.Sprintf("%+v", found)), "private") {
+		t.Fatalf("precondition: the search shows the note: %+v, %v", found, err)
+	}
+	for _, file := range []string{indexPath, tfidfPath} {
+		own := filepath.Join(project, file)
+		if err := os.Remove(own); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(other, file), own); err != nil {
+			t.Skip("no links here: ", err)
+		}
+	}
+	for name, search := range map[string]func() (any, error){
+		"words":   func() (any, error) { return Search(project, "acquisition") },
+		"ranked":  func() (any, error) { return SearchTFIDF(project, "acquisition") },
+		"listing": func() (any, error) { return LoadIndex(project) },
+	} {
+		found, err := search()
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if text := strings.ToLower(fmt.Sprintf("%+v", found)); strings.Contains(text, "private") {
+			t.Errorf("%s shows the notes of another project: %+v", name, found)
+		}
 	}
 }

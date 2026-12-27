@@ -266,14 +266,11 @@ func ReindexTFIDF(projectDir string) (int, error) {
 }
 
 // loadTFIDFIndex reads .squadai/memory-tfidf.json. Returns nil, nil if the
-// file does not exist.
+// file does not exist or is a link out of the project.
 func loadTFIDFIndex(projectDir string) (*tfidfIndex, error) {
 	path := filepath.Join(projectDir, tfidfPath)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
+	data, err := fileutil.ReadTarget(projectDir, path)
+	if err != nil || len(data) == 0 {
 		return nil, err
 	}
 
