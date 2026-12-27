@@ -146,6 +146,7 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 		})
 	}
 	names("project-files-unused", "%d file(s) stay although the setup no longer uses them, because they may be yours. A tool may still read them", files.unused)
+	names("project-files-outdated", "%d file(s) that the default profile leaves out are not as the setup has them. A tool may still read them", files.outdated)
 	names("project-instructions", "%d file(s) have project instructions from /squadai-init, which are not compared", files.instructed)
 	recordConflict := false
 	if inSync > 0 {

@@ -34,6 +34,9 @@ type comparison struct {
 	// no longer has.
 	kept               []domain.PlannedAction
 	instructed, unused []string
+	// outdated are the ones that only the default profile leaves out, and that are
+	// not as the setup without it has them.
+	outdated []string
 }
 
 // limitedForm is a setupForm that may leave parts out.
@@ -73,6 +76,10 @@ func compareAfter(base *domain.MergedConfig, applied *managed.AppliedSetup, adap
 			c.kept = append(c.kept, a)
 		} else if a.Mode == domain.ModeKeptForUser && cleanup.WholeFileComponent(projectDir, a.TargetPath) != "" {
 			c.unused = append(c.unused, a.TargetPath)
+		} else if a.Action == domain.ActionUpdate && cleanup.WholeFileComponent(projectDir, a.TargetPath) != "" {
+			if planned, _ := full.sameTarget(a); len(planned) == 0 {
+				c.outdated = append(c.outdated, a.TargetPath)
+			}
 		}
 		if cleanup.WholeFileComponent(projectDir, a.TargetPath) != domain.ComponentAgents || slices.Contains(c.instructed, a.TargetPath) {
 			continue
@@ -255,7 +262,7 @@ func (f limitedForm) gives(a domain.PlannedAction, plain, noProfile setupForm, h
 // is that sections of SquadAI are not there at all.
 func lacksOnlySections(old, full string) bool {
 	rest, _ := marker.StripAllExcept(full, marker.SectionIDs(old)...)
-	return strings.Join(strings.Fields(rest), " ") == strings.Join(strings.Fields(old), " ")
+	return strings.TrimRight(rest, "\n") == strings.TrimRight(old, "\n")
 }
 
 // lacksOnlyEntries is lacksOnlySections for the keys of a JSON file and the

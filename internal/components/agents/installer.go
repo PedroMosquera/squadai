@@ -311,8 +311,7 @@ func (i *Installer) planNativeAgentFile(adapter domain.Adapter, projectDir, agen
 	// The memory-protocol block is compared separately: when the protocol asset
 	// or the profile memory scope changes, the file needs a rewrite even though
 	// the body is unchanged.
-	memoryCurrent := marker.ExtractSection(string(existing), memorySectionID) ==
-		i.desiredNativeMemoryContent(adapter.ID(), roleName)
+	memoryCurrent := hasOnly(string(existing), memorySectionID, i.desiredNativeMemoryContent(adapter.ID(), roleName))
 
 	if existingWithoutRefinement == strings.TrimRight(content, "\n") && memoryCurrent {
 		return domain.PlannedAction{
@@ -338,6 +337,16 @@ func (i *Installer) planNativeAgentFile(adapter domain.Adapter, projectDir, agen
 		TargetPath:  targetPath,
 		Description: description,
 	}, nil
+}
+
+// hasOnly reports whether document has the section once, with content, or not at all
+// when that is empty. A second one would be text that nobody compares.
+func hasOnly(document, sectionID, content string) bool {
+	found := marker.ExtractSections(document, sectionID)
+	if content == "" {
+		return len(found) == 0
+	}
+	return len(found) == 1 && found[0] == content
 }
 
 // planPromptDelegation plans injection of the orchestrator template into the project rules file.
