@@ -216,7 +216,7 @@ func (m *SettingsMerge) merge(key string, want, have any, entry managedFileEntry
 	}
 	for _, p := range slices.Concat(foundParts, olderParts) {
 		if current, state := p.find(doc); !asked[p.id] && state == present && same(current, p.value) {
-			m.Unsure = append(m.Unsure, p.label())
+			m.unsure(p)
 		}
 	}
 	if len(clashes) > 0 {
@@ -243,12 +243,8 @@ func (m *SettingsMerge) merge(key string, want, have any, entry managedFileEntry
 			continue
 		}
 		next.Mixed = true
-		switch {
-		case !oldClaim || asked[p.id]:
-		case !p.protects():
-			m.Unsure = append(m.Unsure, p.label())
-		case slices.ContainsFunc(wanted, p.loosens):
-			m.strict = append(m.strict, p.label())
+		if oldClaim && !asked[p.id] && (!p.protects() || slices.ContainsFunc(wanted, p.loosens)) {
+			m.unsure(p)
 		}
 	}
 	m.records[key], m.Others[key] = next, paths
@@ -257,6 +253,14 @@ func (m *SettingsMerge) merge(key string, want, have any, entry managedFileEntry
 		return
 	}
 	m.Values[key], m.Changed = doc[key], true
+}
+
+func (m *SettingsMerge) unsure(p part) {
+	if p.protects() {
+		m.strict = append(m.strict, p.label())
+	} else {
+		m.Unsure = append(m.Unsure, p.label())
+	}
 }
 
 // among reports whether one of paths, as in ManagedPaths, names p or an object

@@ -246,7 +246,7 @@ func (m merge) keptNote(path string) string {
 	if len(m.parts.Kept) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("%s keeps your own %s, so SquadAI left its own out", path, listed(m.parts.Kept))
+	return fmt.Sprintf("%s keeps your own %s, so SquadAI left its own out", path, domain.OneLine(listed(m.parts.Kept)))
 }
 
 func (m merge) unsureNote(path string) string {

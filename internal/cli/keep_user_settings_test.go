@@ -830,6 +830,34 @@ func TestPermissions_TheNoteStartsWithTheRulesThatLetThrough(t *testing.T) {
 	}
 }
 
+func TestPermissions_TheNoteStartsWithTheRulesThatLetThroughAlsoLater(t *testing.T) {
+	project := setUpTDD(t)
+	rules := map[string]any{"zz*": "deny", "src/**": "allow"}
+	for _, dir := range []string{"api", "build", "ci", "db", "docs"} {
+		rules[dir+"/**"] = "ask"
+	}
+	declareForOpenCode(t, project, map[string]any{"edit": rules})
+	mustRun(t, runApply, "--no-review")
+	asRecordedBy0_11(t, project, "opencode.json")
+	mustRun(t, runApply, "--no-review")
+	declareForOpenCode(t, project, map[string]any{"edit": map[string]any{"zz*": "deny"}})
+	out := runApplyOutput(t)
+	if notes := linesWith(out, "opencode.json keeps permission.edit.src/**", "and 1 more", "cannot tell whether it is yours"); len(notes) == 0 {
+		t.Errorf("the allow is not the first in the note:\n%s", out)
+	}
+}
+
+func TestSettings_ANameInTheNoteCannotChangeHowTheLineLooks(t *testing.T) {
+	project := setUpTDD(t)
+	addRules(t, "opencode.json", map[string]any{"edit": map[string]any{"a\u202e\u2028b*": "deny"}})
+	declareForOpenCode(t, project, map[string]any{"edit": map[string]any{"a\u202e\u2028b*": "ask"}})
+	var out bytes.Buffer
+	_ = runApply([]string{"--no-review"}, &out)
+	if notes := linesWith(out.String(), "keeps your own permission.edit.a"); len(notes) == 0 || strings.ContainsAny(out.String(), "\u202e\u2028") {
+		t.Errorf("notes = %q\n%q", notes, out.String())
+	}
+}
+
 func TestPermissions_ADeclaredDenyCountsAfterABroadAllowOfTheUser(t *testing.T) {
 	project := setUpTDD(t)
 	path := filepath.Join(project, "opencode.json")
