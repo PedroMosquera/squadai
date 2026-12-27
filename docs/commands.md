@@ -584,6 +584,7 @@ Behavior:
 - Files that also hold your own content (e.g., `AGENTS.md` with notes outside the markers) lose only SquadAI's sections or entries
 - A Claude Code plugin that `project.json` no longer has stays in `.claude/settings.json`, and the output names it. SquadAI has only its name on record, and you may have turned it on yourself
 - What you added to an MCP server of SquadAI goes with the server. The output names it, `--json` lists it by file in `user_fields`, and the backup keeps it
+- Of the permission rules in `opencode.json` and `.claude/settings.json`, only those that SquadAI writes or that `project.json` set go. A rule on record that is neither stays, and the output names it
 - Your own files stay, also when SquadAI would have written a file of the same name. So do your notes in `docs/memory/` and everything outside the project that a symbolic link in it leads to. Of the files that SquadAI writes as a whole, only those that `.squadai/managed.json` lists as created by SquadAI go
 - An MCP server, agent setting, plugin or package you already had stays, even when `project.json` declares it with the same value. An entry that an earlier SquadAI release already recorded as its own in `.squadai/managed.json` is still removed
 - If the declared value of such an entry changes later, `apply` asks in its review whether to keep your entry or overwrite it. Without a review (`--no-review`, `--json`, or no terminal) an MCP server of yours stays. For any other entry it reports a conflict and writes nothing. Edit your entry to match, or run `apply --overwrite-unmanaged`, which makes the replaced entry SquadAI's. In a review that flag only sets the answers it starts with. The record of v0.11.0 and older does not tell an OpenCode rule of the setup from one you wrote, so after an upgrade each of them counts as yours: the setup can add rules, but `apply` asks before it changes one. For `env`, `permissions` and `hooks` in `.claude/settings.json` there is no such conflict: your value stays, and `apply` says so
@@ -634,7 +635,7 @@ squadai install-hooks [--json]
 | `pre-commit` | Runs `squadai verify --strict` and refuses the commit on drift (exit code 4) in the project files that git does not ignore. `git commit --no-verify` skips it |
 | `post-merge`, `post-checkout` | Print one line when `.squadai/` changed, so you can review the change and run `squadai apply` |
 
-- The hooks change no files. In releases v0.9.0 to v0.11.0 a merge or checkout ran `squadai apply` without a review, so checking out a branch could add its MCP servers to your settings
+- The hooks change no files. In releases v0.9.0 to v0.11.0 a merge or checkout ran `squadai apply` without a review
 - They never block git because of the machine: without `squadai` on PATH, without `.squadai/project.json` in the checkout, when your home folder is not set up as the project says, or when `squadai` itself fails, git goes on
 - A declaration outside the policy does not refuse a commit. The hook prints one line about it, and `squadai verify --ci` fails on it
 - Your own `sh`, `bash`, `zsh` or `dash` hook keeps its lines. SquadAI's marked part goes in front of them
