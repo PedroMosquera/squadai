@@ -3,7 +3,10 @@ package cli
 import (
 	"bytes"
 	"fmt"
+	"math/rand"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -252,6 +255,128 @@ func TestPermissions_ADeclaredAskStaysBesideASwitch(t *testing.T) {
 			passesEveryVerify(t)
 			if applyOutput(t); readFile(t, path) != before {
 				t.Errorf("another apply changes the file:\n%s\nbefore:\n%s", readFile(t, path), before)
+			}
+		})
+	}
+}
+
+// setUpRules sets up a project in which SquadAI only writes rules, beside a file of the user.
+func setUpRules(t *testing.T, users string) (project, path string) {
+	t.Helper()
+	newMachineWithEveryTool(t)
+	project = t.TempDir()
+	t.Chdir(project)
+	path = filepath.Join(project, "opencode.json")
+	writeUserFile(t, path, users)
+	if err := RunInit([]string{"--agents=opencode", "--mcp=none"}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	editProjectConfig(t, project, func(cfg map[string]any) {
+		for _, part := range object(cfg, "components") {
+			part.(map[string]any)["enabled"] = false
+		}
+		for _, part := range []string{"permissions", "settings"} {
+			object(cfg, "components", part)["enabled"] = true
+		}
+	})
+	return project, path
+}
+
+// switchToolsTo puts tools in the place of the user's switches, ahead of the rest of an opencode.json.
+func switchToolsTo(t *testing.T, path, tools string) {
+	t.Helper()
+	writeUserFile(t, path, regexp.MustCompile(`"tools": \{[^}]*\},?`).ReplaceAllString(readFile(t, path), ""))
+	switchTools(t, path, tools)
+}
+
+func TestPermissions_C_2_VerifyPassesWhereSwitchesMeetDeclaredRules(t *testing.T) {
+	type rules = map[string]any
+	type step struct {
+		declared rules
+		tools    string
+		shell    string // a rule that the user adds behind the others
+	}
+	for name, tt := range map[string]struct {
+		tools string
+		steps []step
+	}{
+		"allow for the shell alone":    {`{"bash": true}`, []step{{declared: rules{"*": "deny", "shell": "allow"}}}},
+		"allow for a command alone":    {`{"bash": true}`, []step{{declared: rules{"*": "deny", "shell": rules{"git *": "allow"}}}}},
+		"deny for a pattern of tools":  {`{"bash": true}`, []step{{declared: rules{"bas*": "deny"}}}},
+		"ask of the user for a switch": {`{"bash": false, "*": false}`, []step{{declared: rules{"bash": rules{"*": "deny"}}}, {shell: `"ask"`}}},
+		"a switch that empties shell": {`{"read": true}`, []step{
+			{declared: rules{"bas*": "deny", "shell": "allow"}}, {declared: rules{"bash": rules{"git push*": "allow"}}}, {tools: `{"read": true, "*": false}`},
+		}},
+		"a switch that brings the rules": {`{"shell": false}`, []step{
+			{declared: rules{"bas*": rules{"git push*": "deny"}}}, {tools: `{"shell": false, "bas*": false, "bash": true}`},
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project, path := setUpRules(t, `{"tools": `+tt.tools+`, "theme": "mine"}`)
+			applyOutput(t)
+			for _, s := range tt.steps {
+				switch {
+				case s.tools != "":
+					switchToolsTo(t, path, s.tools)
+				case s.shell != "":
+					file := readFile(t, path)
+					rules := regexp.MustCompile(`"permission": \{(?:[^{}]|\{[^{}]*\})*`).FindString(file)
+					writeUserFile(t, path, strings.Replace(file, rules, strings.TrimSpace(rules)+`, "shell": `+s.shell, 1))
+				default:
+					declareForOpenCode(t, project, s.declared)
+				}
+				applyOutput(t)
+				passesEveryVerify(t)
+			}
+			before := readFile(t, path)
+			if applyOutput(t); readFile(t, path) != before {
+				t.Errorf("another apply changes the file:\n%s\nbefore:\n%s", readFile(t, path), before)
+			}
+		})
+	}
+}
+
+// Random switches of the user and rules of the setup, which come, change and go.
+func TestPermissions_C_2_VerifyPassesAfterEveryApply(t *testing.T) {
+	rng := rand.New(rand.NewSource(1))
+	names := []string{"*", "bash", "shell", "bas*", "read"}
+	globs := []string{"*", "git push*", "rm -rf *", "ls*"}
+	effects := []string{"allow", "ask", "deny"}
+	of := func(list []string) string { return list[rng.Intn(len(list))] }
+	randomRules := func() map[string]any {
+		rules := map[string]any{}
+		for range rng.Intn(3) {
+			if name := of(names); rng.Intn(2) == 0 {
+				rules[name] = of(effects)
+			} else {
+				rules[name] = map[string]any{of(globs): of(effects)}
+			}
+		}
+		return rules
+	}
+	for n := range 25 {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			project, path := setUpRules(t, `{"theme": "mine"}`)
+			var steps, tools []string
+			for range 5 {
+				if rng.Intn(2) == 0 {
+					rules := randomRules()
+					declareForOpenCode(t, project, rules)
+					steps = append(steps, fmt.Sprint("the setup declares ", rules))
+				} else {
+					name := `"` + of(names) + `": `
+					tools = slices.DeleteFunc(tools, func(tool string) bool { return strings.HasPrefix(tool, name) })
+					tools = append(tools, name+[]string{"true", "false", "false"}[rng.Intn(3)])
+					switchToolsTo(t, path, "{"+strings.Join(tools, ", ")+"}")
+					steps = append(steps, fmt.Sprint("the user switches ", tools))
+				}
+				if err := runApply([]string{"--no-review"}, &bytes.Buffer{}); err != nil {
+					steps = append(steps, "the user agrees")
+					mustRun(t, runApply, "--no-review", "--overwrite-unmanaged")
+				}
+				if passesEveryVerify(t); t.Failed() {
+					t.Fatalf("after %s\n%s", strings.Join(steps, "\n"), readFile(t, path))
+				}
 			}
 		})
 	}

@@ -298,7 +298,7 @@ func (i *Installer) merge(agent domain.AgentID, projectDir, path string, policy 
 		if err != nil {
 			return merge{}, err
 		}
-		rules, next, gone, err := permissions.GiveWay(m.doc["permission"], want["permission"], order.Child("permission"), parts.Others["permission"])
+		rules, next, gone, err := permissions.GiveWay(m.doc, want["permission"], order, parts.Others["permission"])
 		if err != nil {
 			return merge{}, err
 		}

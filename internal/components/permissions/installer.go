@@ -669,14 +669,14 @@ func (i *Installer) withOverlay(projectDir, path string, doc map[string]any, ord
 			existing[k] = mergeClaudePermissions(existing[k], v)
 		case "permission":
 			// OpenCode: merge nested bash/read maps.
-			tools := toolSwitches{switches(doc["tools"]), order.Child("tools").Keys()}
+			tools := switchesIn(doc, order)
+			asked, _ := i.declared[string(agent)].Settings[k].(map[string]any)
+			current, _ := doc[k].(map[string]any)
+			var own [][]string
 			if len(tools.words) > 0 {
-				own, err := managed.OwnPaths(projectDir, path, k, doc[k])
-				if err != nil {
+				if own, err = managed.OwnPaths(projectDir, path, k, doc[k]); err != nil {
 					return nil, nil, nil, fmt.Errorf("read which rules are SquadAI's: %w", err)
 				}
-				asked, _ := i.declared[string(agent)].Settings[k].(map[string]any)
-				current, _ := doc[k].(map[string]any)
 				own = slices.DeleteFunc(own, func(path []string) bool {
 					return len(path) == 2 && reflect.DeepEqual(valueIn(asked, path), valueIn(current, path))
 				})
@@ -689,6 +689,18 @@ func (i *Installer) withOverlay(projectDir, path string, doc map[string]any, ord
 				before[k] = user
 			}
 			existing[k] = merged
+			if len(tools.words) > 0 {
+				// The settings have planned already, and would only see with the next apply what goes here.
+				own = append(own, addedPaths(user, merged)...)
+				moved, next, more, err := GiveWay(existing, asked, order, own)
+				if err != nil {
+					return nil, nil, nil, err
+				}
+				if next != nil {
+					existing[k], *order.Child(k) = moved, *next
+					gone = append(gone, slices.DeleteFunc(more, func(path []string) bool { return valueIn(current, path) == nil })...)
+				}
+			}
 			for _, rules := range []map[string]any{before, existing} {
 				if rules[k] == nil {
 					delete(rules, k)
@@ -937,6 +949,10 @@ type toolSwitches struct {
 	order []string
 }
 
+func switchesIn(doc map[string]any, order *fileutil.KeyOrder) toolSwitches {
+	return toolSwitches{switches(doc["tools"]), order.Child("tools").Keys()}
+}
+
 func switches(tools any) map[string]any {
 	named, _ := tools.(map[string]any)
 	words := make(map[string]any, len(named))
@@ -1138,12 +1154,13 @@ func mergeOpenCodePermission(existing, overlay any, order *fileutil.KeyOrder, to
 	return before, after
 }
 
-// GiveWay moves the asks of the overlay in recorded to where they do not stand
-// against a rule of declared, which can also have the same ask: then it is no rule of
-// the overlay. OpenCode applies the last match. It takes out those
+// GiveWay moves the asks of the overlay in recorded, rules under "permission" in doc, to
+// where they do not stand against a rule of declared, which can also have the same ask:
+// then it is no rule of the overlay. OpenCode applies the last match. It takes out those
 // with no such place and returns them as gone. The rules have the order next then,
-// which is nil when rules can stay as they are.
-func GiveWay(rules, declared any, order *fileutil.KeyOrder, recorded [][]string) (moved any, next *fileutil.KeyOrder, gone [][]string, err error) {
+// which is nil when they can stay as they are.
+func GiveWay(doc map[string]any, declared any, places *fileutil.KeyOrder, recorded [][]string) (moved any, next *fileutil.KeyOrder, gone [][]string, err error) {
+	rules, order := doc["permission"], places.Child("permission")
 	current, _ := rules.(map[string]any)
 	asks := slices.DeleteFunc(slices.Clone(recorded), func(path []string) bool {
 		return len(path) != 2 || valueIn(current, path) != "ask" || asksFor(declared, path) || !decides(declared, path[0], path[1])
@@ -1185,7 +1202,7 @@ func GiveWay(rules, declared any, order *fileutil.KeyOrder, recorded [][]string)
 	if next, err = reordered(order, left); err != nil {
 		return nil, nil, nil, err
 	}
-	_, merged := mergeOpenCodePermission(left, own, next, toolSwitches{})
+	_, merged := mergeOpenCodePermission(left, own, next, switchesIn(doc, places))
 	placed, _ := merged.(map[string]any)
 	for _, path := range asks {
 		if valueIn(placed, path) == "ask" {
