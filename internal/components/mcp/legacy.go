@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/PedroMosquera/squadai/internal/codexconfig"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
@@ -101,11 +102,15 @@ func (i *Installer) noteWhatDoesNotMove(agent domain.AgentID, doc map[string]any
 	if err != nil {
 		return err
 	}
-	owned, _, err := ownedServers(cfg.projectDir, cfg.legacyPath, cfg.legacyRootKey, desired)
+	servers, _ := doc[cfg.legacyRootKey].(map[string]any)
+	goes, unproven, err := i.leavesLegacy(agent, servers, desired)
 	if err != nil {
 		return err
 	}
-	servers, _ := doc[cfg.legacyRootKey].(map[string]any)
+	for _, name := range unproven {
+		i.leave(cfg.legacyPath, fmt.Sprintf("The %s server stays in %s: an older version did not record what it wrote there, so the server may be yours. SquadAI uses %s now. Take the server out yourself if it is not yours.",
+			name, cfg.legacyPath, cfg.configPath))
+	}
 	now, _ := fileutil.ReadJSONTarget(cfg.projectDir, cfg.configPath) // nothing moves when it cannot be read
 	there, _ := now[i.rootKeyForAgent(agent)].(map[string]any)
 	for _, name := range slices.Sorted(maps.Keys(servers)) {
@@ -114,7 +119,7 @@ func (i *Installer) noteWhatDoesNotMove(agent domain.AgentID, doc map[string]any
 		inNew, _ := there[name].(map[string]any)
 		stay := cfg.added(have, managed.EntryFields{}.With(want, cfg.fields(want)).With(inNew, cfg.fields(inNew)))
 		switch {
-		case !owned[name] || len(stay) == 0:
+		case !goes[name] || len(stay) == 0:
 		case want == nil:
 			i.leave(cfg.legacyPath, wentNote(name, cfg.legacyPath, stay))
 		default:
@@ -123,6 +128,38 @@ func (i *Installer) noteWhatDoesNotMove(agent domain.AgentID, doc map[string]any
 		}
 	}
 	return nil
+}
+
+// leavesLegacy tells which servers of the legacy file go. unproven names those that
+// are on record without what they started, and that may be the user's.
+func (i *Installer) leavesLegacy(agent domain.AgentID, servers, desired map[string]any) (goes map[string]bool, unproven []string, err error) {
+	cfg := i.agentConfigs[agent]
+	owned, _, err := ownedServers(cfg.projectDir, cfg.legacyPath, cfg.legacyRootKey, desired)
+	if err != nil {
+		return nil, nil, err
+	}
+	fields, err := managed.ReadEntryFields(cfg.projectDir, i.legacyRelPath(agent), cfg.legacyRootKey)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read managed servers sidecar: %w", err)
+	}
+	goes = make(map[string]bool)
+	for _, name := range slices.Sorted(maps.Keys(servers)) {
+		if !owned[name] {
+			continue
+		}
+		have, _ := servers[name].(map[string]any)
+		want, _ := desired[name].(map[string]any)
+		record, known := fields[name]
+		switch {
+		case known:
+			goes[name] = record.Started(have)
+		case want != nil && (sameStart(have, want) || codexconfig.SameServer(name, have, want, i.offers(name, want))), managed.StartsAsSetUp(cfg.projectDir, name, have):
+			goes[name] = true
+		default:
+			unproven = append(unproven, name)
+		}
+	}
+	return goes, unproven, nil
 }
 
 func (i *Installer) verifyLegacyMigration(agent domain.AgentID) ([]domain.VerifyResult, error) {
@@ -168,13 +205,13 @@ func (i *Installer) legacyRemainder(agent domain.AgentID) (map[string]any, error
 	if err != nil {
 		return nil, err
 	}
-	owned, _, err := ownedServers(cfg.projectDir, cfg.legacyPath, cfg.legacyRootKey, desired)
+	goes, _, err := i.leavesLegacy(agent, servers, desired)
 	if err != nil {
 		return nil, err
 	}
 	kept := make(map[string]any, len(servers))
 	for name, v := range servers {
-		if !owned[name] {
+		if !goes[name] {
 			kept[name] = v
 		}
 	}

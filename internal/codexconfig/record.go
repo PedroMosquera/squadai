@@ -517,7 +517,7 @@ func isOffer(name, table string, orOther bool) bool {
 // one text or, as in OpenCode, the list with its arguments.
 func StartOf(server map[string]any) []string {
 	var out []string
-	for _, key := range []string{"url", "command", "args"} {
+	for _, key := range []string{"url", "serverUrl", "command", "args"} {
 		switch v := server[key].(type) {
 		case string:
 			out = append(out, v)

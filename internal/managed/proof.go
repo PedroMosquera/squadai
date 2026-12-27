@@ -76,9 +76,6 @@ func isMark(key string) bool {
 
 func startsAs(setup ProjectSetup, name string, server map[string]any) bool {
 	is := codexconfig.StartOf(server)
-	if address, _ := server["serverUrl"].(string); address != "" {
-		is = append([]string{address}, is...)
-	}
 	starts := func(command ...string) bool {
 		return len(is) > 0 && slices.Equal(codexconfig.AnyVersion(is), codexconfig.AnyVersion(command))
 	}

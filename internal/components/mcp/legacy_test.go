@@ -215,18 +215,26 @@ func TestLegacyMigration_TheNoteFitsWhatHappensToTheServer(t *testing.T) {
 	}
 	for name, c := range map[string]struct {
 		server string
+		proven bool
 		inNew  map[string]any
 		want   string
 	}{
-		"dropped from the setup":  {"gone", nil, "The setup does not use the gone server now"},
-		"already in the new file": {"context7", remote(map[string]any{"KEY": "SECRET"}), ""},
-		"another key there":       {"context7", remote(map[string]any{"KEY": "OTHER"}), ": headers.KEY."},
+		"dropped from the setup":         {"gone", true, nil, "The setup does not use the gone server now, so it goes from"},
+		"dropped, and nothing proves it": {"gone", false, nil, "The gone server stays in"},
+		"already in the new file":        {"context7", false, remote(map[string]any{"KEY": "SECRET"}), ""},
+		"another key there":              {"context7", false, remote(map[string]any{"KEY": "OTHER"}), ": headers.KEY."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			project := t.TempDir()
 			seedLegacyVSCode(t, project, map[string]any{c.server: remote(map[string]any{"KEY": "SECRET"})}, nil)
 			if err := managed.WriteManagedEntries(project, legacyVSCodeRel, "servers", []string{c.server}); err != nil {
 				t.Fatal(err)
+			}
+			if c.proven {
+				entries := map[string]managed.EntryFields{c.server: managed.EntryFields{}.With(remote(nil), nil)}
+				if err := managed.WriteEntryFields(project, legacyVSCodeRel, "servers", entries); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if c.inNew != nil {
 				writeTestJSON(t, filepath.Join(project, ".mcp.json"), map[string]any{"mcpServers": map[string]any{c.server: c.inNew}})

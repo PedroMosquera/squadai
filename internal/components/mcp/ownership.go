@@ -228,15 +228,17 @@ func (i *Installer) mergeServers(agent domain.AgentID, path, projectDir string, 
 		}
 	}
 	for _, name := range prunable {
-		have, isMap := current[name].(map[string]any)
+		have, _ := current[name].(map[string]any)
 		record, known := fields[name]
-		if !known && isMap && !managed.StartsAsSetUp(projectDir, name, have) {
-			m.dropped = append(m.dropped, keptServer{name: name, stays: true})
-		} else if !known || !isMap || record.Started(have) {
+		switch {
+		case current[name] == nil:
+		case known && record.Started(have), !known && managed.StartsAsSetUp(projectDir, name, have):
 			delete(servers, name)
 			if went := cfg.added(have, record); len(went) > 0 {
 				m.dropped = append(m.dropped, keptServer{name: name, fields: went, gone: true})
 			}
+		case !known:
+			m.dropped = append(m.dropped, keptServer{name: name, stays: true})
 		}
 	}
 

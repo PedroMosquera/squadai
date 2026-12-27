@@ -26,9 +26,10 @@ const keptDigests = 8
 type EntryFields map[string][]string
 
 // Started reports whether SquadAI wrote a server that starts like this one, in
-// any version of its package.
+// any version of its package. What starts nothing is no server.
 func (f EntryFields) Started(server map[string]any) bool {
-	return f.Wrote(startField, codexconfig.AnyVersion(codexconfig.StartOf(server)))
+	start := codexconfig.StartOf(server)
+	return len(start) > 0 && f.Wrote(startField, codexconfig.AnyVersion(start))
 }
 
 // Wrote reports whether SquadAI gave field this value.
@@ -131,23 +132,28 @@ func UserFields(projectRoot, path string, keys ...string) ([]string, error) {
 		return nil, err
 	}
 	entry := doc.ManagedFiles[configFile]
-	if len(entry.ManagedEntries) == 0 {
+	onRecord := slices.Compact(slices.Sorted(slices.Values(slices.Concat(entry.ManagedKeys, slices.Collect(maps.Keys(entry.ManagedEntries)), slices.Collect(maps.Keys(entry.ManagedPaths))))))
+	if len(onRecord) == 0 {
 		return nil, nil
 	}
 	file, err := fileutil.ReadJSONTarget(projectRoot, path)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	for _, key := range slices.Sorted(maps.Keys(entry.ManagedEntries)) {
+	setup := setupOf(projectRoot)
+	for _, key := range onRecord {
 		if len(keys) > 0 && !slices.Contains(keys, key) {
 			continue
 		}
 		children, _ := file[key].(map[string]any)
-		for _, name := range slices.Sorted(slices.Values(entry.ManagedEntries[key])) {
+		for _, name := range entry.namesUnder(key, children) {
 			child, _ := children[name].(map[string]any)
 			record, known := entry.EntryFields[key][name]
 			origin := ""
 			if !known {
+				if !startsAs(setup, name, child) {
+					continue // it stays
+				}
 				child, origin = keysOf(child), ", nothing on record says who set this"
 			} else if !record.Started(child) {
 				continue
@@ -158,6 +164,24 @@ func UserFields(projectRoot, path string, keys ...string) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// namesUnder returns which children of key are on record: all when only key is.
+func (entry managedFileEntry) namesUnder(key string, children map[string]any) (names []string) {
+	names, byName := entry.ManagedEntries[key]
+	paths, byPath := entry.ManagedPaths[key]
+	switch {
+	case byName:
+		names = slices.Clone(names)
+	case byPath:
+		for _, path := range paths {
+			names = append(names, path[:min(1, len(path))]...)
+		}
+	default:
+		names = slices.Collect(maps.Keys(children))
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 // keysOf returns the parts of server that hold variables and headers.

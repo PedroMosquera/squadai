@@ -49,6 +49,20 @@ func TestRecordWithoutValues_LeavesWhatNothingProvesToBeSquadAIs(t *testing.T) {
 	}
 	byEmptyPath := servers(map[string]any{"managed_paths": byPath["managed_paths"], "entry_fields": noValues("mcpServers", "mine")["entry_fields"]})
 	const allowed, sandbox = `{"permissions": {"deny": ["Bash(rm *)"]}}` + "\n", `{"sandbox": {"enabled": true}, "enabledPlugins": {"guard@corp": true}}` + "\n"
+	// Of a start without a program or an address: everybody can write it down.
+	const ofNothing = "e9e3b3477f078a9773173318be2850d3"
+	startsNothing := func(key string, names ...string) map[string]any {
+		record := noValues(key, names...)
+		for _, fields := range record["entry_fields"].(map[string]any)[key].(map[string]any) {
+			fields.(map[string]any)["start"] = []any{ofNothing}
+		}
+		return record
+	}
+	const (
+		byAddress = `{"mcpServers": {"mine": {"serverUrl": "https://m.example/", "headers": {"KEY": "user"}}}}` + "\n"
+		colors    = `{"workbench.colorCustomizations": {"a": {"b": "#fff"}}}` + "\n"
+		secrets   = `{"envs": {"prod": {"K": "user"}, "dev": {"K": "user"}}}` + "\n"
+	)
 	inTools := map[string]any{"managed_keys": []any{"tools"}, "managed_entries": map[string]any{"tools": []any{"mine"}}}
 	for name, c := range map[string]struct {
 		file, content string
@@ -57,6 +71,10 @@ func TestRecordWithoutValues_LeavesWhatNothingProvesToBeSquadAIs(t *testing.T) {
 		named         string
 	}{
 		"server by path, no value on record":       {".cursor/mcp.json", userServer, byEmptyPath, []string{"adapters", "cursor"}, "keep"},
+		"server by address, digest of nothing":     {".devin/mcp_config.json", byAddress, startsNothing("mcpServers", "mine"), nil, ""},
+		"the same of a tool that is off":           {".devin/mcp_config.json", byAddress, startsNothing("mcpServers", "mine"), []string{"adapters", "windsurf"}, ""},
+		"colors, digest of nothing":                {".vscode/settings.json", colors, startsNothing("workbench.colorCustomizations", "a"), []string{"adapters", "vscode-copilot"}, ""},
+		"secrets, digest of nothing":               {"config/secrets.json", secrets, startsNothing("envs", "prod", "dev"), nil, ""},
 		"list by its name, no value on record":     {".claude/settings.local.json", allowed, noValues("permissions", "deny"), nil, ""},
 		"entry in such a file, no value":           {"config/tools.json", `{"tools": {"mine": "a", "other": 2}}` + "\n", noValues("tools", "mine", "other"), nil, ""},
 		"switches by their names":                  {".claude/settings.local.json", sandbox, map[string]any{"managed_keys": []any{"sandbox", "enabledPlugins"}, "managed_entries": map[string]any{"sandbox": []any{"enabled"}, "enabledPlugins": []any{"guard@corp"}}}, nil, ""},
@@ -90,7 +108,7 @@ func TestRecordWithoutValues_LeavesWhatNothingProvesToBeSquadAIs(t *testing.T) {
 				if got := readFile(t, c.file); got != c.content {
 					t.Fatalf("apply changed the user's file:\n%s\n%s", got, out)
 				}
-				if c.named != "" && len(linesWith(out, c.named, c.file, "may hold changes of yours")) == 0 {
+				if c.named != "" && len(linesWith(out, c.named, c.file, "may be yours")) == 0 {
 					t.Errorf("nobody hears that the file stays:\n%s", out)
 				}
 			}
@@ -179,16 +197,22 @@ func TestApply_NamesThePluginsThatItTakesOut(t *testing.T) {
 	const file = ".claude/settings.json"
 	editJSON(t, file, func(doc map[string]any) {
 		object(doc, "enabledPlugins")["guard@corp"] = true
+		object(doc, "enabledPlugins")["off@corp"] = false
 		object(doc, "extraKnownMarketplaces")["corp"] = map[string]any{"source": map[string]any{"source": "github", "repo": "corp/guard"}}
 	})
 	editJSON(t, ".squadai/managed.json", func(doc map[string]any) {
 		entries := object(doc, "managed_files", file, "managed_entries")
-		entries["enabledPlugins"] = append(entries["enabledPlugins"].([]any), "guard@corp")
+		entries["enabledPlugins"] = append(entries["enabledPlugins"].([]any), "guard@corp", "off@corp")
 		entries["extraKnownMarketplaces"] = []any{"corp"}
 	})
-	out := applyOutput(t)
-	if lines := linesWith(out, "Note:", file, "guard@corp", "corp marketplace", "backup"); len(lines) != 1 {
-		t.Errorf("nobody hears that the plugin and its marketplace went:\n%s", out)
+	for _, flags := range [][]string{{"--dry-run"}, nil} {
+		out := applyOutput(t, flags...)
+		if lines := linesWith(out, "Note:", file, "guard@corp", "corp marketplace", "backup"); len(lines) != 1 || strings.Contains(out, "off@corp") {
+			t.Errorf("apply %v has to name the plugin and the marketplace that go, and no other:\n%s", flags, out)
+		}
+	}
+	if is, there := object(jsonObject(t, file), "enabledPlugins")["off@corp"]; !there || is != false {
+		t.Error("SquadAI never writes false, so the plugin that is switched off is the user's")
 	}
 	if again := applyOutput(t); len(linesWith(again, "guard@corp")) != 0 {
 		t.Errorf("the second apply says it again:\n%s", again)
@@ -257,5 +281,101 @@ func TestRecordWithoutValues_WhatTheSetupStillNamesGoes(t *testing.T) {
 	}
 	if got, want := parseJSON(t, readFile(t, ".vscode/settings.json")), any(map[string]any{"my.map": map[string]any{"b": "user"}}); !reflect.DeepEqual(any(got), want) {
 		t.Errorf("settings = %v, want %v\n%s", got, want, out)
+	}
+}
+
+func TestRecordWithoutValues_ServerInAnOldFileStaysAndIsNamed(t *testing.T) {
+	for file, key := range map[string]string{".windsurf/mcp_config.json": "mcpServers", ".vscode/mcp.json": "servers"} {
+		t.Run(file, func(t *testing.T) {
+			newMachineWithEveryTool(t)
+			t.Chdir(t.TempDir())
+			initAndApply(t, "--methodology=tdd", "--agents=vscode-copilot,windsurf", "--mcp=context7")
+			content := `{"` + key + `": {"mine": {"command": "my-private", "args": ["--x"]}}}` + "\n"
+			writeUserFile(t, file, content)
+			claimJSON(t, file, map[string]any{"managed_keys": []any{key}, "managed_entries": map[string]any{key: []any{"mine"}}})
+			if out := applyOutput(t, "--dry-run"); len(linesWith(out, file, "mine", "may be yours")) != 1 {
+				t.Errorf("the preview does not name the server that stays:\n%s", out)
+			}
+			out := applyOutput(t)
+			if serverIn(t, file, key, "mine") == nil {
+				t.Fatalf("apply took out a server that nothing proves to be SquadAI's:\n%s", out)
+			}
+			if len(linesWith(out, file, "mine", "may be yours")) != 1 {
+				t.Errorf("nobody hears that the server stays:\n%s", out)
+			}
+			if again := applyOutput(t); serverIn(t, file, key, "mine") == nil || strings.Contains(again, "may be yours") {
+				t.Errorf("the second apply must leave the server and say nothing more:\n%s", again)
+			}
+			passesEveryVerify(t)
+			if out := removeOutput(t, "--force"); serverIn(t, file, key, "mine") == nil {
+				t.Errorf("remove took it out:\n%s", out)
+			}
+		})
+	}
+}
+
+func serverIn(t *testing.T, file, key, name string) map[string]any {
+	t.Helper()
+	if _, err := os.Stat(file); err != nil {
+		return nil
+	}
+	server, _ := object(jsonObject(t, file), key)[name].(map[string]any)
+	return server
+}
+
+func TestRecordWithoutValues_VariablesOfAServerThatGoesAreNamedForEveryKindOfRecord(t *testing.T) {
+	const file = ".cursor/mcp.json"
+	for name, record := range map[string]map[string]any{
+		"by name":     {"managed_keys": []any{"mcpServers"}, "managed_entries": map[string]any{"mcpServers": []any{"context7", "other"}}},
+		"by path":     {"managed_keys": []any{"mcpServers"}, "managed_paths": map[string]any{"mcpServers": []any{[]any{"context7"}, []any{"other"}}}},
+		"by its file": {"managed_keys": []any{"mcpServers"}},
+	} {
+		for act, does := range map[string]func(t *testing.T) string{
+			"tool off": func(t *testing.T) string { turnOff(t, "adapters", "cursor"); return applyOutput(t) },
+			"remove":   func(t *testing.T) string { return removeOutput(t, "--force") },
+		} {
+			t.Run(name+", "+act, func(t *testing.T) {
+				newMachineWithEveryTool(t)
+				t.Chdir(t.TempDir())
+				initAndApply(t, "--methodology=tdd", "--agents=claude-code,cursor", "--mcp=context7")
+				editJSON(t, file, func(doc map[string]any) {
+					object(doc, "mcpServers", "context7", "env")["MY_KEY"] = "SECRET"
+					object(doc, "mcpServers")["other"] = map[string]any{"command": "x", "env": map[string]any{"STAYS": "SECRET"}}
+				})
+				editJSON(t, ".squadai/managed.json", func(doc map[string]any) { object(doc, "managed_files")[file] = record })
+				out := does(t)
+				if serverIn(t, file, "mcpServers", "context7") != nil || serverIn(t, file, "mcpServers", "other") == nil {
+					t.Fatalf("precondition: only SquadAI's own server goes:\n%s\n%s", readFile(t, file), out)
+				}
+				if len(linesWith(out, "context7", "env.MY_KEY")) != 1 || strings.Contains(out, "SECRET") || strings.Contains(out, "STAYS") {
+					t.Errorf("only the variable that goes has to be named, without its value:\n%s", out)
+				}
+			})
+		}
+	}
+}
+
+func TestPluginThatTheSetupDroppedStaysWithATrueReason(t *testing.T) {
+	const file = ".claude/settings.json"
+	for name, does := range map[string]func(t *testing.T) string{
+		"tool off": func(t *testing.T) string { turnOff(t, "adapters", "claude-code"); return applyOutput(t) },
+		"remove":   func(t *testing.T) string { return removeOutput(t, "--force") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			newMachineWithEveryTool(t)
+			t.Chdir(t.TempDir())
+			initAndApply(t, "--methodology=sdd", "--agents=claude-code,cursor", "--mcp=context7", "--plugins=superpowers")
+			if jsonObject(t, file)["enabledPlugins"] == nil {
+				t.Fatal("precondition: apply writes the plugin")
+			}
+			changeProjectSetup(t, func(setup map[string]any) { delete(setup, "plugins") })
+			out := does(t)
+			if jsonObject(t, file)["enabledPlugins"] == nil {
+				t.Fatalf("the plugin went:\n%s", out)
+			}
+			if lines := linesWith(out, "enabledPlugins.superpowers", "nothing on record proves"); len(lines) != 1 || strings.Contains(out, "older version") {
+				t.Errorf("this version wrote it, so the reason has to fit that too:\n%s", out)
+			}
+		})
 	}
 }
