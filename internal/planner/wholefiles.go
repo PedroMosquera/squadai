@@ -98,7 +98,7 @@ func (w *wholeFiles) keepUserFiles(actions []domain.PlannedAction, overwrite boo
 	var out []domain.PlannedAction
 	kept := map[string]bool{}
 	for _, a := range actions {
-		if a.Action == domain.ActionSkip && a.Mode == "" && !overwrite && managed.IsOneOf(w.projectDir, own, a.TargetPath) {
+		if a.Action == domain.ActionSkip && a.Mode == "" && !overwrite && managed.IsKept(w.projectDir, own, a.TargetPath) {
 			if kept[a.TargetPath] {
 				continue
 			}

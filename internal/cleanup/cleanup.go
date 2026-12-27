@@ -285,6 +285,10 @@ func forgetOtherNames(projectDir string, paths []string) error {
 	if err != nil {
 		return err
 	}
+	kept, err := managed.ListKept(projectDir)
+	if err != nil {
+		return err
+	}
 	written := map[string]Entry{}
 	for _, path := range paths {
 		if e, ok := EntryOf(path); ok {
@@ -301,7 +305,7 @@ func forgetOtherNames(projectDir string, paths []string) error {
 			if !e.Same(now) {
 				continue
 			}
-			if slices.Contains(created, rel) {
+			if kept[rel] || slices.Contains(created, rel) {
 				if err := managed.TrackCreatedFile(projectDir, name); err != nil {
 					return err
 				}

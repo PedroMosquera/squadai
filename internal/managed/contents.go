@@ -68,7 +68,7 @@ func CompareContent(projectRoot, path string, content []byte) (ContentRecord, er
 	if err != nil {
 		return ContentRecord{}, err
 	}
-	if _, kept := doc.Kept[rel]; kept || IsOneOf(projectRoot, slices.Collect(maps.Keys(doc.Kept)), path) {
+	if IsKept(projectRoot, doc.Kept, path) {
 		return ContentRecord{Kept: true}, nil
 	}
 	sum, known := doc.Contents[rel]
@@ -79,21 +79,27 @@ func CompareContent(projectRoot, path string, content []byte) (ContentRecord, er
 	}, nil
 }
 
-// IsOneOf reports whether path is one of files, which are relative to projectRoot,
-// or leads to the same file under another name, as through a linked folder.
-func IsOneOf(projectRoot string, files []string, path string) bool {
-	if len(files) == 0 {
+// IsKept reports whether the user keeps the file at path, by one of the names in
+// kept or through a link. No link reaches a file that nobody can keep.
+func IsKept(projectRoot string, kept map[string]bool, path string) bool {
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(projectRoot, path)
+	}
+	if len(kept) == 0 || canKeep != nil && !canKeep(projectRoot, path) {
 		return false
 	}
 	info, err := os.Stat(path)
-	return slices.ContainsFunc(files, func(file string) bool {
-		known := filepath.Join(projectRoot, file)
+	for name := range kept {
+		known := filepath.Join(projectRoot, name)
 		if known == path {
 			return true
 		}
 		other, missing := os.Stat(known)
-		return err == nil && missing == nil && os.SameFile(info, other)
-	})
+		if err == nil && missing == nil && os.SameFile(info, other) {
+			return true
+		}
+	}
+	return false
 }
 
 // Digest identifies the content of a file. It ignores line endings, which git
@@ -181,13 +187,14 @@ func ListPersonalTools(projectRoot string) ([]string, error) {
 	return doc.PersonalTools, err
 }
 
-// ListKept returns the files that the user keeps as their own (relative paths).
-func ListKept(projectRoot string) ([]string, error) {
+// ListKept returns the files that the user keeps as their own (relative paths),
+// and whether SquadAI created them.
+func ListKept(projectRoot string) (map[string]bool, error) {
 	mu.Lock()
 	defer mu.Unlock()
 
 	doc, err := readSidecar(projectRoot)
-	return slices.Sorted(maps.Keys(doc.Kept)), err
+	return doc.Kept, err
 }
 
 // KeepFiles records that the user keeps the files at paths, all inside the

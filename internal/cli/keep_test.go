@@ -532,12 +532,91 @@ func TestKeep_NamesASharedSkillOnce(t *testing.T) {
 	changeFiles(t, project, "Ask before every push.", keptSkill)
 	keepOutput(t, keptSkill)
 	writeUserFile(t, filepath.Join(project, keptSkill), was)
-	if lines := linesWith(applyOutput(t), "Note", keptSkill); len(lines) > 1 {
-		t.Errorf("apply names it %d times: %q", len(lines), lines)
+	if lines := linesWith(applyOutput(t), "[ok]", keptSkill); len(lines) != 1 {
+		t.Errorf("apply has %d steps for it: %q", len(lines), lines)
 	}
 	var out bytes.Buffer
 	_ = RunVerify([]string{"--ci"}, &out)
 	if n := strings.Count(out.String(), keptSkill); n != 1 || !strings.Contains(out.String(), "1 file(s)") {
 		t.Errorf("verify --ci names it %d times:\n%s", n, out.String())
+	}
+}
+
+func TestKeep_ALinkInAToolsFolderDoesNotReachAnotherKindOfFile(t *testing.T) {
+	const extension, link = ".pi/extensions/squadai-budget.ts", ".claude/agents/other.md"
+	setUp := func(t *testing.T, to string) string {
+		_, project := setUpTeam(t)
+		setBudgetUsage(t, project, map[string]any{"daily_token_budget": 1000, "enforcement": "block"})
+		applyOutput(t)
+		if err := os.Symlink(filepath.Join("..", "..", to), filepath.Join(project, link)); err != nil {
+			t.Fatal(err)
+		}
+		return project
+	}
+	keep := map[string]func(t *testing.T){
+		"by the command": func(t *testing.T) { keepOutput(t, link) },
+		"by the record": func(t *testing.T) {
+			editJSON(t, ".squadai/managed.json", func(record map[string]any) { record["kept"] = map[string]any{link: true} })
+		},
+	}
+	for name, keepLink := range keep {
+		t.Run("budget extension "+name, func(t *testing.T) {
+			project := setUp(t, extension)
+			was := readFile(t, filepath.Join(project, extension))
+			changed := changeFiles(t, project, "// changed", extension)
+			keepLink(t)
+			failsInCI(t, changed)
+			applyOutput(t, "--overwrite-unmanaged")
+			holds(t, project, map[string]string{extension: was})
+			removeOutput(t, "--force")
+			if _, err := os.Stat(filepath.Join(project, extension)); !os.IsNotExist(err) {
+				t.Errorf("remove leaves the extension: %v", err)
+			}
+		})
+		t.Run("MCP servers "+name, func(t *testing.T) {
+			setUp(t, ".mcp.json")
+			keepLink(t)
+			ci := func() string {
+				var out bytes.Buffer
+				_ = RunVerify([]string{"--ci"}, &out)
+				return out.String()
+			}
+			if lines := linesWith(ci(), "project-content-kept", ".mcp.json"); len(lines) != 0 {
+				t.Errorf("an unchanged file counts as the user's: %q", lines)
+			}
+			editServer(t, ".mcp.json", "context7", func(server map[string]any) { server["command"] = "other" })
+			if out := ci(); !strings.Contains(out, "mcp-server-differs") || strings.Contains(out, "you keep it as your own") {
+				t.Errorf("verify --ci does not say which server differs:\n%s", out)
+			}
+		})
+	}
+}
+
+func TestKeep_OverwriteUnderAnotherNameRemembersWhoMadeTheFile(t *testing.T) {
+	_, project := setUpTeam(t)
+	only := func(tools ...string) {
+		changeProjectSetup(t, func(setup map[string]any) {
+			for name, tool := range object(setup, "adapters") {
+				tool.(map[string]any)["enabled"] = slices.Contains(tools, name)
+			}
+		})
+	}
+	only("opencode")
+	applyOutput(t)
+	if err := os.MkdirAll(filepath.Join(project, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../.agents/skills", filepath.Join(project, ".claude", "skills")); err != nil {
+		t.Fatal(err)
+	}
+	was := readFile(t, filepath.Join(project, keptSkill))
+	changeFiles(t, project, "Ask before every push.", keptSkill)
+	keepOutput(t, keptSkill)
+	only("claude-code")
+	applyOutput(t, "--overwrite-unmanaged")
+	holds(t, project, map[string]string{keptSkill: was})
+	removeOutput(t, "--force")
+	if _, err := os.Stat(filepath.Join(project, keptSkill)); !os.IsNotExist(err) {
+		t.Errorf("remove leaves a file that SquadAI made: %v", err)
 	}
 }
