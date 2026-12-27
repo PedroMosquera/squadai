@@ -106,6 +106,11 @@ func changedNames(projectDir, file string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	for _, name := range recorded {
+		if known := filepath.Join(projectDir, name); !cleanup.CanKeep(projectDir, known) && sameFile(path, known) {
+			return nil, fmt.Errorf("it leads to %s, which is not a role, skill, command or workflow", filepath.ToSlash(name))
+		}
+	}
 	var names []string
 	known := false
 	for _, name := range recorded {
@@ -130,6 +135,15 @@ func changedNames(projectDir, file string) ([]string, error) {
 		return []string{nameOnDisk(projectDir, path)}, nil
 	}
 	return names, nil
+}
+
+func sameFile(a, b string) bool {
+	one, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	other, err := os.Stat(b)
+	return err == nil && os.SameFile(one, other)
 }
 
 // nameOnDisk returns path, a file in projectDir, as its folders spell it, since a

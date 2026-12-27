@@ -554,7 +554,11 @@ func TestKeep_ALinkInAToolsFolderDoesNotReachAnotherKindOfFile(t *testing.T) {
 		return project
 	}
 	keep := map[string]func(t *testing.T){
-		"by the command": func(t *testing.T) { keepOutput(t, link) },
+		"by the command": func(t *testing.T) {
+			if err := RunKeep([]string{link}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "role, skill, command or workflow") {
+				t.Errorf("keep does not refuse the link: %v", err)
+			}
+		},
 		"by the record": func(t *testing.T) {
 			editJSON(t, ".squadai/managed.json", func(record map[string]any) { record["kept"] = map[string]any{link: true} })
 		},
@@ -618,5 +622,40 @@ func TestKeep_OverwriteUnderAnotherNameRemembersWhoMadeTheFile(t *testing.T) {
 	removeOutput(t, "--force")
 	if _, err := os.Stat(filepath.Join(project, keptSkill)); !os.IsNotExist(err) {
 		t.Errorf("remove leaves a file that SquadAI made: %v", err)
+	}
+}
+
+func TestKeep_AC_4_RefusesAnotherKindOfFileInALinkedFolder(t *testing.T) {
+	const extension = ".pi/extensions/squadai-budget.ts"
+	for name, tc := range map[string]struct{ folder, to, file string }{
+		"commands lead to the extensions": {".claude/commands", "../.pi/extensions", ".claude/commands/squadai-budget.ts"},
+		"the extensions lead to roles":    {".pi/extensions", "../.claude/agents", ".claude/agents/squadai-budget.ts"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, project := setUpTeam(t)
+			setBudgetUsage(t, project, map[string]any{"daily_token_budget": 1000, "enforcement": "block"})
+			applyOutput(t)
+			text := readFile(t, filepath.Join(project, extension))
+			if err := os.RemoveAll(filepath.Join(project, tc.folder)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(tc.to, filepath.Join(project, tc.folder)); err != nil {
+				t.Fatal(err)
+			}
+			writeUserFile(t, filepath.Join(project, tc.file), text+"// changed\n")
+			if !strings.Contains(readFile(t, filepath.Join(project, extension)), "// changed") {
+				t.Fatal("precondition: both names lead to the extension")
+			}
+			changeFiles(t, project, "Ask before every push.", keptRole)
+			record := filepath.Join(project, ".squadai", "managed.json")
+			before := readFile(t, record)
+			err := RunKeep([]string{keptRole, tc.file}, &bytes.Buffer{})
+			if err == nil || !strings.Contains(err.Error(), extension) {
+				t.Errorf("keep %s: %v, want an error that names %s", tc.file, err, extension)
+			}
+			if readFile(t, record) != before {
+				t.Error("the record changed")
+			}
+		})
 	}
 }
