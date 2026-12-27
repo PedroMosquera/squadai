@@ -41,19 +41,26 @@ func ruleSet(path []string) []string {
 	return nil
 }
 
+// ToolOf returns the tool that OpenCode 2 takes a section of its rules for.
+func ToolOf(section string) string {
+	switch section {
+	case "bash":
+		return "shell"
+	case "task":
+		return "subagent"
+	case "write", "patch", "apply_patch":
+		return "edit"
+	}
+	return section
+}
+
 // sameTool reports whether two rules of one set, as paths in it, can be for the
-// same tool. OpenCode 2 reads bash as shell.
+// same tool.
 func sameTool(a, b []string) bool {
 	if len(a) == 0 || len(b) == 0 || strings.ContainsAny(a[0]+b[0], "*?") {
 		return true
 	}
-	name := func(section string) string {
-		if section == "bash" {
-			return "shell"
-		}
-		return section
-	}
-	return name(a[0]) == name(b[0])
+	return ToolOf(a[0]) == ToolOf(b[0])
 }
 
 // coversTools reports whether rule a, as a path in its set like b, is in another

@@ -827,13 +827,13 @@ func mergeClaudePermissions(existing interface{}, overlay interface{}) interface
 	return result
 }
 
-// openCodeVersion is how one major version of OpenCode reads its permission file: 2 renamed
-// bash to shell and treats a backslash as a slash.
+// openCodeVersion is how one major version of OpenCode reads its permission file: 2 has other
+// names for some tools and treats a backslash as a slash.
 type openCodeVersion int
 
 func (v openCodeVersion) section(name string) string {
-	if v == 2 && name == "bash" {
-		return "shell"
+	if v == 2 {
+		return managed.ToolOf(name)
 	}
 	return name
 }

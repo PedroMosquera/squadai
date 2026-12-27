@@ -725,6 +725,58 @@ func TestPermissions_ADenyOfTheUserStaysWhenTheSetupAddsTheOtherName(t *testing.
 	}
 }
 
+func TestPermissions_AWordOfTheUserHoldsAgainstTheOtherNameOfItsTool(t *testing.T) {
+	for _, names := range [][2]string{{"bash", "shell"}, {"edit", "write"}, {"edit", "patch"}, {"apply_patch", "edit"}, {"write", "edit"}, {"patch", "write"}, {"task", "subagent"}, {"subagent", "task"}} {
+		for _, users := range []string{"deny", "ask"} {
+			t.Run(names[0]+" "+users+", then "+names[1], func(t *testing.T) {
+				project := setUpTDD(t)
+				file := filepath.Join(project, "opencode.json")
+				declareForOpenCode(t, project, map[string]any{"codesearch": "ask"})
+				mustRun(t, runApply, "--no-review")
+				order, doc := fileutil.ReadKeyOrder([]byte(readFile(t, file))), jsonObject(t, file)
+				object(doc, "permission")[names[0]] = users
+				order.Child("permission").Remove(names[0])
+				order.Child("permission").Insert(0, names[0])
+				text, err := order.Marshal(doc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeUserFile(t, file, string(text))
+				mustRun(t, runApply, "--no-review")
+				declareForOpenCode(t, project, map[string]any{"codesearch": "ask", names[1]: map[string]any{"x*": "allow"}})
+				var out bytes.Buffer
+				err = runApply([]string{"--no-review"}, &out)
+				keys := fileutil.ReadKeyOrder([]byte(readFile(t, file))).Child("permission").Keys()
+				if slices.Index(keys, names[1]) > slices.Index(keys, names[0]) {
+					t.Errorf("the allow of the setup counts over the rule of the user (%v): %v\n%s", err, keys, out.String())
+				}
+			})
+		}
+	}
+}
+
+func TestPermissions_ADenyInASectionHoldsAgainstTheOtherNameOfItsTool(t *testing.T) {
+	for _, names := range [][2]string{{"bash", "shell"}, {"edit", "write"}, {"edit", "patch"}, {"apply_patch", "edit"}, {"subagent", "task"}} {
+		t.Run(names[0]+", then "+names[1], func(t *testing.T) {
+			project := setUpTDD(t)
+			file := filepath.Join(project, "opencode.json")
+			first, second := map[string]any{names[0]: map[string]any{"src*": "allow"}}, map[string]any{"docs*": "allow"}
+			declareForOpenCode(t, project, first)
+			mustRun(t, runApply, "--no-review")
+			addRules(t, file, map[string]any{names[0]: map[string]any{"docs/secret*": "deny"}})
+			first[names[1]] = second
+			declareForOpenCode(t, project, first)
+			mustRun(t, runApply, "--no-review")
+			order := fileutil.ReadKeyOrder([]byte(readFile(t, file))).Child("permission")
+			keys := order.Keys()
+			if at := slices.Index(keys, names[1]); at < 0 || at > slices.Index(keys, names[0]) || !slices.Contains(order.Child(names[0]).Keys(), "docs/secret*") {
+				t.Errorf("the allow of the setup counts over the deny of the user: %v\n%s", keys, readFile(t, file))
+			}
+			passesEveryVerify(t)
+		})
+	}
+}
+
 func TestPermissions_ADeclaredDenyCountsAfterABroadAllowOfTheUser(t *testing.T) {
 	project := setUpTDD(t)
 	path := filepath.Join(project, "opencode.json")
@@ -748,6 +800,9 @@ func TestPermissions_AFirstDeclaredRuleForAnotherToolIsNoConflict(t *testing.T) 
 		"every tool of mine":    {map[string]any{"*": "deny"}, map[string]any{"webfetch": "ask"}, true},
 		"every tool of theirs":  {map[string]any{"bash": map[string]any{"make *": "deny"}}, map[string]any{"*": "allow"}, true},
 		"the other name for it": {map[string]any{"bash": map[string]any{"make *": "deny"}}, map[string]any{"shell": "allow"}, true},
+		"write for edit":        {map[string]any{"edit": "deny"}, map[string]any{"write": map[string]any{"docs/*": "allow"}}, true},
+		"edit for patch":        {map[string]any{"patch": "deny"}, map[string]any{"edit": map[string]any{"docs/*": "allow"}}, true},
+		"subagent for task":     {map[string]any{"task": "deny"}, map[string]any{"subagent": map[string]any{"gen*": "allow"}}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			project := setUpTDD(t)
