@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/PedroMosquera/squadai/internal/exitcode"
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
 )
 
@@ -94,7 +95,10 @@ func TestVerify_NamesARuleThatIsWeakerThanSquadAIs(t *testing.T) {
 		"deny to ask":          {openCode, "permission", "read", "./.env*", "ask", true},
 		"ask to allow":         {openCode, "permission", "bash", "sudo rm*", "allow", true},
 		"ask to deny":          {openCode, "permission", "bash", "sudo rm*", "deny", false},
+		"no rule":              {openCode, "permission", "read", "./.env*", nil, true},
 		"no longer read-only":  {code, "files.readonlyInclude", "", "./.env*", false, true},
+		"not known to be":      {code, "files.readonlyInclude", "", "./.env*", nil, true},
+		"only a word":          {code, "files.readonlyInclude", "", "./.env*", "false", true},
 		"as SquadAI writes it": {code, "files.readonlyInclude", "", "./.env*", true, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -135,5 +139,65 @@ func TestVerify_NamesAWeakerRuleOfTheOtherNameForTheTool(t *testing.T) {
 	})
 	if out, _ := runVerifyOutput("--ci"); len(linesWith(out, "[WARN]", "opencode.json", "sudo rm*")) != 1 {
 		t.Errorf("nobody hears about it:\n%s", out)
+	}
+}
+
+func TestVerify_NamesARuleThatTakesTheEffectOfSquadAIs(t *testing.T) {
+	behind := func(section, glob string, value any) func(order *fileutil.KeyOrder, rules map[string]any) {
+		return func(order *fileutil.KeyOrder, rules map[string]any) {
+			if section == "" {
+				rules[glob] = value
+				order.Insert(len(order.Keys()), glob)
+				return
+			}
+			object(rules, section)[glob] = value
+			at := order.Child(section)
+			at.Insert(len(at.Keys()), glob)
+		}
+	}
+	for name, c := range map[string]struct {
+		edit  func(order *fileutil.KeyOrder, rules map[string]any)
+		names []string
+	}{
+		"every file":    {behind("read", "*", "allow"), []string{`permission.read "*"`, `"allow"`, ` more`}},
+		"every command": {behind("bash", "*", "allow"), []string{`permission.bash "*"`, `"allow"`}},
+		"one command":   {behind("bash", "sudo*", "allow"), []string{`permission.bash "sudo*"`, `"sudo rm*"`}},
+		"one file":      {behind("read", "./.env", "allow"), []string{`permission.read "./.env"`, `"./.env*"`}},
+		"an ask":        {behind("read", "./.env", "ask"), []string{`permission.read "./.env"`, `"./.env*"`}},
+		"every tool":    {behind("", "*", "allow"), []string{`permission.* "*"`, `"allow"`}},
+		"by the end":    {behind("read", "*.env", "allow"), []string{`permission.read "*.env"`, `"./.env*"`}},
+		"some of them":  {behind("read", "./docs/secrets/*", "allow"), []string{`permission.read "./docs/secrets/*"`, `"**/secrets/**"`}},
+		"rules for all": {behind("", "*", map[string]any{"*": "allow"}), []string{`permission.* "*"`, `"allow"`}},
+		"ahead of them": {func(order *fileutil.KeyOrder, rules map[string]any) {
+			object(rules, "read")["*"] = "allow"
+			order.Child("read").Insert(0, "*")
+		}, nil},
+		"another file":   {behind("read", "./docs/*", "allow"), nil},
+		"another tool":   {behind("", "webfetch", "allow"), nil},
+		"just as strict": {behind("bash", "sudo*", "ask"), nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, project := setUpTeam(t)
+			path := filepath.Join(project, "opencode.json")
+			order, doc := fileutil.ReadKeyOrder([]byte(readFile(t, path))), jsonObject(t, path)
+			c.edit(order.Child("permission"), object(doc, "permission"))
+			text, err := order.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeUserFile(t, path, string(text))
+			for _, args := range [][]string{nil, {"--ci"}} {
+				out, err := runVerifyOutput(args...)
+				if err != nil {
+					t.Errorf("verify %v: %v\n%s", args, err, out)
+				}
+				if got := linesWith(out, "[WARN]", "opencode.json", "lets more through"); len(got) != min(1, len(c.names)) || len(got) == 1 && len(linesWith(got[0], c.names...)) != 1 {
+					t.Errorf("verify %v says %q, want one line with %q", args, got, c.names)
+				}
+			}
+			if out := applyOutput(t); len(linesWith(out, append([]string{"permissions overlay"}, c.names...)...)) == 0 || c.names == nil && strings.Contains(out, "SquadAI would set") {
+				t.Errorf("apply should name %q:\n%s", c.names, out)
+			}
+		})
 	}
 }

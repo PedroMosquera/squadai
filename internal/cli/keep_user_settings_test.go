@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -285,6 +287,7 @@ func TestPermissions_DeclaredRulesBesideTheOnesOfSquadAISettleAtOnce(t *testing.
 		"ask below an allow of all":      {map[string]any{"*": "allow", force: "ask"}, "git push --force x", "ask"},
 		"another ask below its deny":     {map[string]any{"sudo *": "deny", "sudo rm*": "ask"}, "sudo rm x", "ask"},
 		"not one of SquadAI's":           {map[string]any{"npm publish*": "allow", "npm publish --dry*": "ask"}, "npm publish --dry x", "ask"},
+		"deny of the bare command":       {map[string]any{"git push *": "allow", "git push": "deny"}, "git push", "deny"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			project := setUpTDD(t)
@@ -312,18 +315,116 @@ func TestPermissions_DeclaredRulesBesideTheOnesOfSquadAISettleAtOnce(t *testing.
 	}
 }
 
-// effectOf returns what OpenCode does with command: the last rule that matches counts.
+// effectOf returns what OpenCode does with command: the last rule that matches counts,
+// and a " *" at the end of a pattern also matches nothing.
 func effectOf(t *testing.T, config, command string) string {
 	t.Helper()
 	order := fileutil.ReadKeyOrder([]byte(config)).Child("permission").Child("bash")
 	rules := object(parseJSON(t, config), "permission", "bash")
 	effect := "allow"
 	for _, glob := range order.Keys() {
-		if permissions.Covers(glob, command) {
+		pattern := strings.NewReplacer(`\*`, ".*", `\?`, ".").Replace(regexp.QuoteMeta(glob))
+		if start, optional := strings.CutSuffix(pattern, " .*"); optional {
+			pattern = start + "( .*)?"
+		}
+		if regexp.MustCompile("^" + pattern + "$").MatchString(command) {
 			effect = rules[glob].(string)
 		}
 	}
 	return effect
+}
+
+func TestPermissions_ADeclaredRuleCountsAlsoInAFileThatAnOlderVersionSorted(t *testing.T) {
+	const force = "git push --force*"
+	for name, c := range map[string]struct {
+		declared map[string]any
+		mine     map[string]any
+		command  string
+		want     string
+	}{
+		"deny below an allow":    {map[string]any{"git push*": "allow", force: "deny"}, nil, "git push --force x", "deny"},
+		"ask below an allow":     {map[string]any{"git push*": "allow", force: "ask"}, nil, "git push --force x", "ask"},
+		"deny below an ask":      {map[string]any{"git push*": "ask", "git push origin*": "deny"}, nil, "git push origin x", "deny"},
+		"not one of SquadAI's":   {map[string]any{"npm publish*": "allow", "npm publish --dry*": "deny"}, nil, "npm publish --dry x", "deny"},
+		"two below one":          {map[string]any{"git push*": "allow", force: "ask", "git push --force-with-lease*": "deny"}, nil, "git push --force-with-lease x", "deny"},
+		"beside one of the user": {map[string]any{"git push*": "allow", force: "deny"}, map[string]any{"git push --dry*": "deny"}, "git push --force x", "deny"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := setUpTDD(t)
+			declareForOpenCode(t, project, map[string]any{"bash": c.declared})
+			mustRun(t, runApply, "--no-review")
+			file := filepath.Join(project, "opencode.json")
+			doc := jsonObject(t, file)
+			maps.Copy(object(doc, "permission", "bash"), c.mine)
+			sorted, err := json.MarshalIndent(doc, "", "  ")
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeUserFile(t, file, string(sorted))
+			asRecordedBy0_11(t, project, "opencode.json")
+			if got := effectOf(t, string(sorted), c.command); got == c.want {
+				t.Fatalf("precondition: %q gets %s already", c.command, got)
+			}
+			var first string
+			for n := range 3 {
+				mustRun(t, runApply, "--no-review")
+				body := readFile(t, file)
+				if n == 0 {
+					first = body
+				}
+				if body != first {
+					t.Errorf("apply %d changed the file again:\n%s\nwas\n%s", n+1, body, first)
+				}
+				if got := effectOf(t, body, c.command); got != c.want {
+					t.Errorf("after apply %d %q gets %s, want %s:\n%s", n+1, c.command, got, c.want, body)
+				}
+				order := fileutil.ReadKeyOrder([]byte(body)).Child("permission").Child("bash").Keys()
+				for glob := range c.mine {
+					if slices.Index(order, glob) > slices.Index(order, "git push*") {
+						t.Errorf("the user's own rule is in another place:\n%s", body)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestPermissions_ADeclaredRuleThatLostItsEffectGetsItBack(t *testing.T) {
+	const force = "git push --force*"
+	for name, c := range map[string]struct {
+		behind map[string]any
+		want   string
+	}{
+		"to a wider allow":       {map[string]any{"git *": "allow"}, "deny"},
+		"to an allow of all":     {map[string]any{"*": "allow"}, "deny"},
+		"in part, to one of its": {map[string]any{"git push --force x*": "allow"}, "allow"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := setUpTDD(t)
+			declareForOpenCode(t, project, map[string]any{"bash": map[string]any{force: "deny"}})
+			mustRun(t, runApply, "--no-review")
+			file := filepath.Join(project, "opencode.json")
+			for glob, effect := range c.behind {
+				editJSONRules(t, file, glob, effect.(string))
+			}
+			if got := effectOf(t, readFile(t, file), "git push --force x"); got != "allow" {
+				t.Fatalf("precondition: it is still %s", got)
+			}
+			if _, err := runVerifyOutput("--ci"); (err != nil) != (c.want == "deny") {
+				t.Errorf("verify --ci: %v", err)
+			}
+			mustRun(t, runApply, "--no-review")
+			body := readFile(t, file)
+			if got := effectOf(t, body, "git push --force x"); got != c.want {
+				t.Errorf("it is %s, want %s:\n%s", got, c.want, body)
+			}
+			mustRun(t, runApply, "--no-review")
+			if again := readFile(t, file); again != body {
+				t.Errorf("the second apply changed the file:\n%s\nwas\n%s", again, body)
+			}
+			passesEveryVerify(t)
+		})
+	}
 }
 
 func TestPermissions_ADeclaredDenyCountsTheSameInAnOldAndANewProject(t *testing.T) {

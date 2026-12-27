@@ -99,6 +99,11 @@ func (o *KeyOrder) Insert(i int, keys ...string) {
 	o.keys = slices.Insert(o.keys, i, keys...)
 }
 
+// Remove takes keys out. The order of the object under one of them stays known.
+func (o *KeyOrder) Remove(keys ...string) {
+	o.keys = slices.DeleteFunc(o.keys, func(key string) bool { return slices.Contains(keys, key) })
+}
+
 // Marshal renders doc as indented JSON with a final newline. Keys come out in
 // order; the ones o does not list follow, sorted.
 func (o *KeyOrder) Marshal(doc map[string]any) ([]byte, error) {

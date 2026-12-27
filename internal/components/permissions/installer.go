@@ -116,7 +116,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 		Component:   domain.ComponentPermissions,
 		Action:      domain.ActionUpdate,
 		TargetPath:  targetPath,
-		Description: planDescription(adapter.ID(), existing),
+		Description: planDescription(adapter.ID(), existing, orderOf(projectDir, targetPath)),
 	}
 	switch {
 	case err != nil:
@@ -124,7 +124,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	case existing == nil:
 		action.Action = domain.ActionCreate
 	case hasPermissionsMarker(existing) && len(missing) == 0:
-		action.Action, action.Description = domain.ActionSkip, "permissions overlay already present"+keptNotes(adapter.ID(), existing)
+		action.Action, action.Description = domain.ActionSkip, "permissions overlay already present"+keptNotes(adapter.ID(), existing, orderOf(projectDir, targetPath))
 	}
 	return []domain.PlannedAction{managed.LeaveAsIs(action, err)}, nil
 }
@@ -150,9 +150,17 @@ func (i *Installer) After(action domain.PlannedAction, content []byte) domain.Pl
 		return action
 	}
 	if len(missingFrom(doc, fileutil.ReadKeyOrder(content), action.Agent)) > 0 {
-		action.Action, action.Description = domain.ActionUpdate, planDescription(action.Agent, doc)
+		action.Action, action.Description = domain.ActionUpdate, planDescription(action.Agent, doc, fileutil.ReadKeyOrder(content))
 	}
 	return action
+}
+
+// orderOf returns the order of the file at path, or an empty one when it cannot be read.
+func orderOf(projectDir, path string) *fileutil.KeyOrder {
+	if order, _ := fileutil.ReadFileKeyOrder(projectDir, path); order != nil {
+		return order
+	}
+	return &fileutil.KeyOrder{}
 }
 
 // missingRules names what the overlay would add to doc, read from path. The user
@@ -198,23 +206,26 @@ func chosenByUser(doc map[string]any, agent domain.AgentID) []string {
 	return keys
 }
 
-// weakRule is a rule in place of one of SquadAI's that lets more through.
+// weakRule is a rule that lets more through than one of SquadAI's.
 type weakRule struct {
-	name       string
-	is, wanted any
+	name string
+	is   any
+	// instead says which rule of SquadAI's it stands for.
+	instead string
 }
 
-// weakRules finds the rules in doc for the very patterns of SquadAI's that are
-// weaker. A stricter one is no reason to say anything.
-func weakRules(doc map[string]any, agent domain.AgentID) []weakRule {
+// weakRules finds the rules in doc that are weaker than SquadAI's for the very
+// same pattern, and those that OpenCode reads after one of SquadAI's and that
+// decide in its place. A stricter one is no reason to say anything.
+func weakRules(doc map[string]any, order *fileutil.KeyOrder, agent domain.AgentID) []weakRule {
 	var found []weakRule
 	compare := func(where string, rules, wanted any) {
 		has, _ := rules.(map[string]any)
 		wants, _ := wanted.(map[string]any)
 		for _, pattern := range slices.Sorted(maps.Keys(wants)) {
 			is, set := has[pattern]
-			if set && (is == false || managed.RuleStrength(is) >= 0 && managed.RuleStrength(is) < managed.RuleStrength(wants[pattern])) {
-				found = append(found, weakRule{where + " " + jsonNote(pattern), is, wants[pattern]})
+			if want := wants[pattern]; set && (want == true && is != true || managed.RuleStrength(is) < managed.RuleStrength(want)) {
+				found = append(found, weakRule{where + " " + jsonNote(pattern), is, jsonNote(want)})
 			}
 		}
 	}
@@ -232,23 +243,60 @@ func weakRules(doc map[string]any, agent domain.AgentID) []weakRule {
 				}
 			}
 		}
+		found = append(found, overruling(key, inOrder(doc[key], order.Child(key)), overlay)...)
 	}
 	return found
 }
 
-func planDescription(agent domain.AgentID, doc map[string]any) string {
-	return "merge security permissions overlay" + keptNotes(agent, doc)
+// overruling finds those of rules that decide about something that an earlier,
+// stricter one of overlay is for: all of it, its plainest form or a part of it.
+func overruling(key string, rules []rule, overlay map[string]any) []weakRule {
+	wanted := func(r rule) any {
+		for tool, patterns := range overlay {
+			if want := openCodeSection(patterns, &fileutil.KeyOrder{})[r.glob]; want != nil && (tool == r.section || SameTool(tool, r.section)) {
+				return want
+			}
+		}
+		return nil
+	}
+	var found []weakRule
+	for i, later := range rules {
+		if wanted(later) != nil {
+			continue
+		}
+		var over []string
+		for _, r := range rules[:i] {
+			plain := strings.ReplaceAll(r.glob, "*", "")
+			if want := wanted(r); want != nil && managed.RuleStrength(r.effect) >= managed.RuleStrength(want) && later.lifts(r) &&
+				(Covers(later.glob, plain) || Covers(r.glob, later.glob)) {
+				over = append(over, fmt.Sprintf("%s for %s", jsonNote(r.effect), jsonNote(r.glob)))
+			}
+		}
+		if len(over) == 0 {
+			continue
+		}
+		instead := over[0]
+		if more := len(over) - 1; more > 0 {
+			instead = fmt.Sprintf("%s and %d more", instead, more)
+		}
+		found = append(found, weakRule{key + "." + later.section + " " + jsonNote(later.glob), later.effect, instead})
+	}
+	return found
+}
+
+func planDescription(agent domain.AgentID, doc map[string]any, order *fileutil.KeyOrder) string {
+	return "merge security permissions overlay" + keptNotes(agent, doc, order)
 }
 
 // keptNotes names the values of the user's that decide in place of the overlay
 // or together with it, or returns "".
-func keptNotes(agent domain.AgentID, doc map[string]any) string {
+func keptNotes(agent domain.AgentID, doc map[string]any, order *fileutil.KeyOrder) string {
 	var notes []string
 	for _, key := range chosenByUser(doc, agent) {
 		notes = append(notes, fmt.Sprintf("%s=%s kept, you set it yourself", key, jsonNote(doc[key])))
 	}
-	for _, r := range weakRules(doc, agent) {
-		notes = append(notes, fmt.Sprintf("%s=%s kept, SquadAI would set %s", r.name, jsonNote(r.is), jsonNote(r.wanted)))
+	for _, r := range weakRules(doc, order, agent) {
+		notes = append(notes, fmt.Sprintf("%s=%s kept, SquadAI would set %s", r.name, jsonNote(r.is), r.instead))
 	}
 	if agent == domain.AgentOpenCode {
 		word := func(name string, value any) {
@@ -463,13 +511,13 @@ func SetByUser(projectDir, path string, agent domain.AgentID) []domain.VerifyRes
 			Message:   fmt.Sprintf("%s keeps your own %s: %s (SquadAI would set %v)", path, key, value, overlayForAgent(agent)[key]),
 		})
 	}
-	for _, r := range weakRules(doc, agent) {
+	for _, r := range weakRules(doc, orderOf(projectDir, path), agent) {
 		results = append(results, domain.VerifyResult{
 			Check:     "permissions-weaker-rule",
 			Passed:    true,
 			Severity:  domain.SeverityWarning,
 			Component: string(domain.ComponentPermissions),
-			Message:   fmt.Sprintf("%s has %s: %s, which lets more through than SquadAI's own rule, %s", path, r.name, jsonNote(r.is), jsonNote(r.wanted)),
+			Message:   fmt.Sprintf("%s has %s: %s, which lets more through than SquadAI's own rule, %s", path, r.name, jsonNote(r.is), r.instead),
 		})
 	}
 	return results
@@ -1045,7 +1093,19 @@ func placeRule(sections map[string]map[string]any, order *fileutil.KeyOrder, tar
 }
 
 // Covers reports whether the glob broad matches everything narrow matches. It can miss a pair.
-func Covers(broad, narrow string) bool { return compareGlobs(broad, narrow, false) }
+func Covers(broad, narrow string) bool {
+	return !slices.ContainsFunc(readings(narrow), func(narrow string) bool {
+		return !slices.ContainsFunc(readings(broad), func(broad string) bool { return compareGlobs(broad, narrow, false) })
+	})
+}
+
+// readings returns the globs that pattern stands for: in OpenCode a " *" at its end can match nothing.
+func readings(pattern string) []string {
+	if start, optional := strings.CutSuffix(pattern, " *"); optional {
+		return []string{pattern, start}
+	}
+	return []string{pattern}
+}
 
 // SameTool reports whether two different names of a section are for one tool.
 func SameTool(a, b string) bool {
@@ -1126,7 +1186,11 @@ func inOrder(permission any, order *fileutil.KeyOrder) []rule {
 }
 
 // overlaps reports whether some string matches both globs. b has no "?".
-func overlaps(a, b string) bool { return compareGlobs(a, b, true) }
+func overlaps(a, b string) bool {
+	return slices.ContainsFunc(readings(a), func(a string) bool {
+		return slices.ContainsFunc(readings(b), func(b string) bool { return compareGlobs(a, b, true) })
+	})
+}
 
 // compareGlobs matches a against b. A "*" in b stands for any text when expand is set, and
 // otherwise for itself, which only a "*" in a matches.

@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -299,6 +300,11 @@ func (i *Installer) merge(agent domain.AgentID, projectDir, path string, policy 
 		if err != nil {
 			return merge{}, err
 		}
+		if next == nil {
+			if next, err = placed(existing["permission"], projectDir, path, order.Child("permission")); err != nil {
+				return merge{}, err
+			}
+		}
 		m.doc["permission"], m.rules, m.parts.Gone = rules, next, map[string][][]string{"permission": gone}
 	}
 	if problem == nil && agent == domain.AgentOpenCode {
@@ -378,17 +384,47 @@ func (m merge) order(agent domain.AgentID, projectDir, path string, doc map[stri
 	return order, nil
 }
 
+// placed returns order when it moves one of rules, which the file at path has.
+func placed(rules any, projectDir, path string, order *fileutil.KeyOrder) (*fileutil.KeyOrder, error) {
+	sections, _ := rules.(map[string]any)
+	if sections == nil {
+		return nil, nil
+	}
+	file, err := fileutil.ReadFileKeyOrder(projectDir, path)
+	if err != nil {
+		return nil, err
+	}
+	was, err := file.Child("permission").Marshal(sections)
+	if err != nil {
+		return nil, err
+	}
+	is, err := order.Marshal(sections)
+	if err != nil || bytes.Equal(was, is) {
+		return nil, err
+	}
+	return order, nil
+}
+
 // placeRules gives the rules that order lacks a place. OpenCode applies the last
 // one that matches: a rule of the setup goes after those it asks for that sort
 // before it, the general ones, and after each that it restricts, but ahead of a
 // deny that is not its own and that it is weaker than, of a stricter rule that
 // only the user has, and of each stricter one of the setup that sorts after it or
-// that it would cover.
+// that it would cover. One that already has a place gets another when a weaker
+// rule behind it takes all its effect, as in a file that an older version sorted.
 func placeRules(order *fileutil.KeyOrder, rules, own, shared, overlay any) {
 	all, _ := rules.(map[string]any)
 	mine, _ := own.(map[string]any)
 	both, _ := shared.(map[string]any)
 	asks, _ := overlay.(map[string]any)
+	keys := order.Keys()
+	for i, name := range keys {
+		if _, isRule := all[name].(string); isRule && (mine[name] != nil || both[name] != nil) && slices.ContainsFunc(keys[i+1:], func(later string) bool {
+			return permissions.Covers(later, name) && managed.RuleStrength(all[later]) < managed.RuleStrength(all[name])
+		}) {
+			order.Remove(name)
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(all)) {
 		if keys := order.Keys(); !slices.Contains(keys, name) {
 			at, strength := 0, managed.RuleStrength(all[name])
