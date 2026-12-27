@@ -54,8 +54,11 @@ func TestPermissions_OwnAsksLeaveWhenTheUserSwitchesTheToolOff(t *testing.T) {
 					users[tt.users] = "ask"
 					writeUserFile(t, path, strings.Replace(readFile(t, path), `"sudo rm*": "ask"`, `"sudo rm*": "ask", "make *": "ask"`, 1))
 				}
-				if err := runVerify(nil, &bytes.Buffer{}); err == nil && !stay {
+				var out bytes.Buffer
+				if err := runVerify(nil, &out); err == nil && !stay {
 					t.Error("verify passes although SquadAI's rules lift what the user switched off")
+				} else if !stay && !strings.Contains(out.String(), "that the next apply takes out: permission bash dd if=*") {
+					t.Errorf("verify does not say what goes:\n%s", out.String())
 				}
 				applyOutput(t)
 				bash := object(jsonObject(t, path), "permission", "bash")
@@ -333,6 +336,28 @@ func TestPermissions_C_2_VerifyPassesWhereSwitchesMeetDeclaredRules(t *testing.T
 				t.Errorf("another apply changes the file:\n%s\nbefore:\n%s", readFile(t, path), before)
 			}
 		})
+	}
+}
+
+func TestPermissions_ARuleThatLeavesBesideADeclaredOneIsTheUsersAfterwards(t *testing.T) {
+	project, path := setUpRules(t, `{"tools": {"read": true}, "theme": "mine"}`)
+	declareForOpenCode(t, project, map[string]any{"bas*": "deny", "shell": "allow"})
+	applyOutput(t)
+	if shell := object(jsonObject(t, path), "permission", "shell"); shell["git push --force*"] != "ask" {
+		t.Fatalf("precondition: SquadAI's rules are under shell: %v", shell)
+	}
+	declareForOpenCode(t, project, map[string]any{"bash": map[string]any{"git push*": "allow"}})
+	applyOutput(t)
+	switchToolsTo(t, path, `{"read": true, "*": false}`)
+	applyOutput(t)
+	if shell := object(jsonObject(t, path), "permission", "shell"); len(shell) > 0 {
+		t.Fatalf("precondition: SquadAI's rules have left shell: %v", shell)
+	}
+	users := map[string]any{"git push --force*": "ask"}
+	addRules(t, path, map[string]any{"shell": users})
+	mustRun(t, runRemove, "--force")
+	if shell := object(jsonObject(t, path), "permission", "shell"); !containsAll(shell, users) {
+		t.Errorf("remove takes out the rule of the user: %v", jsonObject(t, path))
 	}
 }
 

@@ -533,7 +533,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 		}
 	} else if len(against) > 0 {
 		present.Passed, present.Severity = false, domain.SeverityWarning
-		present.Message = fmt.Sprintf("%s has rules of SquadAI's for a tool that \"tools\" switches off: %s", targetPath, strings.Join(against, ", "))
+		present.Message = fmt.Sprintf("%s has rules of SquadAI's that the next apply takes out: %s", targetPath, strings.Join(against, ", "))
 	}
 	return append([]domain.VerifyResult{present}, SetByUser(projectDir, targetPath, adapter.ID())...), nil
 }
