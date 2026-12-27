@@ -51,7 +51,11 @@ func TestRecordWithoutValues_LeavesWhatNothingProvesToBeSquadAIs(t *testing.T) {
 		"named server without the component": {".cursor/mcp.json", userServer, byName, []string{"components", "mcp"}, "keep"},
 		"file that SquadAI never writes":     {"config/secrets.json", `{"key": "user"}` + "\n", keys("key"), nil, ""},
 		"entry in such a file":               {"config/tools.json", `{"tools": {"mine": {"a": 1}}}` + "\n", inTools, nil, ""},
-		"local settings of Claude Code":      {".claude/settings.local.json", `{"env": {"K": "user"}, "model": "x"}` + "\n", keys("env", "model"), nil, ""},
+		"variable by its name": {".claude/settings.local.json", `{"env": {"K": "user"}}` + "\n",
+			map[string]any{"managed_keys": []any{"env"}, "managed_entries": map[string]any{"env": []any{"K"}}}, nil, ""},
+		"rule for a whole tool": {"config/opencode.json", `{"permission": {"edit": "deny"}}` + "\n",
+			map[string]any{"managed_keys": []any{"permission"}, "managed_entries": map[string]any{"permission": []any{"edit"}}}, nil, ""},
+		"local settings of Claude Code": {".claude/settings.local.json", `{"env": {"K": "user"}, "model": "x"}` + "\n", keys("env", "model"), nil, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			project := t.TempDir()

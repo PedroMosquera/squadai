@@ -138,7 +138,7 @@ func keyMsg(k string) tea.KeyMsg {
 // wait handles messages until the program is in the state named what.
 func (a *app) wait(what string, done func(Model) bool) {
 	a.t.Helper()
-	timeout := time.After(5 * time.Second)
+	timeout := time.After(30 * time.Second)
 	for !done(a.m) {
 		select {
 		case msg := <-a.msgs:

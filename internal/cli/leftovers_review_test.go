@@ -128,7 +128,7 @@ func TestApply_C_2_AFailedApplyDoesNotTakeOverTheUsersFile(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(blocked, 0o755) })
 	var out bytes.Buffer
-	if err := RunApply([]string{"--no-review"}, &out); err == nil {
+	if err := RunApply([]string{"--no-review", "--overwrite-unmanaged"}, &out); err == nil {
 		t.Fatalf("precondition: this apply fails\n%s", out.String())
 	}
 	if got := readFile(t, mine); got != "my own writer\n" {

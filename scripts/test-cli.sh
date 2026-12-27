@@ -20,7 +20,7 @@ run_group() {
   local log names status=0
   log=$(mktemp "$tmp/log.XXXXXX")
   names=$(IFS='|'; echo "$*")
-  "$tmp/cli.test" -test.timeout=30m -test.run "^($names)\$" > "$log" 2>&1 || status=$?
+  "$tmp/cli.test" -test.timeout=30m -test.paniconexit0 -test.run "^($names)\$" > "$log" 2>&1 || status=$?
   [ "$status" -eq 0 ] && return
   cat "$log"
   echo "exit status $status of: $*"
