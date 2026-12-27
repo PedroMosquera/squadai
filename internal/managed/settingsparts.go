@@ -330,6 +330,12 @@ func RecordSettings(projectRoot, configFile string, m SettingsMerge) error {
 		}
 	}
 	forgotten := false
+	for key := range m.records {
+		if paths, byPath := entry.ManagedPaths[key]; m.Values[key] == nil && byPath && len(paths) == 0 {
+			delete(entry.ManagedPaths, key)
+			forgotten = true
+		}
+	}
 	for key, gone := range m.Gone {
 		if len(gone) == 0 {
 			continue
@@ -338,20 +344,24 @@ func RecordSettings(projectRoot, configFile string, m SettingsMerge) error {
 		if !byPath {
 			paths = m.Others[key] // what an older version has on record as a whole
 		}
-		left := slices.DeleteFunc(slices.Clone(paths), func(p []string) bool {
+		others := slices.DeleteFunc(slices.Clone(paths), func(p []string) bool {
 			return slices.ContainsFunc(gone, func(q []string) bool { return slices.Equal(p, q) })
 		})
 		if entry.ManagedPaths == nil {
 			entry.ManagedPaths = make(map[string][][]string)
 		}
-		entry.ManagedPaths[key], forgotten = left, true
+		entry.ManagedPaths[key], forgotten = others, true
 	}
 	if !forgotten && (textOf(records) == textOf(entry.Settings) || len(records) == 0 && len(entry.Settings) == 0) {
 		return nil
 	}
 	entry.Settings = records
 	for key := range m.records {
-		if _, others := entry.recorded(key, nil); others || records[key].ours() {
+		_, others := entry.recorded(key, nil)
+		if m.Values[key] == nil && len(entry.ManagedPaths[key])+len(entry.ManagedEntries[key]) == 0 {
+			others = false
+		}
+		if others || records[key].ours() {
 			entry.ManagedKeys = union(entry.ManagedKeys, []string{key})
 		} else {
 			entry.ManagedKeys = slices.DeleteFunc(entry.ManagedKeys, func(k string) bool { return k == key })

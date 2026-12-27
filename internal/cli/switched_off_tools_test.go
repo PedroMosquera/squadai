@@ -2,9 +2,12 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/PedroMosquera/squadai/internal/managed"
 )
 
 // switchTools writes "tools" ahead of the rest of an opencode.json.
@@ -24,8 +27,19 @@ func TestPermissions_OwnAsksLeaveWhenTheUserSwitchesTheToolOff(t *testing.T) {
 		},
 	}
 	for name, setUp := range projects {
-		for tools, stay := range map[string]bool{`{"bash": false}`: false, `{"*": false, "read": true}`: false, `{"*": false, "bash": true}`: true, `{"read": false}`: true} {
-			t.Run(name+" "+tools, func(t *testing.T) {
+		for _, tt := range []struct {
+			tools, users string
+			stay         bool
+		}{
+			{`{"bash": false}`, "", false},
+			{`{"*": false, "read": true}`, "make *", false},
+			{`{"*": false, "bash": true}`, "", true}, // with a rule, version 1 would no longer read the switch for bash
+			{`{"read": false}`, "make *", true},
+			{`{"bash": false}`, "make *", true}, // which switches bash on again in version 1
+			{`{"bash": false, "shell": true}`, "", true},
+		} {
+			tools, stay := tt.tools, tt.stay
+			t.Run(name+" "+tools+tt.users, func(t *testing.T) {
 				project := setUp(t)
 				path := filepath.Join(project, "opencode.json")
 				if !strings.Contains(readFile(t, path), `"sudo rm*": "ask"`) {
@@ -33,8 +47,8 @@ func TestPermissions_OwnAsksLeaveWhenTheUserSwitchesTheToolOff(t *testing.T) {
 				}
 				switchTools(t, path, tools)
 				users := map[string]any{}
-				if tools != `{"*": false, "bash": true}` { // version 1 would no longer read the switch for bash
-					users["make *"] = "ask"
+				if tt.users != "" {
+					users[tt.users] = "ask"
 					writeUserFile(t, path, strings.Replace(readFile(t, path), `"sudo rm*": "ask"`, `"sudo rm*": "ask", "make *": "ask"`, 1))
 				}
 				if err := runVerify(nil, &bytes.Buffer{}); err == nil && !stay {
@@ -76,18 +90,19 @@ func TestPermissions_AsksWhenADeclaredRuleLiftsOneOfTheUserFromAnotherPlace(t *t
 		declared rules
 		asks     bool
 	}{
-		"role over a rule for all":             {`{"permission": {"bash": {"git push*": "deny"}}}`, inRole(rules{"bash": rules{"git *": "allow"}}), true},
-		"role over an ask for all":             {`{"permission": {"edit": "ask"}}`, inRole(rules{"edit": "allow"}), true},
-		"role over a word for all":             {`{"permission": "deny"}`, inRole(rules{"bash": rules{"ls*": "allow"}}), true},
-		"role over a switch for all":           {`{"tools": {"bash": false}}`, inRole(rules{"bash": rules{"ls*": "allow"}}), true},
-		"role over its own switch":             {`{"agent": {"build": {"tools": {"bash": false}}}}`, inRole(rules{"bash": rules{"ls*": "allow"}}), true},
-		"rule for all over a switch":           {`{"tools": {"bash": false}}`, rules{"permission": rules{"bash": rules{"ls*": "allow"}}}, true},
-		"a deny that replaces a switch":        {`{"tools": {"bash": false}}`, rules{"permission": rules{"bash": rules{"rm*": "deny"}}}, true},
-		"a deny for all of a tool that is off": {`{"tools": {"bash": false}}`, rules{"permission": rules{"bash": "deny"}}, false},
-		"role over another name of the tool":   {`{"permission": {"write": "deny"}}`, inRole(rules{"edit": "allow"}), true},
-		"role over a rule for another tool":    {`{"permission": {"edit": "deny"}}`, inRole(rules{"bash": rules{"ls*": "allow"}}), false},
-		"role with a stricter rule":            {`{"permission": {"bash": {"git push*": "ask"}}}`, inRole(rules{"bash": rules{"git *": "deny"}}), false},
-		"role over a rule of SquadAI's":        {`{}`, inRole(rules{"bash": rules{"sudo rm*": "allow"}}), false},
+		"role over a rule for all":                                {`{"permission": {"bash": {"git push*": "deny"}}}`, inRole(rules{"bash": rules{"git *": "allow"}}), true},
+		"role over an ask for all":                                {`{"permission": {"edit": "ask"}}`, inRole(rules{"edit": "allow"}), true},
+		"role over a word for all":                                {`{"permission": "deny"}`, inRole(rules{"bash": rules{"ls*": "allow"}}), true},
+		"role over a switch for all":                              {`{"tools": {"bash": false}}`, inRole(rules{"bash": rules{"ls*": "allow"}}), true},
+		"role over its own switch":                                {`{"agent": {"build": {"tools": {"bash": false}}}}`, inRole(rules{"bash": rules{"ls*": "allow"}}), true},
+		"rule for all over a switch":                              {`{"tools": {"bash": false}}`, rules{"permission": rules{"bash": rules{"ls*": "allow"}}}, true},
+		"a deny that replaces a switch":                           {`{"tools": {"bash": false}}`, rules{"permission": rules{"bash": rules{"rm*": "deny"}}}, true},
+		"a deny for all of a tool that is off":                    {`{"tools": {"bash": false}}`, rules{"permission": rules{"bash": "deny"}}, false},
+		"rule in the place of a switch for the tool's other name": {`{"tools": {"write": false}}`, rules{"permission": rules{"edit": rules{"*.md": "deny"}}}, true},
+		"role over another name of the tool":                      {`{"permission": {"write": "deny"}}`, inRole(rules{"edit": "allow"}), true},
+		"role over a rule for another tool":                       {`{"permission": {"edit": "deny"}}`, inRole(rules{"bash": rules{"ls*": "allow"}}), false},
+		"role with a stricter rule":                               {`{"permission": {"bash": {"git push*": "ask"}}}`, inRole(rules{"bash": rules{"git *": "deny"}}), false},
+		"role over a rule of SquadAI's":                           {`{}`, inRole(rules{"bash": rules{"sudo rm*": "allow"}}), false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			project := t.TempDir()
@@ -128,6 +143,61 @@ func TestPermissions_AsksWhenADeclaredRuleLiftsOneOfTheUserFromAnotherPlace(t *t
 	}
 }
 
+func TestPermissions_ADeclaredRuleGoesWithoutAQuestionBesideASwitch(t *testing.T) {
+	for name, permission := range map[string]map[string]any{
+		"allow for a rule of SquadAI's": {"bash": map[string]any{"sudo rm*": "allow"}},
+		"allow for another":             {"bash": map[string]any{"ls*": "allow"}},
+		"deny for another tool":         {"edit": "deny"},
+	} {
+		for _, tools := range []string{`{"bash": false}`, `{"*": false}`} {
+			for _, switchFirst := range []bool{false, true} {
+				t.Run(fmt.Sprint(name, " ", tools, " switched before it goes: ", switchFirst), func(t *testing.T) {
+					project := setUpTDD(t)
+					path := filepath.Join(project, "opencode.json")
+					declareForOpenCode(t, project, permission)
+					applyOutput(t)
+					if switchFirst {
+						switchTools(t, path, tools)
+						applyOutput(t)
+					}
+					editProjectConfig(t, project, func(cfg map[string]any) { delete(object(cfg, "adapters", "opencode"), "settings") })
+					applyOutput(t)
+					if !switchFirst {
+						switchTools(t, path, tools)
+						applyOutput(t)
+					}
+					passesEveryVerify(t)
+					if doc := jsonObject(t, path); doc["permission"] != nil && (tools == `{"*": false}` || len(object(doc, "permission", "bash")) > 0) {
+						t.Errorf("rules stay beside the switch: %v", doc["permission"])
+					}
+					record := filepath.Join(project, ".squadai", "managed.json")
+					before := readFile(t, path) + readFile(t, record)
+					if applyOutput(t); readFile(t, path)+readFile(t, record) != before {
+						t.Errorf("another apply writes:\n%s%s\nbefore:\n%s", readFile(t, path), readFile(t, record), before)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestPermissions_AForgedRecordTakesNoRuleOfTheUser(t *testing.T) {
+	project := setUpTDD(t)
+	path := filepath.Join(project, "opencode.json")
+	switchTools(t, path, `{"*": false}`)
+	addRules(t, path, map[string]any{"read": map[string]any{"payroll/*": "deny"}, "bash": map[string]any{"deploy *": "ask"}})
+	for section, pattern := range map[string]string{"read": "payroll/*", "bash": "deploy *"} {
+		if err := managed.AddManagedPaths(project, "opencode.json", "permission", [][]string{{section, pattern}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	applyOutput(t)
+	rules := object(jsonObject(t, path), "permission")
+	if object(rules, "read")["payroll/*"] != "deny" || object(rules, "bash")["deploy *"] != "ask" {
+		t.Errorf("apply takes out a rule of the user: %v", rules)
+	}
+}
+
 func TestPermissions_ARuleTheUserWritesForASwitchedOffToolIsTheirs(t *testing.T) {
 	project := setUpTDD(t)
 	path := filepath.Join(project, "opencode.json")
@@ -147,19 +217,26 @@ func TestPermissions_ARuleTheUserWritesForASwitchedOffToolIsTheirs(t *testing.T)
 }
 
 func TestPermissions_ADeclaredAskStaysBesideASwitch(t *testing.T) {
-	project := setUpTDD(t)
-	path := filepath.Join(project, "opencode.json")
-	declareForOpenCode(t, project, map[string]any{"bash": map[string]any{"sudo rm*": "ask"}})
-	applyOutput(t)
-	switchTools(t, path, `{"bash": false}`)
-	applyOutput(t)
-	before := readFile(t, path)
-	if bash := object(jsonObject(t, path), "permission", "bash"); len(bash) != 1 || bash["sudo rm*"] != "ask" {
-		t.Errorf("bash has %v, want only the rule of the setup", bash)
-	}
-	passesEveryVerify(t)
-	if applyOutput(t); readFile(t, path) != before {
-		t.Errorf("another apply changes the file:\n%s\nbefore:\n%s", readFile(t, path), before)
+	for tools, onlyThat := range map[string]bool{
+		`{"*": false}`:    true,
+		`{"bash": false}`: false, // version 1 no longer reads the switch beside the rule
+	} {
+		t.Run(tools, func(t *testing.T) {
+			project := setUpTDD(t)
+			path := filepath.Join(project, "opencode.json")
+			declareForOpenCode(t, project, map[string]any{"bash": map[string]any{"sudo rm*": "ask"}})
+			applyOutput(t)
+			switchTools(t, path, tools)
+			applyOutput(t)
+			before := readFile(t, path)
+			if bash := object(jsonObject(t, path), "permission", "bash"); (len(bash) == 1) != onlyThat || bash["sudo rm*"] != "ask" {
+				t.Errorf("bash has %v, want only the rule of the setup: %v", bash, onlyThat)
+			}
+			passesEveryVerify(t)
+			if applyOutput(t); readFile(t, path) != before {
+				t.Errorf("another apply changes the file:\n%s\nbefore:\n%s", readFile(t, path), before)
+			}
+		})
 	}
 }
 

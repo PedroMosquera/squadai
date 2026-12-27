@@ -178,7 +178,8 @@ func OlderPaths(projectRoot, configFile, key string, current any) ([][]string, e
 }
 
 // OwnPaths returns the paths beneath key of configFile, now with the value
-// current, that a component other than settings has on record.
+// current, that a component other than settings has on record and that SquadAI
+// writes with the value they have.
 func OwnPaths(projectRoot, configFile, key string, current any) ([][]string, error) {
 	mu.Lock()
 	defer mu.Unlock()
@@ -188,7 +189,10 @@ func OwnPaths(projectRoot, configFile, key string, current any) ([][]string, err
 		return nil, err
 	}
 	paths, _ := doc.ManagedFiles[configFile].recorded(key, current)
-	return paths, nil
+	return slices.DeleteFunc(paths, func(path []string) bool {
+		value, _ := valueBelow(current, path)
+		return len(path) == 0 || !isOwn(func() ProjectSetup { return nil }, key, path, value)
+	}), nil
 }
 
 // ForgetPaths takes paths beneath key off the record of configFile.

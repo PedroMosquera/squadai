@@ -907,6 +907,14 @@ func (v openCodeVersion) section(name string) string {
 	return name
 }
 
+// switched returns the section that a switch with this name stands for.
+func (v openCodeVersion) switched(name string) string {
+	if v == 1 && slices.Contains([]string{"write", "patch", "multiedit"}, name) {
+		return "edit"
+	}
+	return name
+}
+
 func (v openCodeVersion) glob(pattern string) string {
 	if v == 2 {
 		return strings.ReplaceAll(pattern, `\`, "/")
@@ -954,55 +962,78 @@ func switchedOff(doc map[string]any, order *fileutil.KeyOrder) []string {
 	return names
 }
 
-// without takes those of own, rules of the overlay in permission, out of it that would have a
-// place there if it were not for the switches. It returns nil when nothing is left.
+// without takes those of own, rules of the overlay in permission, out of it that cover only
+// what the switches then deny in both versions. It returns nil when nothing is left.
 func (t toolSwitches) without(permission any, order *fileutil.KeyOrder, own [][]string) (left any, gone [][]string) {
 	current, isMap := permission.(map[string]any)
 	if !isMap {
 		return permission, nil
 	}
-	rest, places := make(map[string]map[string]any), order.Clone()
-	for name, value := range current {
-		section := maps.Clone(openCodeSection(value, places.Child(name)))
-		for _, path := range own {
-			if len(path) == 2 && path[0] == name {
-				delete(section, path[1])
-				places.Child(name).Remove(path[1])
+	gone = slices.DeleteFunc(slices.Clone(own), func(path []string) bool {
+		return len(path) != 2 || valueIn(current, path) == nil
+	})
+	// One that stays can keep a switch from counting, and then others have to stay too.
+	for {
+		rest, places := withoutRules(current, order, gone)
+		stay := func(path []string) bool { return !t.deny(rest, places, path[0], path[1]) }
+		if !slices.ContainsFunc(gone, stay) {
+			if *order = *places; len(gone) == 0 {
+				return permission, nil
+			} else if len(rest) == 0 {
+				return nil, gone
+			}
+			return rest, gone
+		}
+		gone = slices.DeleteFunc(gone, stay)
+	}
+}
+
+// withoutRules returns permission without the rules at paths and the sections that leaves
+// empty, and its order.
+func withoutRules(permission map[string]any, order *fileutil.KeyOrder, paths [][]string) (map[string]any, *fileutil.KeyOrder) {
+	rest, places := maps.Clone(permission), order.Clone()
+	for _, path := range paths {
+		section := maps.Clone(rest[path[0]].(map[string]any))
+		delete(section, path[1])
+		places.Child(path[0]).Remove(path[1])
+		if rest[path[0]] = section; len(section) == 0 {
+			delete(rest, path[0])
+			places.Remove(path[0])
+		}
+	}
+	return rest, places
+}
+
+// deny reports whether a switch, or a rule of permission, denies all that pattern covers in the
+// section name, in both versions.
+func (t toolSwitches) deny(permission map[string]any, order *fileutil.KeyOrder, name, pattern string) bool {
+	order = order.Clone()
+	sections := make(map[string]map[string]any, len(permission))
+	for name, value := range permission {
+		sections[name] = openCodeSection(value, order.Child(name))
+	}
+	return !slices.ContainsFunc([]openCodeVersion{1, 2}, func(v openCodeVersion) bool {
+		if v == 1 && name == "shell" {
+			return false // version 1 has no such tool
+		}
+		denied := false
+		for _, under := range v.read(sections, order, t) {
+			if !Covers(v.section(under.name), v.section(name)) {
+				continue
+			}
+			for _, glob := range under.globs {
+				effect, isRule := under.rules[glob].(string)
+				switch {
+				case !isRule:
+				case effect == "deny":
+					denied = denied || Covers(v.glob(glob), v.glob(pattern))
+				case overlaps(v.glob(glob), v.glob(pattern)):
+					denied = false
+				}
 			}
 		}
-		if len(section) > 0 {
-			rest[name] = section
-		} else {
-			places.Remove(name)
-		}
-	}
-	for _, path := range own {
-		if len(path) != 2 || valueIn(current, path) == nil {
-			continue
-		}
-		_, fits := placeRule(rest, places, toolSwitches{}, path[0], path[1], valueIn(current, path))
-		if _, ok := placeRule(rest, places, t, path[0], path[1], valueIn(current, path)); fits && !ok {
-			gone = append(gone, path)
-		}
-	}
-	if len(gone) == 0 {
-		return permission, nil
-	}
-	kept := maps.Clone(current)
-	for _, path := range gone {
-		section := maps.Clone(kept[path[0]].(map[string]any))
-		if delete(section, path[1]); len(section) == 0 {
-			delete(kept, path[0])
-			order.Remove(path[0])
-		} else {
-			kept[path[0]] = section
-		}
-		order.Child(path[0]).Remove(path[1])
-	}
-	if len(kept) == 0 {
-		return nil, gone
-	}
-	return kept, gone
+		return !denied
+	})
 }
 
 // rulesUnder is what OpenCode reads under one name, in "tools" or in "permission".
@@ -1364,15 +1395,20 @@ func Lifts(before, after []RuleSet) bool {
 			continue
 		}
 		for _, later := range is[i+1:] {
-			if later.set == last && later.lifts(r.rule) && !slices.Contains(was[at+1:], later) {
+			asWeak := func(q placedRule) bool {
+				return q.set == last && q.isSwitch == later.isSwitch && q.section == later.section && q.glob == later.glob &&
+					managed.RuleStrength(q.effect) <= managed.RuleStrength(later.effect)
+			}
+			if later.set == last && later.lifts(r.rule) && !slices.ContainsFunc(was[at+1:], asWeak) {
 				return true
 			}
 		}
 	}
 	// OpenCode 1 replaces a switch by the first rules for that very name.
 	for _, r := range was {
-		if r.set == last && r.isSwitch && r.effect == "deny" && !after[last].owns(r) && !before[last].has(r.section) &&
-			after[last].has(r.section) && !slices.Contains(is, placedRule{r.rule, last, false}) {
+		name := openCodeVersion(1).switched(r.section)
+		if r.set == last && r.isSwitch && r.effect == "deny" && !after[last].owns(r) && !before[last].has(name) &&
+			after[last].has(name) && !slices.Contains(is, placedRule{rule{name, r.glob, r.effect}, last, false}) {
 			return true
 		}
 	}

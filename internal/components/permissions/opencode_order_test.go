@@ -385,11 +385,11 @@ func TestApply_OpenCodeRules_C_1_C_2_NeverWeaker(t *testing.T) {
 	}
 }
 
-func TestApply_OpenCodeRules_ASwitchAddedAfterTheRulesIsNotLifted(t *testing.T) {
+func TestApply_OpenCodeRules_C_1_ASwitchAddedAfterTheRulesNeverMakesThemWeaker(t *testing.T) {
 	strength := map[string]int{"allow": 0, "ask": 1, "deny": 2}
 	requests := map[string][]string{"bash": {"rm -rf /", "sudo rm x", "git push -f o", "git push", "ls"}, "read": {"./.env", "./.env.example", "./main.go"}}
 	rng := rand.New(rand.NewSource(1))
-	lifted := 0
+	lifted, settled := 0, 0
 	for n := 0; n < 300; n++ {
 		var sections []string
 		for _, s := range []string{`"*":"allow"`, `"bash":{"git *":"allow","rm*":"deny"}`, `"shell":{"sudo *":"allow"}`, `"bash":{"*":"allow"}`, `"read":{"./.env.example":"allow"}`, `"read":"ask"`, `"edit":"deny"`} {
@@ -431,14 +431,22 @@ func TestApply_OpenCodeRules_ASwitchAddedAfterTheRulesIsNotLifted(t *testing.T) 
 		got := apply(stale)
 		for _, version := range []int{1, 2} {
 			users, old, is := rulesOf(t, []byte(switched+seed), version), rulesOf(t, []byte(stale), version), rulesOf(t, []byte(got), version)
+			alone := [2][]writtenRule{rulesOf(t, []byte(switched+seed), 1), rulesOf(t, []byte(switched+seed), 2)}
 			for action, resources := range requests {
+				onlySwitches := !slices.ContainsFunc(sections, func(s string) bool {
+					name, _, _ := strings.Cut(s, ":")
+					return slices.Contains([]string{`"*"`, `"` + action + `"`}, name) || action == "bash" && name == `"shell"`
+				})
 				for _, r := range resources {
-					want := strength[openCodeEffect(users, version, action, r)]
-					if strength[openCodeEffect(old, version, action, r)] < want {
-						lifted++
+					want, was := strength[openCodeEffect(users, version, action, r)], strength[openCodeEffect(old, version, action, r)]
+					now := strength[openCodeEffect(is, version, action, r)]
+					if was < want {
+						if lifted++; now >= want {
+							settled++
+						}
 					}
-					if strength[openCodeEffect(is, version, action, r)] < want {
-						t.Fatalf("version %d lets %s %q through\nthe user's: %s\nwritten: %s", version, action, r, switched+seed, got)
+					if now < was || now < want && onlySwitches && openCodeEffect(alone[0], 1, action, r) == "deny" && openCodeEffect(alone[1], 2, action, r) == "deny" {
+						t.Fatalf("version %d answers %s %q with %d, before with %d, the user's file alone with %d\nthe user's: %s\nbefore: %s\nwritten: %s", version, action, r, now, was, want, switched+seed, stale, got)
 					}
 				}
 			}
@@ -447,8 +455,8 @@ func TestApply_OpenCodeRules_ASwitchAddedAfterTheRulesIsNotLifted(t *testing.T) 
 			t.Fatalf("another apply changes the file\nfirst: %s\nsecond: %s", got, again)
 		}
 	}
-	if lifted == 0 {
-		t.Fatal("precondition: some of the rules lift a switch until the next apply")
+	if lifted == 0 || settled*2 < lifted {
+		t.Fatalf("the rules lift a switch %d times until the next apply, which settles %d of them", lifted, settled)
 	}
 }
 

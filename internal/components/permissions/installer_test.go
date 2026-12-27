@@ -610,6 +610,10 @@ func TestLifts(t *testing.T) {
 		"a switch replaced by a deny":    {`{"tools":{"bash":false}}`, `{"tools":{"bash":false},"permission":{"bash":{"rm *":"deny"}}}`, all, true},
 		"a switch and the same as rule":  {`{"tools":{"bash":false}}`, `{"tools":{"bash":false},"permission":{"bash":{"*":"deny","rm *":"deny"}}}`, all, false},
 		"a switch replaced before":       {`{"tools":{"bash":false},"permission":{"bash":{"rm *":"deny"}}}`, `{"tools":{"bash":false},"permission":{"bash":{"rm *":"deny","dd *":"deny"}}}`, all, false},
+		"a switch behind it before":      {`{"tools":{"*":false,"edit":true}}`, `{"tools":{"*":false,"edit":true}}`, all, false},
+		"weaker in its place before":     {`{"tools":{"*":false},"permission":{"bash":{"rm *":"allow"}}}`, `{"tools":{"*":false},"permission":{"bash":{"rm *":"ask"}}}`, all, false},
+		"stricter in its place before":   {`{"tools":{"*":false},"permission":{"bash":{"rm *":"ask"}}}`, `{"tools":{"*":false},"permission":{"bash":{"rm *":"allow"}}}`, all, true},
+		"a switch for another name":      {`{"tools":{"write":false}}`, `{"tools":{"write":false},"permission":{"edit":{"*.md":"deny"}}}`, all, true},
 		"a switch, not in the same role": {`{"tools":{"bash":false}}` + "\n{}", `{"tools":{"bash":false}}` + "\n" + `{"permission":{"bash":{"rm *":"deny"}}}`, "{}\n{}", false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -932,7 +936,7 @@ func TestPermissions_OnlyTheRuleThatTheSetupAsksForStaysBesideASwitch(t *testing
 				return doc
 			}
 			doc := apply()
-			doc["tools"] = map[string]any{"bash": false}
+			doc["tools"] = map[string]any{"*": false}
 			data, err := json.Marshal(doc)
 			if err != nil {
 				t.Fatal(err)
@@ -940,7 +944,8 @@ func TestPermissions_OnlyTheRuleThatTheSetupAsksForStaysBesideASwitch(t *testing
 			if err := os.WriteFile(path, data, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			rules, _ := apply()["permission"].(map[string]any)["bash"].(map[string]any)
+			permission, _ := apply()["permission"].(map[string]any)
+			rules, _ := permission["bash"].(map[string]any)
 			if _, there := rules["sudo rm*"]; there != stays || len(rules) > 1 {
 				t.Errorf("the setup asks for %q, bash has %v", effect, rules)
 			}
