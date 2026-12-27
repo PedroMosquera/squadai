@@ -82,6 +82,23 @@ func TestPermissions_OwnAsksLeaveWhenTheUserSwitchesTheToolOff(t *testing.T) {
 	}
 }
 
+func TestPermissions_OwnAsksLeaveUnderBothNamesOfTheShell(t *testing.T) {
+	project := setUpTDD(t)
+	path := filepath.Join(project, "opencode.json")
+	addRules(t, path, map[string]any{"shell": map[string]any{"make *": "ask"}})
+	applyOutput(t)
+	if shell := object(jsonObject(t, path), "permission", "shell"); shell["sudo rm*"] != "ask" {
+		t.Fatalf("precondition: SquadAI's rules are under shell too: %v", shell)
+	}
+	switchTools(t, path, `{"bash": false}`)
+	applyOutput(t)
+	rules := object(jsonObject(t, path), "permission")
+	if len(object(rules, "bash")) != 0 || len(object(rules, "shell")) != 1 {
+		t.Errorf("SquadAI's own rules stay: %v", rules)
+	}
+	passesEveryVerify(t)
+}
+
 func TestPermissions_AsksWhenADeclaredRuleLiftsOneOfTheUserFromAnotherPlace(t *testing.T) {
 	type rules = map[string]any
 	inRole := func(of rules) rules { return rules{"agent": rules{"build": rules{"permission": of}}} }
