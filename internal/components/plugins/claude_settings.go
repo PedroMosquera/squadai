@@ -56,7 +56,7 @@ func (i *Installer) AddedClaudePlugins() []string {
 	return i.addedClaudePlugins
 }
 
-// ClaudeNote says what Apply took out of the project's Claude settings, or is "".
+// ClaudeNote says what Apply takes out of the project's Claude settings, or is "".
 func (i *Installer) ClaudeNote() string { return i.claudeNote }
 
 type claudeMerge struct {
@@ -142,7 +142,8 @@ func (i *Installer) mergeClaude(path, projectDir string, policy domain.ApplyPoli
 		pruned := false
 		for _, n := range names {
 			if _, keep := want[n]; !keep {
-				if _, ok := merged[n]; ok {
+				// SquadAI only ever switches a plugin on.
+				if value, ok := merged[n]; ok && (key != keyEnabledPlugins || value == true) {
 					delete(merged, n)
 					pruned = true
 					if key == keyMarketplaces {
@@ -192,6 +193,10 @@ func (i *Installer) planClaudeSettings(adapter domain.Adapter, projectDir string
 		TargetPath:  path,
 		Description: claudeSettingsDescription,
 	}
+	if len(m.pruned) > 0 && m.unwritable == nil {
+		i.claudeNote = domain.OneLine(fmt.Sprintf("The setup does not have these plugins, and .squadai/managed.json says that SquadAI added them, so they go from %s: %s. If one was yours, the backup that apply makes has it.",
+			path, strings.Join(m.pruned, ", ")))
+	}
 	switch {
 	case unchanged:
 		action.Action = domain.ActionSkip
@@ -236,10 +241,6 @@ func (i *Installer) applyClaudeSettings(action domain.PlannedAction) error {
 	}
 	if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, data, 0644); err != nil {
 		return fmt.Errorf("write settings: %w", err)
-	}
-	if len(m.pruned) > 0 {
-		i.claudeNote = domain.OneLine(fmt.Sprintf("The setup does not have these plugins, and .squadai/managed.json says that SquadAI added them, so they went from %s: %s. If one was yours, the backup has it.",
-			action.TargetPath, strings.Join(m.pruned, ", ")))
 	}
 	before, _ := m.existing[keyEnabledPlugins].(map[string]any)
 	after, _ := m.doc[keyEnabledPlugins].(map[string]any)

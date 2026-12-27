@@ -42,6 +42,7 @@ const (
 	Changed      = "you changed it after SquadAI wrote it"
 	Instructions = "it holds project instructions from /squadai-init"
 	NoRecord     = "an older version did not record its content, so it may hold changes of yours"
+	Unproven     = "nothing on record proves that SquadAI wrote it, so it may be yours"
 	NotPlainTOML = "SquadAI cannot take its MCP servers out of it: "
 	Unreadable   = "it cannot be read"
 	NotWritten   = "SquadAI did not write it"
@@ -123,7 +124,7 @@ func inspectData(projectDir, path string, data []byte, all bool, parts []string)
 	}
 	switch {
 	case !found && len(stale.Left) > 0:
-		return Removal{Kind: Keep, Why: NoRecord}, nil
+		return Removal{Kind: Keep, Why: domain.OneLine(strings.Join(stale.Left, ", ")) + ": " + Unproven}, nil
 	case !found:
 		return Removal{}, nil
 	case empty && stale.Created:

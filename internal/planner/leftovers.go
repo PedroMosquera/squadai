@@ -437,7 +437,7 @@ func (l *leftovers) action(owner domain.AgentID, path, why string, removal clean
 		a.Action = domain.ActionUpdate
 		a.Description = fmt.Sprintf("strip squadai content from %s: %s (file kept)", path, why)
 		if len(removal.Left) > 0 {
-			a.Description += domain.OneLine(fmt.Sprintf(", but %s stays: %s", strings.Join(removal.Left, ", "), cleanup.NoRecord))
+			a.Description += domain.OneLine(fmt.Sprintf(", but %s stays: %s", strings.Join(removal.Left, ", "), cleanup.Unproven))
 		}
 	case cleanup.Keep:
 		a.Action = domain.ActionSkip

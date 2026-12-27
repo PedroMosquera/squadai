@@ -621,7 +621,7 @@ func summarize(removals []removal) (result removeResult, stay []string) {
 				stay = append(stay, r.path+" ("+r.left+": as the setup wants it, but .squadai/managed.json does not say who wrote it)")
 			}
 			if r.unproven != "" {
-				stay = append(stay, r.path+" ("+r.unproven+": "+cleanup.NoRecord+")")
+				stay = append(stay, r.path+" ("+r.unproven+": "+cleanup.Unproven+")")
 			}
 		case removalDelete:
 			result.Deleted = append(result.Deleted, r.path)
