@@ -5,6 +5,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/codexconfig"
 	"github.com/PedroMosquera/squadai/internal/domain"
@@ -16,11 +17,11 @@ import (
 // functions below tell what does.
 
 // ownEntries has, by key, what tells an entry that SquadAI writes there.
-var ownEntries = map[string]func(setup ProjectSetup, name string, value any) bool{}
+var ownEntries = map[string]func(setup ProjectSetup, path []string, value any) bool{}
 
-// RegisterOwnEntries says which entries of key are SquadAI's by their name and
-// value. Without it only servers can be. Call it from init only.
-func RegisterOwnEntries(key string, own func(setup ProjectSetup, name string, value any) bool) {
+// RegisterOwnEntries says which entries of key are SquadAI's by their path beneath
+// it and their value. Without it only servers can be. Call it from init only.
+func RegisterOwnEntries(key string, own func(setup ProjectSetup, path []string, value any) bool) {
 	ownEntries[key] = own
 }
 
@@ -97,26 +98,30 @@ func (entry managedFileEntry) proven(setup func() ProjectSetup, key string, curr
 	}
 	for _, path := range paths {
 		value, isObject := valueBelow(current, path)
-		if !isObject || value == nil {
+		if value == nil || !isObject && ownEntries[key] == nil {
 			sure = append(sure, path) // removePath compares the text itself
 			continue
 		}
 		server, isServer := value.(map[string]any)
 		wrote := isServer && len(path) == 1 && entry.EntryFields[key][path[0]].Started(server)
-		if wrote || key == rulesKey && len(path) == 2 || isOwn(setup, key, path[len(path)-1], value) {
+		if wrote || isOwn(setup, key, path, value) {
 			sure = append(sure, path)
 		} else {
-			left = append(left, key+"."+path[0])
+			left = append(left, key+"."+strings.Join(path, "."))
 		}
 	}
 	return sure, left
 }
 
 // valueBelow returns the child of an object that path leads to. isObject is false
-// when the last part of path is a text to compare or an element of a list.
+// when the last part of path is a text to compare or an element of a list, which
+// is the value then if the list has it.
 func valueBelow(value any, path []string) (child any, isObject bool) {
-	for _, name := range path {
+	for i, name := range path {
 		object, isMap := value.(map[string]any)
+		if list, _ := value.([]any); i == len(path)-1 && slices.Contains(list, any(name)) {
+			return name, false
+		}
 		if !isMap {
 			return nil, false
 		}
@@ -125,12 +130,12 @@ func valueBelow(value any, path []string) (child any, isObject bool) {
 	return value, len(path) > 0
 }
 
-func isOwn(setup func() ProjectSetup, key, name string, value any) bool {
+func isOwn(setup func() ProjectSetup, key string, path []string, value any) bool {
 	if own := ownEntries[key]; own != nil {
-		return own(setup(), name, value)
+		return own(setup(), path, value)
 	}
 	server, isServer := value.(map[string]any)
-	return isServer && startsAs(setup(), name, server)
+	return isServer && startsAs(setup(), path[len(path)-1], server)
 }
 
 // withoutProven returns the value of a key that is on record by its name alone,

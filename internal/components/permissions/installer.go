@@ -24,8 +24,20 @@ const metaKey = "_squadai_permissions"
 const metaValue = "managed"
 
 func init() {
-	managed.RegisterOwnEntries("files.readonlyInclude", func(_ managed.ProjectSetup, pattern string, value any) bool {
-		return value == true && slices.Contains(denyPaths, pattern)
+	managed.RegisterOwnEntries("files.readonlyInclude", func(_ managed.ProjectSetup, path []string, value any) bool {
+		return len(path) == 1 && value == true && slices.Contains(denyPaths, path[0])
+	})
+	openCode, _ := overlayForAgent(domain.AgentOpenCode)["permission"].(map[string]any)
+	managed.RegisterOwnEntries("permission", func(_ managed.ProjectSetup, path []string, effect any) bool {
+		section := path[0]
+		if section == "shell" {
+			section = "bash" // the overlay goes under both names
+		}
+		return len(path) == 2 && effect != nil && valueIn(openCode, []string{section, path[1]}) == effect
+	})
+	claude := addedPaths(nil, overlayForAgent(domain.AgentClaudeCode)["permissions"])
+	managed.RegisterOwnEntries("permissions", func(_ managed.ProjectSetup, path []string, _ any) bool {
+		return len(path) == 2 && isAmong(claude, path[0], path[1])
 	})
 }
 

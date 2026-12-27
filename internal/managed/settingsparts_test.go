@@ -280,7 +280,10 @@ func TestMergeSettings_NeverDropsADenyOnAGuess(t *testing.T) {
 
 func TestInspectStale_OlderRecords(t *testing.T) {
 	RegisterLegacyOwnership("test-rules", "test-marker", func(any) [][]string { return [][]string{{"ours"}} })
-	t.Cleanup(func() { delete(legacyOwned, "test-rules") })
+	RegisterOwnEntries(rulesKey, func(_ ProjectSetup, path []string, _ any) bool {
+		return slices.Contains([]string{"a*", "b*", "c"}, path[1])
+	})
+	t.Cleanup(func() { delete(legacyOwned, "test-rules"); delete(ownEntries, rulesKey) })
 	for name, tc := range map[string]struct{ record, file, left, setup string }{
 		"deny and ask of a whole key": {
 			`{"managed_keys":["permissions"]}`,

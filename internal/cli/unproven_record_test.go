@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -133,6 +134,58 @@ func TestRecordWithoutValues_LeavesWhatNothingProvesToBeSquadAIs(t *testing.T) {
 				t.Errorf("remove does not name the file that stays:\n%s", out)
 			}
 		})
+	}
+}
+
+func TestRulesOnRecord_ThatSquadAINeverWritesStayAndAreNamed(t *testing.T) {
+	const (
+		openCode = `{"permission": {"bash": {"terraform apply*": "ask"}, "read": {"customers/**": "deny"}}}` + "\n"
+		shell    = `{"permission": {"read": {"customers/**": "deny"}, "shell": {"terraform apply*": "ask"}}}` + "\n"
+		claude   = `{"permissions": {"allow": ["Bash(git rebase*)"], "ask": ["Bash(terraform apply*)"], "deny": ["Read(customers/**)"]}}` + "\n"
+	)
+	for _, c := range []struct {
+		tool, file, content, key string
+		paths                    []any
+	}{
+		{"opencode", "opencode.json", openCode, "permission", []any{[]any{"bash", "terraform apply*"}, []any{"read", "customers/**"}, []any{"read", "gone/**"}}},
+		{"opencode", "opencode.json", shell, "permission", []any{[]any{"shell", "terraform apply*"}, []any{"read", "customers/**"}}},
+		{"claude-code", ".claude/settings.json", claude, "permissions", []any{[]any{"ask", "Bash(terraform apply*)"}, []any{"deny", "Read(customers/**)"}, []any{"allow", "Bash(git rebase*)"}, []any{"deny", "Read(gone/**)"}}},
+	} {
+		for _, claimed := range []bool{false, true} {
+			for _, way := range []string{"off", "remove"} {
+				t.Run(fmt.Sprintf("%s %v, claimed %v, %s", c.file, c.paths[0], claimed, way), func(t *testing.T) {
+					newMachineWithEveryTool(t)
+					t.Chdir(t.TempDir())
+					writeUserFile(t, c.file, c.content)
+					initAndApply(t, "--methodology=tdd", "--agents=claude-code,opencode", "--mcp=none")
+					if text := readFile(t, c.file); !strings.Contains(text, "sudo rm*") || !strings.Contains(text, "**/secrets/**") {
+						t.Fatalf("precondition: SquadAI's own rules are there too\n%s", text)
+					}
+					if claimed {
+						editJSON(t, ".squadai/managed.json", func(doc map[string]any) {
+							paths := object(doc, "managed_files", c.file, "managed_paths")
+							paths[c.key] = append(paths[c.key].([]any), c.paths...)
+						})
+					}
+					var out string
+					if way == "remove" {
+						out = removeOutput(t, "--force")
+					} else {
+						turnOff(t, "adapters", c.tool)
+						out = applyOutput(t)
+					}
+					if got, want := jsonObject(t, c.file), parseJSON(t, c.content); !reflect.DeepEqual(got, want) {
+						t.Errorf("%s = %v, want only the user's rules: %v\n%s", c.file, got, want, out)
+					}
+					if named := len(linesWith(out, c.file, "terraform apply*", "customers/**", "may be yours")) != 0; named != claimed {
+						t.Errorf("the output names the rules: %v, want %v\n%s", named, claimed, out)
+					}
+					if strings.Contains(out, "gone/**") || strings.Contains(out, "sudo rm*") {
+						t.Errorf("the output names a rule that does not stay:\n%s", out)
+					}
+				})
+			}
+		}
 	}
 }
 

@@ -31,13 +31,13 @@ const (
 var claudeOwnedKeys = []string{keyEnabledPlugins, keyMarketplaces}
 
 func init() {
-	managed.RegisterOwnEntries(keyEnabledPlugins, func(setup managed.ProjectSetup, id string, value any) bool {
-		return value == true && setup.HasPlugin(func(def domain.PluginDef) bool { return def.PluginID == id })
+	managed.RegisterOwnEntries(keyEnabledPlugins, func(setup managed.ProjectSetup, path []string, value any) bool {
+		return value == true && setup.HasPlugin(func(def domain.PluginDef) bool { return len(path) == 1 && def.PluginID == path[0] })
 	})
-	managed.RegisterOwnEntries(keyMarketplaces, func(setup managed.ProjectSetup, market string, value any) bool {
+	managed.RegisterOwnEntries(keyMarketplaces, func(setup managed.ProjectSetup, path []string, value any) bool {
 		return setup.HasPlugin(func(def domain.PluginDef) bool {
 			entry, err := marketplaceEntry(def)
-			return err == nil && entry != nil && strings.HasSuffix(def.PluginID, "@"+market) && reflect.DeepEqual(value, entry)
+			return err == nil && entry != nil && len(path) == 1 && strings.HasSuffix(def.PluginID, "@"+path[0]) && reflect.DeepEqual(value, entry)
 		})
 	})
 }
