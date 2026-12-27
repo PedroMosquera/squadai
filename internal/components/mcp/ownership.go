@@ -182,7 +182,7 @@ func (i *Installer) mergeServers(agent domain.AgentID, path, projectDir string, 
 		override := slices.Contains(overrides, rootKey) || slices.Contains(overrides, serverKey(rootKey, name))
 		same := isMap && sameStart(have, want)
 		claimed := owned[name] && (!known || same || isMap && record.Started(have))
-		lost := !recorded && same && namesVersion(have) && namesVersion(want)
+		lost := !recorded && same && namesVersion(have) && namesVersion(want) && cfg.sameValues(have, want)
 
 		merged := want
 		conflict, moved := false, !codexconfig.SameServer(name, have, want, i.offers(name, want))
@@ -293,14 +293,24 @@ func (cfg agentMCPConfig) added(server map[string]any, record managed.EntryField
 	return slices.Sorted(maps.Keys(fields))
 }
 
+// holdsKey reports whether field is an entry of the environment or the headers.
+func (cfg agentMCPConfig) holdsKey(field string) bool {
+	return strings.HasPrefix(field, cfg.envKey+".") || strings.HasPrefix(field, "headers.")
+}
+
 // harmlessFields hold nothing that another command could use.
 var harmlessFields = []string{"enabled", "disabled", "disabledTools", "timeout"}
 
 // offers reports whether want is the server name just as SquadAI's catalog has it.
 func (i *Installer) offers(name string, want map[string]any) bool {
-	return len(i.servers[name].Environment) == 0 && slices.ContainsFunc(domain.DefaultMCPCatalog(), func(s domain.CuratedMCPServer) bool {
+	return want["url"] == nil && len(i.servers[name].Environment) == 0 && slices.ContainsFunc(domain.DefaultMCPCatalog(), func(s domain.CuratedMCPServer) bool {
 		return s.Name == name && slices.Equal(codexconfig.StartOf(want), append([]string{s.Command}, s.Args...))
 	})
+}
+
+// sameValues reports whether nothing differs but what starts the server.
+func (cfg agentMCPConfig) sameValues(have, want map[string]any) bool {
+	return !slices.ContainsFunc(cfg.differences(have, want), func(field string) bool { return !slices.Contains(startFields, field) })
 }
 
 func (cfg agentMCPConfig) differences(have, want map[string]any) []string {
@@ -312,7 +322,8 @@ func (cfg agentMCPConfig) differences(have, want map[string]any) []string {
 }
 
 // mergeFields returns want with what the user has added or changed in have. A
-// value on record is SquadAI's; without a record every one that want has too is.
+// value on record is SquadAI's. Without a record, one that want has otherwise is
+// too, except for variables and headers, where people fill in their keys.
 // conflict reports whether a value of the user's is in the way of one in want. When
 // the server moved to another command, dropped names what stays out: the user gave
 // keys and approvals to the earlier one.
@@ -322,7 +333,7 @@ func (cfg agentMCPConfig) mergeFields(have, want map[string]any, record managed.
 	for field, value := range cfg.fields(have) {
 		w, isWanted := wanted[field]
 		switch {
-		case slices.Contains(startFields, field), known && record.Wrote(field, value), isWanted && (!known || reflect.DeepEqual(w, value)):
+		case slices.Contains(startFields, field), known && record.Wrote(field, value), isWanted && (reflect.DeepEqual(w, value) || !known && !cfg.holdsKey(field)):
 		case moved && field == "type":
 		case moved && !slices.Contains(harmlessFields, field):
 			dropped = append(dropped, field)

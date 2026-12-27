@@ -528,6 +528,10 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 				fmt.Fprintln(warnings, note)
 			}
 		}
+		if report.Success {
+			writeServerNotes(warnings, p)
+			fmt.Fprint(warnings, gone.String())
+		}
 		if !report.Success && interrupted {
 			return exitcode.ErrApplyInterrupted("Run 'squadai apply' again when you are ready.")
 		}

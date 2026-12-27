@@ -109,7 +109,8 @@ func WriteEntryFields(projectRoot, configFile, key string, entries map[string]En
 
 // UserFields names what the user added to or changed in the children that
 // SquadAI wrote into the file at path, as in "context7 (env.KEY, timeout)". With
-// keys, only what is under those counts.
+// keys, only what is under those counts. For a child that an older version recorded
+// it names every variable and header, and says that their origin is not known.
 func UserFields(projectRoot, path string, keys ...string) ([]string, error) {
 	var out []string
 	if codexconfig.IsConfig(path) {
@@ -130,30 +131,44 @@ func UserFields(projectRoot, path string, keys ...string) ([]string, error) {
 		return nil, err
 	}
 	entry := doc.ManagedFiles[configFile]
-	if len(entry.EntryFields) == 0 {
+	if len(entry.ManagedEntries) == 0 {
 		return nil, nil
 	}
 	file, err := fileutil.ReadJSONTarget(projectRoot, path)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	for _, key := range slices.Sorted(maps.Keys(entry.EntryFields)) {
+	for _, key := range slices.Sorted(maps.Keys(entry.ManagedEntries)) {
 		if len(keys) > 0 && !slices.Contains(keys, key) {
 			continue
 		}
 		children, _ := file[key].(map[string]any)
-		for _, name := range slices.Sorted(maps.Keys(entry.EntryFields[key])) {
+		for _, name := range slices.Sorted(slices.Values(entry.ManagedEntries[key])) {
 			child, _ := children[name].(map[string]any)
-			record := entry.EntryFields[key][name]
-			if !record.Started(child) {
+			record, known := entry.EntryFields[key][name]
+			origin := ""
+			if !known {
+				child, origin = keysOf(child), ", nothing on record says who set this"
+			} else if !record.Started(child) {
 				continue
 			}
 			if added := record.notWritten(child); len(added) > 0 {
-				out = append(out, domain.OneLine(fmt.Sprintf("%s (%s)", name, strings.Join(added, ", "))))
+				out = append(out, domain.OneLine(fmt.Sprintf("%s (%s%s)", name, strings.Join(added, ", "), origin)))
 			}
 		}
 	}
 	return out, nil
+}
+
+// keysOf returns the parts of server that hold variables and headers.
+func keysOf(server map[string]any) map[string]any {
+	out := map[string]any{}
+	for _, field := range []string{"env", "environment", "headers"} {
+		if entries, _ := server[field].(map[string]any); len(entries) > 0 {
+			out[field] = entries
+		}
+	}
+	return out
 }
 
 func (f EntryFields) notWritten(child map[string]any) []string {

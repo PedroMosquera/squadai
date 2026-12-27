@@ -66,6 +66,10 @@ func (i *Installer) tomlPlan(agent domain.AgentID, path string) (codexconfig.Pla
 			notes = append(notes, fmt.Sprintf("Codex does not start with settings for a server that it does not have, and there is no %s server in %s. SquadAI took these out: %s.", name, path, settings))
 			continue
 		}
+		if p.StartsAsBefore(name) {
+			notes = append(notes, fmt.Sprintf("The %s server in %s has other values now, and this project did not set it up before, so these settings were left out: %s. Add them again if it needs them.", name, path, settings))
+			continue
+		}
 		notes = append(notes, leftOutNote(name, path, p.Dropped[name]))
 	}
 	return p, notes, err

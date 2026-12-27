@@ -178,6 +178,18 @@ func (p *Plan) resolve(servers, wrote map[string]string) map[string]string {
 	return want
 }
 
+// StartsAsBefore reports whether Next has the server name with the command or
+// address that it has in Now.
+func (p Plan) StartsAsBefore(name string) bool {
+	in := func(text string) map[string]any {
+		doc, _ := read(text)
+		servers, _ := doc[RootKey].(map[string]any)
+		server, _ := servers[name].(map[string]any)
+		return server
+	}
+	return sameStart(in(p.Now), in(p.Next))
+}
+
 // UserFields names what the user added to or changed in the servers of SquadAI
 // that Next leaves out, by server.
 func (p Plan) UserFields() map[string][]string {

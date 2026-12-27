@@ -697,6 +697,29 @@ func TestCodexConfig_SaysWhenItChangesAServerOfAnOlderVersion(t *testing.T) {
 	}
 }
 
+func TestCodexConfig_AfterAnUpgradeTheReasonForLeavingSettingsOutIsTrue(t *testing.T) {
+	for name, c := range map[string]struct {
+		server map[string]any
+		says   string
+		not    string
+	}{
+		"other values":    {map[string]any{"enabled": true, "command": []string{"npx", "-y", "foo@1.0.0"}, "environment": map[string]string{"A": "2"}}, "other values", "something else"},
+		"another command": {map[string]any{"enabled": true, "command": []string{"npx", "-y", "foo@2.0.0"}, "environment": map[string]string{"A": "1"}}, "something else", "other values"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := codexProject(t, "model = \"x\"\n\n# squadai:mcp:start\n[mcp_servers.foo]\ncommand = \"npx\"\nargs = [\"-y\", \"foo@1.0.0\"]\nenv = { A = \"1\", KEY = \"SECRET\" }\n# squadai:mcp:end\n")
+			changeServers(t, map[string]any{"foo": c.server})
+			out := runApplyOutput(t)
+			if strings.Contains(readFile(t, path)+out, "SECRET") {
+				t.Fatalf("precondition: the key goes to a server that another setup changed:\n%s", readFile(t, path))
+			}
+			if lines := linesWith(out, "foo server", path, "env.KEY"); len(lines) != 1 || !strings.Contains(lines[0], c.says) || strings.Contains(lines[0], c.not) {
+				t.Errorf("the reason is not true: %q", lines)
+			}
+		})
+	}
+}
+
 func TestCodexConfig_VerifyFindsWhatThisProjectLeftBehind(t *testing.T) {
 	path := codexProject(t, "model = \"x\"\n")
 	runApplyOutput(t)

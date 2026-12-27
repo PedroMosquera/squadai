@@ -569,7 +569,7 @@ func TestOwnership_TheReviewOffersTheValueOfTheSetup(t *testing.T) {
 	}
 }
 
-func TestOwnership_WithoutARecordOfValuesOnlyTheRestIsTheUsers(t *testing.T) {
+func TestOwnership_WithoutARecordOfValuesEachOneThatGoesIsNamed(t *testing.T) {
 	remote := domain.MCPServerDef{Type: "remote", URL: "https://a", Headers: map[string]string{"X": "1"}, Enabled: true}
 	moved := domain.MCPServerDef{Type: "remote", URL: "https://b", Headers: map[string]string{"X": "2"}, Enabled: true}
 	local := domain.MCPServerDef{Type: "local", Command: []string{"npx", "db"}, Enabled: true}
@@ -577,7 +577,7 @@ func TestOwnership_WithoutARecordOfValuesOnlyTheRestIsTheUsers(t *testing.T) {
 		now  domain.MCPServerDef
 		want string
 	}{
-		"another address": {moved, ": headers.KEY."},
+		"another address": {moved, ": headers.KEY, headers.X."},
 		"now local":       {local, ": headers.KEY, headers.X."},
 	} {
 		for _, adapter := range ownershipAdapters() {

@@ -302,11 +302,7 @@ func TestServerFields_ApplyWithNothingToChangeCompletesAnOldRecord(t *testing.T)
 	inEveryServerFile(t, func(t *testing.T, file, envKey string) {
 		setServer(t, "local", localServer(map[string]any{"TOKEN": "t1"}, "x"))
 		runApplyOutput(t)
-		editJSON(t, ".squadai/managed.json", func(doc map[string]any) {
-			for _, entry := range doc["managed_files"].(map[string]any) {
-				delete(entry.(map[string]any), "entry_fields")
-			}
-		})
+		forgetFields(t)
 		if report, err := runVerifyOutput("--ci"); err != nil {
 			t.Errorf("verify --ci with the record of an old version: %v\n%s", err, report)
 		}
@@ -426,6 +422,158 @@ func TestServers_WithoutARecordAnotherVersionIsSquadAIs(t *testing.T) {
 		}
 		if report, err := runVerifyOutput("--ci"); err != nil {
 			t.Errorf("verify --ci after apply: %v\n%s", err, report)
+		}
+	})
+}
+
+func TestServers_WithoutARecordOneWithOtherValuesIsTheUsers(t *testing.T) {
+	for name, asked := range map[string]map[string]any{
+		"another value":    {"KEY": "put-your-key-here"},
+		"one value more":   {"KEY": "SECRET", "PATH": "/x"},
+		"another variable": {"PATH": "/x"},
+		"no value":         nil,
+	} {
+		for _, version := range []string{"1.0.0", "2.0.0"} {
+			t.Run(name+" "+version, func(t *testing.T) {
+				inEveryServerFile(t, func(t *testing.T, file, envKey string) {
+					own := map[string]any{"command": "npx", "args": []any{"-y", "foo@1.0.0"}, envKey: map[string]any{"KEY": "SECRET"}}
+					data, _ := json.Marshal(map[string]any{serverFiles[file][0]: map[string]any{"foo": own}})
+					writeUserFile(t, file, string(data))
+					setServer(t, "foo", localServer(asked, "npx", "-y", "foo@"+version))
+					for _, args := range [][]string{{"--dry-run"}, nil} {
+						if out := runApplyOutput(t, args...); len(linesWith(out, "without foo", "you have your own")) == 0 || strings.Contains(out, "SECRET") {
+							t.Errorf("%v: nobody hears that the setup has another one:\n%s", args, out)
+						}
+					}
+					if got := serverOf(t, file, "foo"); !reflect.DeepEqual(got, own) {
+						t.Errorf("the user's server became %v", got)
+					}
+					changeProjectSetup(t, func(setup map[string]any) { delete(setup["mcp"].(map[string]any), "foo") })
+					runApplyOutput(t)
+					if got := serverOf(t, file, "foo"); !reflect.DeepEqual(got, own) {
+						t.Errorf("without it in the setup, the user's server became %v", got)
+					}
+				})
+			})
+		}
+	}
+}
+
+// forgetFields turns the record into one of versions up to 0.11, which knew the
+// names of the servers and not their values.
+func forgetFields(t *testing.T) {
+	t.Helper()
+	editJSON(t, ".squadai/managed.json", func(doc map[string]any) {
+		for _, entry := range doc["managed_files"].(map[string]any) {
+			delete(entry.(map[string]any), "entry_fields")
+		}
+	})
+}
+
+func TestServerFields_KeyThatTheUserFilledInSurvivesAnUpgrade(t *testing.T) {
+	inEveryServerFile(t, func(t *testing.T, file, envKey string) {
+		setServer(t, "local", localServer(map[string]any{"KEY": "put-your-key-here", "MODE": "a"}, "x"))
+		runApplyOutput(t)
+		forgetFields(t)
+		editServer(t, file, "local", func(s map[string]any) { s[envKey] = map[string]any{"KEY": "SECRET", "MODE": "a"} })
+		for range 2 {
+			if out := runApplyOutput(t); len(linesWith(out, "Note: ", file, "local", envKey+".KEY")) != 1 || strings.Contains(out, envKey+".MODE") || strings.Contains(out, "SECRET") {
+				t.Errorf("nobody hears that the key differs from the setup:\n%s", out)
+			}
+			if got, want := serverOf(t, file, "local")[envKey], any(map[string]any{"KEY": "SECRET", "MODE": "a"}); !reflect.DeepEqual(got, want) {
+				t.Fatalf("%s = %v, want %v", envKey, got, want)
+			}
+		}
+	})
+}
+
+func TestServerFields_RightAfterAnUpgradeWhatGoesIsNamed(t *testing.T) {
+	remove := func(args ...string) func(t *testing.T) string {
+		return func(t *testing.T) string { return removeOutput(t, append(args, "--force")...) }
+	}
+	apply := func(change func(setup map[string]any)) func(t *testing.T) string {
+		return func(t *testing.T) string { changeProjectSetup(t, change); return runApplyOutput(t) }
+	}
+	for name, way := range map[string]func(t *testing.T) string{
+		"remove":              remove(),
+		"remove one tool":     remove("--agent=claude-code"),
+		"last server dropped": apply(func(setup map[string]any) { delete(setup["mcp"].(map[string]any), "context7") }),
+		"no servers at all": apply(func(setup map[string]any) {
+			setup["components"].(map[string]any)["mcp"].(map[string]any)["enabled"] = false
+		}),
+		"the tool is not used": apply(func(setup map[string]any) {
+			setup["adapters"].(map[string]any)["claude-code"].(map[string]any)["enabled"] = false
+		}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			userProject(t, serverTools, nil, "--mcp=context7")
+			runApplyOutput(t)
+			forgetFields(t)
+			editServer(t, ".mcp.json", "context7", func(s map[string]any) { s["env"] = map[string]any{"KEY": "SECRET"} })
+			if out := way(t); len(linesWith(out, "context7", "env.KEY")) == 0 || strings.Contains(out, "SECRET") || strings.Contains(out, "command") {
+				t.Errorf("nobody hears that the key goes:\n%s", out)
+			}
+			if data, err := os.ReadFile(".mcp.json"); err == nil && strings.Contains(string(data), "SECRET") {
+				t.Errorf("precondition: the key stays:\n%s", data)
+			}
+		})
+	}
+}
+
+func captureStderr(t *testing.T, run func()) string {
+	t.Helper()
+	file, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	was := os.Stderr
+	os.Stderr = file
+	defer func() { os.Stderr = was; _ = file.Close() }()
+	run()
+	return readFile(t, file.Name())
+}
+
+func TestServerFields_JSONOutputNamesWhatGoesOnStderr(t *testing.T) {
+	for name, change := range map[string]func(setup map[string]any){
+		"another command": func(setup map[string]any) {
+			setup["mcp"].(map[string]any)["context7"] = localServer(nil, "other")
+		},
+		"last server dropped": func(setup map[string]any) { delete(setup["mcp"].(map[string]any), "context7") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			userProject(t, serverTools, nil, "--mcp=context7")
+			runApplyOutput(t)
+			editServer(t, ".mcp.json", "context7", func(s map[string]any) { s["env"] = map[string]any{"KEY": "SECRET"} })
+			changeProjectSetup(t, change)
+			var out string
+			said := captureStderr(t, func() { out = runApplyOutput(t, "--json") })
+			if len(linesWith(said, "context7", "env.KEY")) != 1 || strings.Contains(said+out, "SECRET") {
+				t.Errorf("nobody hears that the key goes:\n%s", said)
+			}
+			if !json.Valid([]byte(out)) {
+				t.Errorf("stdout is not JSON:\n%s", out)
+			}
+		})
+	}
+}
+
+func TestServerFields_AnAddressIsNotSquadAIsOwnCommand(t *testing.T) {
+	inEveryServerFile(t, func(t *testing.T, file, envKey string) {
+		runApplyOutput(t)
+		editServer(t, file, "context7", func(s map[string]any) { s[envKey] = map[string]any{"KEY": "SECRET"} })
+		setup := readProjectSetup(t)["mcp"].(map[string]any)["context7"].(map[string]any)
+		command := setup["command"].([]any)
+		editServer(t, file, "context7", func(s map[string]any) {
+			if list, isList := s["command"].([]any); isList {
+				s["command"] = append(list[:len(list)-1:len(list)-1], "@upstash/context7-mcp@3.0.0")
+				return
+			}
+			s["args"] = []any{"-y", "@upstash/context7-mcp@3.0.0"}
+		})
+		setServer(t, "context7", map[string]any{"type": "local", "enabled": true, "url": command[0], "command": command[1:]})
+		runApplyOutput(t)
+		if strings.Contains(readFile(t, file), "SECRET") {
+			t.Errorf("the key went to another program:\n%s", readFile(t, file))
 		}
 	})
 }
