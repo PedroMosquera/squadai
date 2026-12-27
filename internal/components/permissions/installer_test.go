@@ -584,31 +584,50 @@ func TestWeakens(t *testing.T) {
 }
 
 func TestLifts(t *testing.T) {
+	const deny, all = `{"permission":{"bash":{"git *":"deny"}}}`, `{}`
 	for name, tt := range map[string]struct {
-		before, after, own string
+		before, after, own string // the file and, behind a line break, a role in it
 		want               bool
 	}{
-		"weaker behind it":        {`{"bash":{"git *":"deny"}}`, `{"bash":{"git *":"deny","git log*":"allow"}}`, `{}`, true},
-		"weaker ahead of it":      {`{"bash":{"git *":"deny"}}`, `{"bash":{"git log*":"allow","git *":"deny"}}`, `{}`, false},
-		"under the other name":    {`{"bash":{"git *":"deny"}}`, `{"bash":{"git *":"deny"},"shell":"ask"}`, `{}`, true},
-		"a rule for every tool":   {`{"*":"ask"}`, `{"*":"ask","webfetch":"allow"}`, `{}`, true},
-		"another tool":            {`{"bash":"deny"}`, `{"bash":"deny","webfetch":"allow"}`, `{}`, false},
-		"other commands":          {`{"bash":{"git *":"deny"}}`, `{"bash":{"git *":"deny","ls":"allow"}}`, `{}`, false},
-		"a rule that is not mine": {`{"bash":{"git *":"deny"}}`, `{"bash":{"git *":"deny","git log*":"allow"}}`, `{"bash":{"git *":"deny"}}`, false},
-		"lost before":             {`{"bash":{"git *":"deny","git log*":"allow"}}`, `{"bash":{"git *":"deny","git log*":"allow","ls":"allow"}}`, `{}`, false},
+		"weaker behind it":        {deny, `{"permission":{"bash":{"git *":"deny","git log*":"allow"}}}`, all, true},
+		"weaker ahead of it":      {deny, `{"permission":{"bash":{"git log*":"allow","git *":"deny"}}}`, all, false},
+		"under the other name":    {deny, `{"permission":{"bash":{"git *":"deny"},"shell":"ask"}}`, all, true},
+		"a rule for every tool":   {`{"permission":{"*":"ask"}}`, `{"permission":{"*":"ask","webfetch":"allow"}}`, all, true},
+		"a word for all":          {`{"permission":"deny"}`, `{"permission":{"*":"deny","webfetch":"allow"}}`, all, true},
+		"another tool":            {`{"permission":{"bash":"deny"}}`, `{"permission":{"bash":"deny","webfetch":"allow"}}`, all, false},
+		"other commands":          {deny, `{"permission":{"bash":{"git *":"deny","ls":"allow"}}}`, all, false},
+		"a rule that is not mine": {deny, `{"permission":{"bash":{"git *":"deny","git log*":"allow"}}}`, deny, false},
+		"lost before":             {`{"permission":{"bash":{"git *":"deny","git log*":"allow"}}}`, `{"permission":{"bash":{"git *":"deny","git log*":"allow","ls":"allow"}}}`, all, false},
+
+		"in a role":                      {deny + "\n{}", deny + "\n" + `{"permission":{"bash":"allow"}}`, "{}\n{}", true},
+		"in a role before":               {deny + "\n" + `{"permission":{"bash":"allow"}}`, deny + "\n" + `{"permission":{"bash":"allow"}}`, "{}\n{}", false},
+		"in a role, over one not mine":   {deny + "\n{}", deny + "\n" + `{"permission":{"bash":"allow"}}`, deny + "\n{}", false},
+		"for all, seen from a role":      {deny + "\n{}", `{"permission":{"bash":{"git *":"deny","git log*":"allow"}}}` + "\n{}", "{}\n{}", false},
+		"a switch":                       {`{"tools":{"bash":false}}`, `{"tools":{"bash":false},"permission":{"shell":{"ls":"allow"}}}`, all, true},
+		"a switch for all, in a role":    {`{"tools":{"*":false}}` + "\n{}", `{"tools":{"*":false}}` + "\n" + `{"permission":{"bash":"ask"}}`, "{}\n{}", true},
+		"a switch that is on":            {`{"tools":{"bash":true}}`, `{"tools":{"bash":true},"permission":{"bash":"ask"}}`, all, false},
+		"a switch that is not mine":      {`{"tools":{"bash":false}}`, `{"tools":{"bash":false},"permission":{"bash":{"ls":"allow"}}}`, `{"tools":{"bash":false}}`, false},
+		"a switch replaced by a deny":    {`{"tools":{"bash":false}}`, `{"tools":{"bash":false},"permission":{"bash":{"rm *":"deny"}}}`, all, true},
+		"a switch and the same as rule":  {`{"tools":{"bash":false}}`, `{"tools":{"bash":false},"permission":{"bash":{"*":"deny","rm *":"deny"}}}`, all, false},
+		"a switch replaced before":       {`{"tools":{"bash":false},"permission":{"bash":{"rm *":"deny"}}}`, `{"tools":{"bash":false},"permission":{"bash":{"rm *":"deny","dd *":"deny"}}}`, all, false},
+		"a switch, not in the same role": {`{"tools":{"bash":false}}` + "\n{}", `{"tools":{"bash":false}}` + "\n" + `{"permission":{"bash":{"rm *":"deny"}}}`, "{}\n{}", false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			read := func(text string) (any, *fileutil.KeyOrder) {
-				doc, err := fileutil.DecodeJSONObject([]byte(text))
-				if err != nil {
-					t.Fatal(err)
+			read := func(text string) (sets []RuleSet) {
+				for _, object := range strings.Split(text, "\n") {
+					doc, err := fileutil.DecodeJSONObject([]byte(object))
+					if err != nil {
+						t.Fatal(err)
+					}
+					sets = append(sets, RuleSet{Tools: doc["tools"], Rules: doc["permission"], Order: fileutil.ReadKeyOrder([]byte(object))})
 				}
-				return doc, fileutil.ReadKeyOrder([]byte(text))
+				return sets
 			}
-			before, order := read(tt.before)
-			after, next := read(tt.after)
-			own, _ := read(tt.own)
-			if got := Lifts(before, order, after, next, []any{own}); got != tt.want {
+			before, after := read(tt.before), read(tt.after)
+			for i, own := range read(tt.own) {
+				after[i].OwnTools, after[i].OwnRules = []any{own.Tools}, []any{own.Rules}
+			}
+			if got := Lifts(before, after); got != tt.want {
 				t.Errorf("Lifts = %v, want %v", got, tt.want)
 			}
 		})

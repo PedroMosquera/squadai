@@ -26,7 +26,7 @@ func writtenRules(t *testing.T, data []byte) []writtenRule {
 		t.Fatalf("not JSON: %v\n%s", err, data)
 	}
 	var effect string
-	if json.Unmarshal(doc.Permission, &effect) == nil {
+	if doc.Permission != nil && json.Unmarshal(doc.Permission, &effect) == nil {
 		return []writtenRule{{"*", "*", effect}}
 	}
 	var rules []writtenRule
@@ -43,6 +43,32 @@ func writtenRules(t *testing.T, data []byte) []writtenRule {
 		}
 	}
 	return rules
+}
+
+// rulesOf adds to writtenRules what "tools" switches on and off, as one version of
+// OpenCode reads it: 1 replaces a switch by the rules for that very name.
+func rulesOf(t *testing.T, data []byte, version int) []writtenRule {
+	t.Helper()
+	rules := writtenRules(t, data)
+	var doc struct{ Tools, Permission json.RawMessage }
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	var out []writtenRule
+	for _, tool := range orderedMembers(t, doc.Tools) {
+		same := func(r writtenRule) bool { return r.action == tool.key }
+		if version == 1 && slices.ContainsFunc(orderedMembers(t, doc.Permission), func(m member) bool { return m.key == tool.key }) {
+			for _, r := range rules {
+				if same(r) {
+					out = append(out, r)
+				}
+			}
+			rules = slices.DeleteFunc(rules, same)
+			continue
+		}
+		out = append(out, writtenRule{tool.key, "*", map[string]string{"true": "allow", "false": "deny"}[string(tool.value)]})
+	}
+	return append(out, rules...)
 }
 
 type member struct {
@@ -307,7 +333,7 @@ func TestApply_OpenCodeRules_C_1_C_2_NeverWeaker(t *testing.T) {
 	}
 	dir := t.TempDir()
 	rng := rand.New(rand.NewSource(1))
-	for n := 0; n < 2000; n++ {
+	for n := 0; n < 4000; n++ {
 		var sections []string
 		for _, s := range []string{"*", "bash", "shell", "read", "edit", "bas*", "sh*"} {
 			if rng.Intn(3) == 0 || len(s) > 1 && strings.HasSuffix(s, "*") && rng.Intn(3) > 0 {
@@ -325,25 +351,104 @@ func TestApply_OpenCodeRules_C_1_C_2_NeverWeaker(t *testing.T) {
 		}
 		rng.Shuffle(len(sections), func(i, j int) { sections[i], sections[j] = sections[j], sections[i] })
 		seed := `{"permission":{` + strings.Join(sections, ",") + `}}`
+		if n%2 == 1 {
+			var tools []string
+			for _, i := range rng.Perm(6)[:rng.Intn(4)] {
+				tools = append(tools, `"`+[]string{"*", "bash", "shell", "read", "bas*", "edit"}[i]+`":`+[]string{"true", "false"}[rng.Intn(2)])
+			}
+			seed = `{"tools":{` + strings.Join(tools, ",") + `},` + seed[1:]
+		}
 
 		data := renderOpenCode(t, dir, seed)
-		before, after := writtenRules(t, []byte(seed)), writtenRules(t, data)
 		if again := renderOpenCode(t, dir, string(data)); !bytes.Equal(again, data) {
 			t.Fatalf("AC-2: a second apply changes the file\nseed: %s\nfirst: %s\nsecond: %s", seed, data, again)
+		}
+		before, after := make(map[int][]writtenRule), make(map[int][]writtenRule)
+		for _, version := range []int{1, 2} {
+			before[version], after[version] = rulesOf(t, []byte(seed), version), rulesOf(t, data, version)
 		}
 		for action, resources := range requests {
 			for _, r := range resources {
 				for _, version := range []int{1, 2} {
-					was, is := openCodeEffect(before, version, action, r), openCodeEffect(after, version, action, r)
+					was, is := openCodeEffect(before[version], version, action, r), openCodeEffect(after[version], version, action, r)
 					if strength[is] < strength[was] {
 						t.Fatalf("C-1: %s %q went from %s to %s in version %d\nseed: %s\nwritten: %s", action, r, was, is, version, seed, data)
 					}
-					if was != is && !matchesOverlay(action, r) {
+					// The first rules for a tool take the place of a switch that has it on.
+					stricter := version == 1 && slices.Contains(before[1], writtenRule{action, "*", "allow"}) && strength[is] > strength[was]
+					if was != is && !matchesOverlay(action, r) && !stricter {
 						t.Fatalf("C-2: %s %q went from %s to %s in version %d without a SquadAI rule\nseed: %s\nwritten: %s", action, r, was, is, version, seed, data)
 					}
 				}
 			}
 		}
+	}
+}
+
+func TestApply_OpenCodeRules_ASwitchAddedAfterTheRulesIsNotLifted(t *testing.T) {
+	strength := map[string]int{"allow": 0, "ask": 1, "deny": 2}
+	requests := map[string][]string{"bash": {"rm -rf /", "sudo rm x", "git push -f o", "git push", "ls"}, "read": {"./.env", "./.env.example", "./main.go"}}
+	rng := rand.New(rand.NewSource(1))
+	lifted := 0
+	for n := 0; n < 300; n++ {
+		var sections []string
+		for _, s := range []string{`"*":"allow"`, `"bash":{"git *":"allow","rm*":"deny"}`, `"shell":{"sudo *":"allow"}`, `"bash":{"*":"allow"}`, `"read":{"./.env.example":"allow"}`, `"read":"ask"`, `"edit":"deny"`} {
+			name, _, _ := strings.Cut(s, ":")
+			if rng.Intn(3) == 0 && !strings.Contains(strings.Join(sections, ","), name+":") {
+				sections = append(sections, s)
+			}
+		}
+		rng.Shuffle(len(sections), func(i, j int) { sections[i], sections[j] = sections[j], sections[i] })
+		var tools []string
+		for _, i := range rng.Perm(5)[:1+rng.Intn(2)] {
+			tools = append(tools, `"`+[]string{"*", "bash", "shell", "read", "bas*"}[i]+`":`+[]string{"true", "false", "false"}[rng.Intn(3)])
+		}
+		seed := `"permission":{` + strings.Join(sections, ",") + `}}`
+		switched := `{"tools":{` + strings.Join(tools, ",") + `},`
+
+		dir := t.TempDir()
+		apply := func(text string) string {
+			path := filepath.Join(dir, "opencode.json")
+			if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			inst := New()
+			actions, err := inst.Plan(opencode.New(), "", dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			actions[0].ProjectDir = dir
+			if err := inst.Apply(actions[0]); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(data)
+		}
+		stale := strings.Replace(apply("{"+seed), "{", switched, 1)
+		got := apply(stale)
+		for _, version := range []int{1, 2} {
+			users, old, is := rulesOf(t, []byte(switched+seed), version), rulesOf(t, []byte(stale), version), rulesOf(t, []byte(got), version)
+			for action, resources := range requests {
+				for _, r := range resources {
+					want := strength[openCodeEffect(users, version, action, r)]
+					if strength[openCodeEffect(old, version, action, r)] < want {
+						lifted++
+					}
+					if strength[openCodeEffect(is, version, action, r)] < want {
+						t.Fatalf("version %d lets %s %q through\nthe user's: %s\nwritten: %s", version, action, r, switched+seed, got)
+					}
+				}
+			}
+		}
+		if again := apply(got); again != got {
+			t.Fatalf("another apply changes the file\nfirst: %s\nsecond: %s", got, again)
+		}
+	}
+	if lifted == 0 {
+		t.Fatal("precondition: some of the rules lift a switch until the next apply")
 	}
 }
 

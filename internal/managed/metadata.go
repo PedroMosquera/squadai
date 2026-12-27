@@ -177,6 +177,44 @@ func OlderPaths(projectRoot, configFile, key string, current any) ([][]string, e
 	return paths, nil
 }
 
+// OwnPaths returns the paths beneath key of configFile, now with the value
+// current, that a component other than settings has on record. Those that the
+// settings wrote too are left out.
+func OwnPaths(projectRoot, configFile, key string, current any) ([][]string, error) {
+	mu.Lock()
+	defer mu.Unlock()
+
+	doc, _, configFile, err := loadFor(projectRoot, configFile)
+	if err != nil {
+		return nil, err
+	}
+	entry := doc.ManagedFiles[configFile]
+	paths, _ := entry.recorded(key, current)
+	wrote := partsOf(key, entry.Settings[key].Wrote)
+	return slices.DeleteFunc(paths, func(path []string) bool {
+		return slices.ContainsFunc(wrote, func(p part) bool { return slices.Equal(p.path[1:], path) })
+	}), nil
+}
+
+// ForgetPaths takes paths beneath key off the record of configFile.
+func ForgetPaths(projectRoot, configFile, key string, paths [][]string) error {
+	mu.Lock()
+	defer mu.Unlock()
+
+	doc, file, configFile, err := loadFor(projectRoot, configFile)
+	if err != nil {
+		return err
+	}
+	entry := doc.ManagedFiles[configFile]
+	if len(paths) == 0 || entry.ManagedPaths[key] == nil {
+		return nil
+	}
+	entry.ManagedPaths[key] = slices.DeleteFunc(entry.ManagedPaths[key], func(p []string) bool {
+		return slices.ContainsFunc(paths, func(q []string) bool { return slices.Equal(p, q) })
+	})
+	return writeDoc(projectRoot, file, doc)
+}
+
 // AddManagedPaths records paths as owned under key in configFile, keeping
 // paths recorded before, and adds key to the file's managed keys in the same
 // atomic write. An empty paths list still marks key as path-tracked, so

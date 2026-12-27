@@ -103,7 +103,7 @@ func TestApply_KeepsAToolThatTheUserSwitchedInARoleOfAnOlderVersion(t *testing.T
 // customRole declares a role that may only read and search.
 func customRole(cfg map[string]any) {
 	maps.Copy(object(cfg, "agents", "helper"), map[string]any{
-		"description": "Finds things", "mode": "subagent", "prompt": "Search.", "tools": []any{"Read", "Grep", "WebFetch"},
+		"description": "Finds things", "mode": "subagent", "prompt": "Search.", "tools": []any{"Read", "Grep", "WebFetch", "Agent"},
 	})
 }
 
@@ -116,9 +116,9 @@ func TestCustomRole_MayUseOnlyTheToolsThatTheSetupLists(t *testing.T) {
 		".pi/agents/helper.md":       "---\n" + strings.TrimSuffix(head, "\n") + "---\n\nSearch.\n",
 	}
 	want := map[string]string{
-		".claude/agents/helper.md":   "---\nname: helper\ndescription: Finds things\ntools: Read, Grep, WebFetch\ncolor: blue\nmodel: inherit\nmemory: project\n---\n\nSearch.\n",
+		".claude/agents/helper.md":   "---\nname: helper\ndescription: Finds things\ntools: Read, Grep, WebFetch, Agent\ncolor: blue\nmodel: inherit\nmemory: project\n---\n\nSearch.\n",
 		".cursor/agents/helper.md":   "---\n" + head + "---\n\nSearch.\n",
-		".opencode/agents/helper.md": "---\n" + head + "permission:\n  bash: deny\n  edit: deny\n  glob: deny\n  skill: deny\n  task: deny\n  todowrite: deny\n  websearch: deny\n---\n\nSearch.\n",
+		".opencode/agents/helper.md": "---\n" + head + "permission:\n  bash: deny\n  edit: deny\n  glob: deny\n  list: deny\n  lsp: deny\n  question: deny\n  skill: deny\n  todowrite: deny\n  websearch: deny\n---\n\nSearch.\n",
 		".pi/agents/helper.md":       "---\n" + head + "---\n\nSearch.\n",
 	}
 	for _, upgrade := range []bool{false, true} {

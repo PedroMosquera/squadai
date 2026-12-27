@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"os"
@@ -974,7 +975,10 @@ func renderAgentForAdapter(agentID domain.AgentID, name string, def domain.Agent
 }
 
 // openCodeTools are the permissions of OpenCode's built-in tools.
-var openCodeTools = []string{"bash", "edit", "glob", "grep", "read", "skill", "task", "todowrite", "webfetch", "websearch"}
+var openCodeTools = []string{"bash", "edit", "glob", "grep", "list", "lsp", "question", "read", "skill", "task", "todowrite", "webfetch", "websearch"}
+
+// claudeTools has the tools that Claude Code calls by another name than OpenCode.
+var claudeTools = map[string]string{"agent": "task", "askuserquestion": "question"}
 
 // deniedBesides returns permission with a deny for each tool that is neither in it
 // nor in tools. OpenCode puts the rules of a role over those of the user, so an
@@ -982,7 +986,8 @@ var openCodeTools = []string{"bash", "edit", "glob", "grep", "read", "skill", "t
 func deniedBesides(tools []string, permission map[string]string) map[string]string {
 	named := map[string]bool{}
 	for _, tool := range slices.Concat(tools, slices.Collect(maps.Keys(permission))) {
-		named[managed.ToolOf(strings.ToLower(tool))] = true
+		tool = strings.ToLower(tool)
+		named[managed.ToolOf(cmp.Or(claudeTools[tool], tool))] = true
 	}
 	all := maps.Clone(permission)
 	for _, tool := range openCodeTools {
