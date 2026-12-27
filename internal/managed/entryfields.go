@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -108,10 +109,10 @@ func WriteEntryFields(projectRoot, configFile, key string, entries map[string]En
 	return writeDoc(projectRoot, file, doc)
 }
 
-// UserFields names what the user added to or changed in the children that
-// SquadAI wrote into the file at path, as in "context7 (env.KEY, timeout)". With
-// keys, only what is under those counts. For a child that an older version recorded
-// it names every variable and header, and says that their origin is not known.
+// UserFields names what the user added to or changed in the children that go when
+// SquadAI's part of the file at path does, as in "context7 (env.KEY, timeout)".
+// With keys, only what is under those counts. For a child without a record of its
+// values it names every variable and header, and says that their origin is not known.
 func UserFields(projectRoot, path string, keys ...string) ([]string, error) {
 	var out []string
 	if codexconfig.IsConfig(path) {
@@ -124,6 +125,21 @@ func UserFields(projectRoot, path string, keys ...string) ([]string, error) {
 		}
 		return out, err
 	}
+	if !strings.EqualFold(filepath.Ext(path), ".json") {
+		return nil, nil
+	}
+	stale, _, err := InspectStaleParts(projectRoot, path, keys...)
+	if err != nil || !stale.Found {
+		return nil, err
+	}
+	before, err := fileutil.ReadJSONFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	after, err := fileutil.DecodeJSONObject(stale.Stripped)
+	if err != nil {
+		return nil, fmt.Errorf("read what is left of %s: %w", path, err)
+	}
 	mu.Lock()
 	defer mu.Unlock()
 
@@ -131,32 +147,17 @@ func UserFields(projectRoot, path string, keys ...string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	entry := doc.ManagedFiles[configFile]
-	onRecord := slices.Compact(slices.Sorted(slices.Values(slices.Concat(entry.ManagedKeys, slices.Collect(maps.Keys(entry.ManagedEntries)), slices.Collect(maps.Keys(entry.ManagedPaths))))))
-	if len(onRecord) == 0 {
-		return nil, nil
-	}
-	file, err := fileutil.ReadJSONTarget(projectRoot, path)
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
-	}
-	setup := setupOf(projectRoot)
-	for _, key := range onRecord {
-		if len(keys) > 0 && !slices.Contains(keys, key) {
-			continue
-		}
-		children, _ := file[key].(map[string]any)
-		for _, name := range entry.namesUnder(key, children) {
-			child, _ := children[name].(map[string]any)
-			record, known := entry.EntryFields[key][name]
-			origin := ""
-			if !known {
-				if !startsAs(setup, name, child) {
-					continue // it stays
-				}
-				child, origin = keysOf(child), ", nothing on record says who set this"
-			} else if !record.Started(child) {
+	for _, key := range slices.Sorted(maps.Keys(before)) {
+		children, _ := before[key].(map[string]any)
+		left, _ := after[key].(map[string]any)
+		for _, name := range slices.Sorted(maps.Keys(children)) {
+			if left[name] != nil {
 				continue
+			}
+			child, _ := children[name].(map[string]any)
+			record, origin := doc.ManagedFiles[configFile].EntryFields[key][name], ""
+			if !record.Started(child) {
+				child, origin = keysOf(child), ", nothing on record says who set this"
 			}
 			if added := record.notWritten(child); len(added) > 0 {
 				out = append(out, domain.OneLine(fmt.Sprintf("%s (%s%s)", name, strings.Join(added, ", "), origin)))
@@ -164,24 +165,6 @@ func UserFields(projectRoot, path string, keys ...string) ([]string, error) {
 		}
 	}
 	return out, nil
-}
-
-// namesUnder returns which children of key are on record: all when only key is.
-func (entry managedFileEntry) namesUnder(key string, children map[string]any) (names []string) {
-	names, byName := entry.ManagedEntries[key]
-	paths, byPath := entry.ManagedPaths[key]
-	switch {
-	case byName:
-		names = slices.Clone(names)
-	case byPath:
-		for _, path := range paths {
-			names = append(names, path[:min(1, len(path))]...)
-		}
-	default:
-		names = slices.Collect(maps.Keys(children))
-	}
-	slices.Sort(names)
-	return slices.Compact(names)
 }
 
 // keysOf returns the parts of server that hold variables and headers.

@@ -401,6 +401,10 @@ func (doc sidecarDoc) complete() {
 				entry.ManagedKeys = union(entry.ManagedKeys, []string{key})
 			}
 		}
+		// An empty path would claim all of its key.
+		for key, paths := range entry.ManagedPaths {
+			entry.ManagedPaths[key] = slices.DeleteFunc(paths, func(path []string) bool { return len(path) == 0 })
+		}
 		keys := slices.Concat(slices.Collect(maps.Keys(entry.ManagedEntries)), slices.Collect(maps.Keys(entry.ManagedPaths)))
 		if missing := slices.DeleteFunc(keys, func(k string) bool { return slices.Contains(entry.ManagedKeys, k) }); len(missing) > 0 {
 			entry.ManagedKeys = union(entry.ManagedKeys, missing)

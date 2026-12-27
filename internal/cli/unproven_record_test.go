@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -63,6 +64,13 @@ func TestRecordWithoutValues_LeavesWhatNothingProvesToBeSquadAIs(t *testing.T) {
 		colors    = `{"workbench.colorCustomizations": {"a": {"b": "#fff"}}}` + "\n"
 		secrets   = `{"envs": {"prod": {"K": "user"}, "dev": {"K": "user"}}}` + "\n"
 	)
+	byNoPath := func(path any, keys ...any) map[string]any {
+		paths := map[string]any{}
+		for _, key := range keys {
+			paths[key.(string)] = []any{path}
+		}
+		return map[string]any{"managed_keys": keys, "managed_paths": paths}
+	}
 	inTools := map[string]any{"managed_keys": []any{"tools"}, "managed_entries": map[string]any{"tools": []any{"mine"}}}
 	for name, c := range map[string]struct {
 		file, content string
@@ -75,6 +83,11 @@ func TestRecordWithoutValues_LeavesWhatNothingProvesToBeSquadAIs(t *testing.T) {
 		"the same of a tool that is off":           {".devin/mcp_config.json", byAddress, startsNothing("mcpServers", "mine"), []string{"adapters", "windsurf"}, ""},
 		"colors, digest of nothing":                {".vscode/settings.json", colors, startsNothing("workbench.colorCustomizations", "a"), []string{"adapters", "vscode-copilot"}, ""},
 		"secrets, digest of nothing":               {"config/secrets.json", secrets, startsNothing("envs", "prod", "dev"), nil, ""},
+		"servers by an empty path":                 {".cursor/mcp.json", userServer, byNoPath([]any{}, "mcpServers"), []string{"adapters", "cursor"}, ""},
+		"servers by a path that is null":           {".cursor/mcp.json", userServer, byNoPath(nil, "mcpServers"), []string{"adapters", "cursor"}, ""},
+		"settings by an empty path":                {".vscode/settings.json", userSettings, byNoPath([]any{}, "editor.tabSize", "files.exclude"), []string{"adapters", "vscode-copilot"}, ""},
+		"rules by an empty path":                   {".claude/settings.local.json", allowed, byNoPath([]any{}, "permissions"), nil, ""},
+		"secrets by an empty path":                 {"config/secrets.json", secrets, byNoPath([]any{}, "envs"), nil, ""},
 		"list by its name, no value on record":     {".claude/settings.local.json", allowed, noValues("permissions", "deny"), nil, ""},
 		"entry in such a file, no value":           {"config/tools.json", `{"tools": {"mine": "a", "other": 2}}` + "\n", noValues("tools", "mine", "other"), nil, ""},
 		"switches by their names":                  {".claude/settings.local.json", sandbox, map[string]any{"managed_keys": []any{"sandbox", "enabledPlugins"}, "managed_entries": map[string]any{"sandbox": []any{"enabled"}, "enabledPlugins": []any{"guard@corp"}}}, nil, ""},
@@ -326,9 +339,12 @@ func serverIn(t *testing.T, file, key, name string) map[string]any {
 func TestRecordWithoutValues_VariablesOfAServerThatGoesAreNamedForEveryKindOfRecord(t *testing.T) {
 	const file = ".cursor/mcp.json"
 	for name, record := range map[string]map[string]any{
-		"by name":     {"managed_keys": []any{"mcpServers"}, "managed_entries": map[string]any{"mcpServers": []any{"context7", "other"}}},
-		"by path":     {"managed_keys": []any{"mcpServers"}, "managed_paths": map[string]any{"mcpServers": []any{[]any{"context7"}, []any{"other"}}}},
-		"by its file": {"managed_keys": []any{"mcpServers"}},
+		"by name":                             {"managed_keys": []any{"mcpServers"}, "managed_entries": map[string]any{"mcpServers": []any{"context7", "other"}}},
+		"by path":                             {"managed_keys": []any{"mcpServers"}, "managed_paths": map[string]any{"mcpServers": []any{[]any{"context7"}, []any{"other"}}}},
+		"by its file":                         {"managed_keys": []any{"mcpServers"}},
+		"by its file, and with another start": {"managed_keys": []any{"mcpServers"}, "entry_fields": map[string]any{"mcpServers": map[string]any{"context7": map[string]any{"start": []any{"00"}}}}},
+		"by path, and without a start": {"managed_keys": []any{"mcpServers"}, "managed_paths": map[string]any{"mcpServers": []any{[]any{"context7"}}},
+			"entry_fields": map[string]any{"mcpServers": map[string]any{"context7": map[string]any{}}}},
 	} {
 		for act, does := range map[string]func(t *testing.T) string{
 			"tool off": func(t *testing.T) string { turnOff(t, "adapters", "cursor"); return applyOutput(t) },
@@ -375,6 +391,34 @@ func TestPluginThatTheSetupDroppedStaysWithATrueReason(t *testing.T) {
 			}
 			if lines := linesWith(out, "enabledPlugins.superpowers", "nothing on record proves"); len(lines) != 1 || strings.Contains(out, "older version") {
 				t.Errorf("this version wrote it, so the reason has to fit that too:\n%s", out)
+			}
+		})
+	}
+}
+
+func TestRecordWithoutValues_AnEmptyPathClaimsNoSettingOfTheUser(t *testing.T) {
+	const file = ".vscode/settings.json"
+	for name, path := range map[string]any{"none on record": "", "empty": []any{}, "null": nil} {
+		t.Run(name, func(t *testing.T) {
+			newMachineWithEveryTool(t)
+			t.Chdir(t.TempDir())
+			initAndApply(t, "--methodology=tdd", "--agents=vscode-copilot", "--mcp=context7")
+			editJSON(t, file, func(doc map[string]any) { doc["my.map"] = map[string]any{"a": "user"} })
+			if path != "" {
+				editJSON(t, ".squadai/managed.json", func(doc map[string]any) {
+					entry := object(doc, "managed_files", file)
+					entry["managed_keys"] = append(entry["managed_keys"].([]any), "my.map")
+					object(entry, "managed_paths")["my.map"] = []any{path}
+				})
+			}
+			changeProjectSetup(t, func(setup map[string]any) {
+				object(setup, "components")["settings"] = map[string]any{"enabled": true}
+				object(setup, "adapters", "vscode-copilot")["settings"] = map[string]any{"my.map": map[string]any{"a": "setup"}}
+			})
+			var out bytes.Buffer
+			err := RunApply([]string{"--no-review"}, &out)
+			if got := object(jsonObject(t, file), "my.map")["a"]; got != "user" {
+				t.Errorf("my.map.a = %v (%v), want the user's value\n%s", got, err, out.String())
 			}
 		})
 	}
