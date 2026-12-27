@@ -379,13 +379,17 @@ func TestScan_ReadsAFileThatALinkSharesInTheSameRepository(t *testing.T) {
 		"in the .git of the repository":  {".git", ".git/hooks.json", false},
 		"in the repository, a work tree": {"file", "shared/hooks.json", true},
 		"out of the repository":          {".git", "../hooks.json", false},
+		"in the home folder":             {"home", "shared/hooks.json", false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			newMachineWithEveryTool(t)
+			home := newMachineWithEveryTool(t)
 			root := filepath.Join(t.TempDir(), "repo")
+			if c.git == "home" {
+				root = home
+			}
 			project := filepath.Join(root, "app")
 			switch c.git {
-			case ".git":
+			case ".git", "home":
 				writeUserFile(t, filepath.Join(root, ".git", "HEAD"), "ref: refs/heads/main\n")
 			case "file":
 				writeUserFile(t, filepath.Join(root, ".git"), "gitdir: /elsewhere\n")

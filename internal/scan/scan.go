@@ -334,13 +334,16 @@ func (s *scanner) read(path string) ([]byte, bool, error) {
 }
 
 // leadsAway reports whether path is a link out of the project and its repository.
-// What is in the repository comes with it, so a link must not hide it.
+// What a clone brings must not hide behind a link. A repository around the home
+// folder does not count: the private files there are no part of a clone.
 func (s *scanner) leadsAway(path string) bool {
 	if !fileutil.LeadsOutside(s.projectDir, path) {
 		return false
 	}
 	repository := fileutil.Repository(s.projectDir)
-	return repository == "" || fileutil.LeadsOutside(repository, path)
+	home, _ := os.UserHomeDir()
+	aroundHome := fileutil.FolderAbove(home, func(dir string) bool { return fileutil.SameFile(dir, repository) }) != ""
+	return repository == "" || aroundHome || fileutil.LeadsOutside(repository, path)
 }
 
 func (s *scanner) skip(path string, err error) {

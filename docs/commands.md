@@ -338,7 +338,7 @@ It reads the project MCP config of every supported harness, whether or not the h
 
 Skills and Pi extensions are free text, so only `SCAN-001` and `SCAN-002` run over them, line by line. The hook rules (`SCAN-003`, `SCAN-004`) stay on hook commands, where `tool_input` and package runners mean something.
 
-A file behind a link that leads out of the project is read only when it is in the same Git repository. Any other one is listed as skipped and does not make `scan` fail, so scan it in its own project.
+A file behind a link that leads out of the project is read only when it is in the same Git repository, and that is not one around your home folder. Any other one is listed as skipped and does not make `scan` fail, so scan it in its own project.
 
 User-level config under your home directory is scanned only with `--user`. It adds what the adapters know about: `~/.claude/settings.json` (hooks, `env`, plugins), `~/.codex/config.toml` MCP servers and `~/.codex/hooks.json`, the MCP key of each harness's user settings file (the global MCP files of Grok Build (Cursor) and Devin Desktop (Windsurf), OpenCode `opencode.json`, Pi `settings.json`) and the plugin packages in the last two, each harness's user skills directory, and Pi's global extensions. Those findings carry absolute paths. VS Code user settings are skipped: the file is JSONC and squadai writes no MCP servers there. Claude Code's `~/.claude.json` is not read.
 
