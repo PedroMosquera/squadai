@@ -118,6 +118,7 @@ func Build(cfg *domain.MergedConfig, projectDir string, opts Options) (*Set, err
 
 	if settingsCfg, ok := cfg.Components[string(domain.ComponentSettings)]; ok && settingsCfg.Enabled {
 		s.Settings = settings.New(cfg.Adapters)
+		s.Permissions.Declared(cfg.Adapters)
 	}
 
 	if mcpCfg, ok := cfg.Components[string(domain.ComponentMCP)]; ok && mcpCfg.Enabled {

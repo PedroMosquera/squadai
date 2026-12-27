@@ -81,11 +81,18 @@ func init() {
 // file (deep-merge, preserving user keys).
 type Installer struct {
 	projectDir string
+	declared   map[string]domain.AdapterConfig
 }
 
 // New returns a new permissions Installer.
 func New() *Installer {
 	return &Installer{}
+}
+
+// Declared tells i which settings the setup asks for. A rule among them stays, also when it is
+// one of the overlay that would go.
+func (i *Installer) Declared(adapters map[string]domain.AdapterConfig) {
+	i.declared = adapters
 }
 
 // ID returns the component identifier.
@@ -117,7 +124,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	if err != nil && !managed.Unwritable(err) {
 		return nil, fmt.Errorf("permissions plan read %s: %w", targetPath, err)
 	}
-	missing, against, orderErr := missingRules(projectDir, existing, targetPath, adapter.ID())
+	missing, against, orderErr := i.missingRules(projectDir, existing, targetPath, adapter.ID())
 	if orderErr != nil {
 		return nil, orderErr
 	}
@@ -161,7 +168,7 @@ func (i *Installer) After(action domain.PlannedAction, content []byte) domain.Pl
 	if action.Action != domain.ActionSkip || action.Stays() || err != nil {
 		return action
 	}
-	missing, against, err := missingFrom(i.projectDir, doc, fileutil.ReadKeyOrder(content), action.TargetPath, action.Agent)
+	missing, against, err := i.missingFrom(i.projectDir, doc, fileutil.ReadKeyOrder(content), action.TargetPath, action.Agent)
 	if err == nil && len(missing)+len(against) > 0 {
 		action.Action, action.Description = domain.ActionUpdate, planDescription(action.Agent, doc, fileutil.ReadKeyOrder(content))
 	}
@@ -179,16 +186,16 @@ func orderOf(projectDir, path string) *fileutil.KeyOrder {
 // missingRules names what the overlay would add to doc, read from path, and the
 // rules of an earlier apply that would go. The user can already have decided a rule
 // in another way, which counts as there.
-func missingRules(projectDir string, doc map[string]any, path string, agent domain.AgentID) (missing, against []string, err error) {
+func (i *Installer) missingRules(projectDir string, doc map[string]any, path string, agent domain.AgentID) (missing, against []string, err error) {
 	order, err := fileutil.ReadFileKeyOrder(projectDir, path)
 	if err != nil && !managed.Unwritable(err) {
 		return nil, nil, err
 	}
-	return missingFrom(projectDir, doc, order, path, agent)
+	return i.missingFrom(projectDir, doc, order, path, agent)
 }
 
-func missingFrom(projectDir string, doc map[string]any, order *fileutil.KeyOrder, path string, agent domain.AgentID) (missing, against []string, err error) {
-	before, merged, gone, err := withOverlay(projectDir, path, doc, order, agent)
+func (i *Installer) missingFrom(projectDir string, doc map[string]any, order *fileutil.KeyOrder, path string, agent domain.AgentID) (missing, against []string, err error) {
+	before, merged, gone, err := i.withOverlay(projectDir, path, doc, order, agent)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -513,7 +520,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 		}, nil
 	}
 
-	missing, against, err := missingRules(projectDir, existing, targetPath, adapter.ID())
+	missing, against, err := i.missingRules(projectDir, existing, targetPath, adapter.ID())
 	if err != nil {
 		return nil, err
 	}
@@ -630,7 +637,7 @@ func (i *Installer) merge(action domain.PlannedAction) (before, merged map[strin
 	if overlayForAgent(action.Agent) == nil {
 		return before, nil, nil, nil, nil
 	}
-	before, merged, gone, err = withOverlay(i.projectDir, action.TargetPath, before, order, action.Agent)
+	before, merged, gone, err = i.withOverlay(i.projectDir, action.TargetPath, before, order, action.Agent)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
@@ -644,7 +651,7 @@ func (i *Installer) merge(action domain.PlannedAction) (before, merged map[strin
 
 // withOverlay returns doc, read from path, with the overlay merged in, and order follows. before
 // is doc with OpenCode's words spelled out. gone are rules of an earlier apply that go.
-func withOverlay(projectDir, path string, doc map[string]any, order *fileutil.KeyOrder, agent domain.AgentID) (before, merged map[string]any, gone [][]string, err error) {
+func (i *Installer) withOverlay(projectDir, path string, doc map[string]any, order *fileutil.KeyOrder, agent domain.AgentID) (before, merged map[string]any, gone [][]string, err error) {
 	overlay := overlayForAgent(agent)
 	before = maps.Clone(doc)
 	// The merge helpers build new maps, so a shallow copy keeps before intact.
@@ -668,6 +675,11 @@ func withOverlay(projectDir, path string, doc map[string]any, order *fileutil.Ke
 				if err != nil {
 					return nil, nil, nil, fmt.Errorf("read which rules are SquadAI's: %w", err)
 				}
+				asked, _ := i.declared[string(agent)].Settings[k].(map[string]any)
+				current, _ := doc[k].(map[string]any)
+				own = slices.DeleteFunc(own, func(path []string) bool {
+					return len(path) == 2 && reflect.DeepEqual(valueIn(asked, path), valueIn(current, path))
+				})
 				if existing[k], gone = tools.without(existing[k], order.Child(k), own); existing[k] == nil {
 					delete(existing, k)
 				}

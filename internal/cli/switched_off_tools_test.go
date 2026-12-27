@@ -84,6 +84,7 @@ func TestPermissions_AsksWhenADeclaredRuleLiftsOneOfTheUserFromAnotherPlace(t *t
 		"rule for all over a switch":           {`{"tools": {"bash": false}}`, rules{"permission": rules{"bash": rules{"ls*": "allow"}}}, true},
 		"a deny that replaces a switch":        {`{"tools": {"bash": false}}`, rules{"permission": rules{"bash": rules{"rm*": "deny"}}}, true},
 		"a deny for all of a tool that is off": {`{"tools": {"bash": false}}`, rules{"permission": rules{"bash": "deny"}}, false},
+		"role over another name of the tool":   {`{"permission": {"write": "deny"}}`, inRole(rules{"edit": "allow"}), true},
 		"role over a rule for another tool":    {`{"permission": {"edit": "deny"}}`, inRole(rules{"bash": rules{"ls*": "allow"}}), false},
 		"role with a stricter rule":            {`{"permission": {"bash": {"git push*": "ask"}}}`, inRole(rules{"bash": rules{"git *": "deny"}}), false},
 		"role over a rule of SquadAI's":        {`{}`, inRole(rules{"bash": rules{"sudo rm*": "allow"}}), false},
@@ -124,6 +125,41 @@ func TestPermissions_AsksWhenADeclaredRuleLiftsOneOfTheUserFromAnotherPlace(t *t
 			mustRun(t, runApply, "--no-review")
 			passesEveryVerify(t)
 		})
+	}
+}
+
+func TestPermissions_ARuleTheUserWritesForASwitchedOffToolIsTheirs(t *testing.T) {
+	project := setUpTDD(t)
+	path := filepath.Join(project, "opencode.json")
+	switchTools(t, path, `{"bash": false}`)
+	applyOutput(t)
+	addRules(t, path, map[string]any{"bash": map[string]any{"sudo rm*": "ask"}})
+	applyOutput(t)
+	want := map[string]any{"sudo rm*": "ask"}
+	if bash := object(jsonObject(t, path), "permission", "bash"); !containsAll(bash, want) {
+		t.Errorf("apply takes out the rule of the user: %v", bash)
+	}
+	passesEveryVerify(t)
+	mustRun(t, runRemove, "--force")
+	if bash := object(jsonObject(t, path), "permission", "bash"); !containsAll(bash, want) {
+		t.Errorf("remove takes out the rule of the user: %v", bash)
+	}
+}
+
+func TestPermissions_ADeclaredAskStaysBesideASwitch(t *testing.T) {
+	project := setUpTDD(t)
+	path := filepath.Join(project, "opencode.json")
+	declareForOpenCode(t, project, map[string]any{"bash": map[string]any{"sudo rm*": "ask"}})
+	applyOutput(t)
+	switchTools(t, path, `{"bash": false}`)
+	applyOutput(t)
+	before := readFile(t, path)
+	if bash := object(jsonObject(t, path), "permission", "bash"); len(bash) != 1 || bash["sudo rm*"] != "ask" {
+		t.Errorf("bash has %v, want only the rule of the setup", bash)
+	}
+	passesEveryVerify(t)
+	if applyOutput(t); readFile(t, path) != before {
+		t.Errorf("another apply changes the file:\n%s\nbefore:\n%s", readFile(t, path), before)
 	}
 }
 

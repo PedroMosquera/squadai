@@ -178,8 +178,7 @@ func OlderPaths(projectRoot, configFile, key string, current any) ([][]string, e
 }
 
 // OwnPaths returns the paths beneath key of configFile, now with the value
-// current, that a component other than settings has on record. Those that the
-// settings wrote too are left out.
+// current, that a component other than settings has on record.
 func OwnPaths(projectRoot, configFile, key string, current any) ([][]string, error) {
 	mu.Lock()
 	defer mu.Unlock()
@@ -188,12 +187,8 @@ func OwnPaths(projectRoot, configFile, key string, current any) ([][]string, err
 	if err != nil {
 		return nil, err
 	}
-	entry := doc.ManagedFiles[configFile]
-	paths, _ := entry.recorded(key, current)
-	wrote := partsOf(key, entry.Settings[key].Wrote)
-	return slices.DeleteFunc(paths, func(path []string) bool {
-		return slices.ContainsFunc(wrote, func(p part) bool { return slices.Equal(p.path[1:], path) })
-	}), nil
+	paths, _ := doc.ManagedFiles[configFile].recorded(key, current)
+	return paths, nil
 }
 
 // ForgetPaths takes paths beneath key off the record of configFile.

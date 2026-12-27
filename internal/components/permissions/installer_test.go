@@ -900,3 +900,50 @@ func TestApplyThenStrip_VSCodeReapplyDoesNotClaimSquadAIValue(t *testing.T) {
 		t.Errorf("strip must not rewrite SquadAI's value as the user's: %v", stripped)
 	}
 }
+
+func TestPermissions_OnlyTheRuleThatTheSetupAsksForStaysBesideASwitch(t *testing.T) {
+	for effect, stays := range map[string]bool{"ask": true, "allow": false} {
+		t.Run(effect, func(t *testing.T) {
+			project := t.TempDir()
+			path := filepath.Join(project, "opencode.json")
+			inst := New()
+			inst.Declared(map[string]domain.AdapterConfig{"opencode": {Settings: map[string]any{
+				"permission": map[string]any{"bash": map[string]any{"sudo rm*": effect}},
+			}}})
+			apply := func() (doc map[string]any) {
+				t.Helper()
+				actions, err := inst.Plan(opencode.New(), "", project)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, action := range actions {
+					action.ProjectDir = project
+					if err := inst.Apply(action); err != nil {
+						t.Fatal(err)
+					}
+				}
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal(data, &doc); err != nil {
+					t.Fatal(err)
+				}
+				return doc
+			}
+			doc := apply()
+			doc["tools"] = map[string]any{"bash": false}
+			data, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			rules, _ := apply()["permission"].(map[string]any)["bash"].(map[string]any)
+			if _, there := rules["sudo rm*"]; there != stays || len(rules) > 1 {
+				t.Errorf("the setup asks for %q, bash has %v", effect, rules)
+			}
+		})
+	}
+}
