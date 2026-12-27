@@ -46,6 +46,7 @@ const (
 	NotPlainTOML = "SquadAI cannot take its MCP servers out of it: "
 	Unreadable   = "it cannot be read"
 	NotWritten   = "SquadAI did not write it"
+	KeptByUser   = "you keep it as your own"
 	ThereBefore  = "it was there before SquadAI used it"
 	NoOrigin     = "nothing on record says that SquadAI created it"
 	Outside      = "a link leads out of the project"

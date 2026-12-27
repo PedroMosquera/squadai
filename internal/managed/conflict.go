@@ -74,6 +74,7 @@ func bothSides(data []byte) (sidecarDoc, bool) {
 func mergeDocs(a, b sidecarDoc) sidecarDoc {
 	a.CreatedFiles = union(a.CreatedFiles, b.CreatedFiles)
 	a.PersonalTools = union(a.PersonalTools, b.PersonalTools)
+	a.Kept = union(a.Kept, b.Kept)
 	if !reflect.DeepEqual(a.Applied, b.Applied) {
 		a.Applied = nil
 	}

@@ -127,8 +127,11 @@ func (w *wholeFiles) keepUserFiles(actions []domain.PlannedAction, overwrite boo
 			a.Description = fmt.Sprintf("keep %s: the setup no longer uses it, but %s", a.TargetPath, why)
 		default:
 			a.Description = fmt.Sprintf("keep %s: %s. SquadAI's version was not written; to get it, delete the file and apply again", a.TargetPath, why)
-			if why != cleanup.NotWritten {
+			if why != cleanup.NotWritten && why != cleanup.KeptByUser {
 				a.Unmet = []string{"SquadAI's version"}
+				if cleanup.WholeFileComponent(w.projectDir, a.TargetPath) != domain.ComponentHooks {
+					a.Description += ". To keep yours for good, run 'squadai keep' with the file"
+				}
 			}
 		}
 		a.Action, a.Mode = domain.ActionSkip, domain.ModeKeptForUser
@@ -167,6 +170,8 @@ func (w *wholeFiles) whyKeep(path string, toDelete, overwrite bool) (string, err
 	switch {
 	case err != nil:
 		return "", fmt.Errorf("read what earlier runs wrote: %w", err)
+	case record.Kept:
+		return cleanup.KeptByUser, nil
 	case toDelete && !record.Created:
 		return cleanup.ThereBefore, nil
 	case overwrite, record.Same:

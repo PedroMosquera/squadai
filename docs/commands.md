@@ -226,7 +226,7 @@ Ctrl-C (or `SIGTERM`) stops `apply` after the step it is in and puts every file 
 **Your own roles, skills, commands and workflows.** `apply` never replaces one of these files when it holds something SquadAI did not write: a `.claude/agents/verifier.md` that was there first, or a role of SquadAI's that you changed. It says so in one line per file and goes on with the rest.
 
 - To get SquadAI's version, delete the file and apply again. `squadai apply --overwrite-unmanaged` takes SquadAI's version of all of them at once
-- `verify` and `verify --ci` pass on such a file, and `remove` leaves it
+- `verify` passes on such a file, and `remove` leaves it. `verify --ci` passes on one that you wrote, and fails on one of SquadAI's that somebody changed until you undo the change or run [`squadai keep`](#squadai-keep) on it
 - What `/squadai-init` wrote into a role is not a change of yours. SquadAI updates the role around it
 - Releases up to v0.10.0 did not record what they wrote. A file from v0.9.0 or v0.10.0 is updated when it is exactly what that release wrote, otherwise it stays and is named. One from v0.8.1 or older that differs from what this release writes also stays and is named, and `verify --ci` fails on it until you delete it or run `squadai apply --overwrite-unmanaged`. The language, the commands and other values in `meta`, and the memory scope may have changed since. SquadAI takes an old value from the roles only when every role of every tool shows the same one. `apply` then names the value in one line, and the backup has the old files. When the roles differ, those that do not fit the setup stay and are named. After a change of the model tier or of the `context7` server, that is the orchestrator of each tool
 - SquadAI writes none of these files through a link that leads out of the project
@@ -310,7 +310,7 @@ Checks that the committed project files match what `apply` would write for every
 - It plans against an empty scratch home, so `~/.squadai/config.json`, user-level files such as `~/.claude/CLAUDE.md`, agent binaries and environment variables (MCP tokens included) do not affect the result. The same checkout gives the same answer on a laptop and on a runner.
 - Files the project gitignores are skipped and named in a `project-content-gitignored` line, separate from the checked files, since a checkout can never contain them. Outside a git work tree, or without `git` on PATH, nothing is skipped.
 - MCP servers you added yourself to `.mcp.json` and the other MCP files are not drift, as long as `project.json` has no server of that name. Every server that it does have must be as the setup says (`mcp-server-differs`): put your change into `project.json`, or switch the server off there and keep your own.
-- A role, skill, command or workflow that you wrote yourself is not drift, and a `project-content-kept` line names these files. One that SquadAI wrote and somebody changed fails (`project-file-changed`), although `apply` leaves the change in place: undo it, or delete the file and run `apply`. That includes files that the default profile leaves out. Plain `verify`, `--strict` and with it the commit hook let it pass and name the file.
+- A role, skill, command or workflow that you wrote yourself is not drift, and a `project-content-kept` line names these files. One that SquadAI wrote and somebody changed fails (`project-file-changed`), although `apply` leaves the change in place: undo it, delete the file and run `apply`, or run [`squadai keep`](#squadai-keep) to make the file yours. That includes files that the default profile leaves out. Plain `verify`, `--strict` and with it the commit hook let it pass and name the file.
 - What `/squadai-init` wrote into its section of a role is not compared, and a `project-instructions` line names these roles. A rule of SquadAI's that somebody made weaker, such as a `deny` that is an `allow` now, is a warning (`permissions-weaker-rule`), because `project.json` may want it so. In `opencode.json` the last rule that matches counts, so the warning also names a weaker rule after one of SquadAI's that covers it, its plainest form or a part of it, such as `*` after `./.env*`. A pattern that overlaps in another way is not named. A `project-files-outdated` line names files that the default profile leaves out and that are not as the setup has them: they pass, but a tool may still read them. A `project-files-unused` line names the files that the setup no longer uses and that may be yours, for example after a change by hand: they pass, but a tool may still read them. Which files are SquadAI's is on record in `.squadai/managed.json`, so review changes to that file like changes to the setup.
 - After `apply --profile=<name>` or `--max-tokens=N`, files count as right when they match exactly what that profile gives or the plain setup. `apply` notes the name of the profile and the token cap in `.squadai/managed.json`, so commit it with the files. Hooks, settings and permissions are always compared with the plain setup, because no profile or token cap changes them, and what `policy.json` requires must be there with any profile. For what the profile or the cap leaves out, the check names the component and not each file that is missing. The next plain `apply` goes back to the normal setup, and until then `diff` lists what it would change.
 
@@ -618,6 +618,34 @@ Dry run: would remove 87 file(s), strip 1 file(s).
   ...
   strip:   AGENTS.md (user content preserved)
   kept:    .claude/agents/implementer.md (you changed it after SquadAI wrote it)
+```
+
+---
+
+## `squadai keep`
+
+Keep your own version of a role, skill, command or workflow that SquadAI wrote.
+
+```sh
+squadai keep <file>...
+```
+
+Run it in the root folder after you changed the file on purpose. From then on the file is yours, as if you had written it yourself:
+
+- `verify --ci` passes and names the file in its `project-content-kept` line. Later edits pass too
+- `apply` no longer updates it, also when the setup changes, and `remove` leaves it
+- The file is listed under `kept` in `.squadai/managed.json`. Commit that file together with your change, so a reviewer sees both
+- To go back, delete the file and run `squadai apply`. `apply --overwrite-unmanaged` replaces it too
+
+The command refuses a file without a change of yours and every other kind of file, and then records nothing. For MCP servers, settings and permission rules, put your change into `.squadai/project.json`. The same role of two tools is two files, so name both.
+
+**Example:**
+
+```sh
+$ squadai keep .claude/agents/verifier.md
+.claude/agents/verifier.md is yours now, SquadAI no longer updates it
+Commit .squadai/managed.json together with your change.
+To go back to SquadAI's version of a file, delete it and run 'squadai apply'.
 ```
 
 ---

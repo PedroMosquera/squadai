@@ -1,0 +1,125 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/PedroMosquera/squadai/internal/cleanup"
+	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/exitcode"
+	"github.com/PedroMosquera/squadai/internal/fileutil"
+	"github.com/PedroMosquera/squadai/internal/managed"
+)
+
+// RunKeep makes files that SquadAI wrote and somebody changed the user's own.
+// It records all of them or, when one cannot be kept, none.
+func RunKeep(args []string, stdout io.Writer) error {
+	var files []string
+	for _, arg := range withoutEmpty(args) {
+		switch {
+		case arg == "-h" || arg == "--help":
+			fmt.Fprintln(stdout, "Usage: squadai keep <file>...")
+			fmt.Fprintln(stdout)
+			fmt.Fprintln(stdout, "Keep your own version of a role, skill, command or workflow that SquadAI wrote.")
+			fmt.Fprintln(stdout, "'squadai verify --ci' then passes and names the file, and SquadAI no longer")
+			fmt.Fprintln(stdout, "updates it. Commit .squadai/managed.json together with the file.")
+			fmt.Fprintln(stdout)
+			fmt.Fprintln(stdout, "To go back to SquadAI's version, delete the file and run 'squadai apply'.")
+			fmt.Fprintln(stdout)
+			fmt.Fprintln(stdout, "Example:")
+			fmt.Fprintln(stdout, "  squadai keep .claude/agents/verifier.md")
+			return nil
+		case strings.HasPrefix(arg, "-"):
+			return fmt.Errorf("unknown flag %q for keep", arg)
+		}
+		files = append(files, arg)
+	}
+	if len(files) == 0 {
+		return exitcode.ErrMissingArg("file", "squadai keep <file>...")
+	}
+	projectDir, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("resolve working directory: %w", err)
+	}
+	if !managed.HasRecord(projectDir) {
+		return exitcode.New(exitcode.Config, "E-101", "this folder has no .squadai/managed.json, the record of what SquadAI wrote",
+			"Run the command in the root folder of the project, after 'squadai apply'.")
+	}
+
+	var names, lines []string
+	for _, file := range files {
+		shown := domain.OneLine(filepath.ToSlash(file))
+		found, err := changedNames(projectDir, file)
+		if err != nil {
+			return fmt.Errorf("%s: %w", shown, err)
+		}
+		if len(found) == 0 {
+			lines = append(lines, shown+" is yours already")
+			continue
+		}
+		names = append(names, found...)
+		lines = append(lines, shown+" is yours now, SquadAI no longer updates it")
+	}
+	if len(names) > 0 {
+		if err := managed.KeepFiles(projectDir, names); err != nil {
+			return err
+		}
+	}
+	for _, line := range lines {
+		fmt.Fprintln(stdout, line)
+	}
+	if len(names) > 0 {
+		fmt.Fprintln(stdout, "Commit .squadai/managed.json together with your change.")
+		fmt.Fprintln(stdout, "To go back to SquadAI's version of a file, delete it and run 'squadai apply'.")
+	}
+	return nil
+}
+
+// changedNames returns every name under which file, which the user changed, is
+// on record as SquadAI's, and none when it is the user's already.
+func changedNames(projectDir, file string) ([]string, error) {
+	path := file
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(projectDir, path)
+	}
+	switch cleanup.WholeFileComponent(projectDir, path) {
+	case domain.ComponentAgents, domain.ComponentCommands, domain.ComponentSkills, domain.ComponentWorkflows:
+	default:
+		return nil, errors.New("not a role, skill, command or workflow of a tool in this project")
+	}
+	if _, err := fileutil.Target(projectDir, path); err != nil {
+		return nil, err
+	}
+	entry, there := cleanup.EntryOf(path)
+	if !there {
+		return nil, errors.New("there is no such file")
+	}
+	data, err := fileutil.ReadText(path)
+	if err != nil {
+		return nil, err
+	}
+	recorded, err := managed.ListRecordedFiles(projectDir)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, name := range recorded {
+		other, ok := cleanup.EntryOf(filepath.Join(projectDir, name))
+		if !ok || !other.Same(entry) {
+			continue
+		}
+		record, err := cleanup.Lookup(projectDir, filepath.Join(projectDir, name), data)
+		if err != nil {
+			return nil, err
+		}
+		if record.Same {
+			return nil, errors.New("it has no change of yours. Change it first, then run this command")
+		}
+		names = append(names, name)
+	}
+	return names, nil
+}

@@ -34,6 +34,7 @@ func RecordContents(projectRoot string, contents map[string][]byte) error {
 			doc.Contents = make(map[string]string)
 		}
 		doc.Contents[rel] = sum
+		doc.endKeeping(rel)
 		changed = true
 	}
 	if !changed {
@@ -51,6 +52,9 @@ type ContentRecord struct {
 	Known bool
 	// Same reports whether the given content is the recorded one.
 	Same bool
+	// Kept reports whether the user keeps the file as their own. Nothing else is
+	// known about it then.
+	Kept bool
 }
 
 // CompareContent looks up the file at path and compares content with its record.
@@ -67,6 +71,7 @@ func CompareContent(projectRoot, path string, content []byte) (ContentRecord, er
 		Created: slices.Contains(doc.CreatedFiles, rel),
 		Known:   known,
 		Same:    known && sum == Digest(content),
+		Kept:    slices.Contains(doc.Kept, rel),
 	}, nil
 }
 
@@ -153,4 +158,25 @@ func ListPersonalTools(projectRoot string) ([]string, error) {
 
 	doc, err := readSidecar(projectRoot)
 	return doc.PersonalTools, err
+}
+
+// KeepFiles records that the user keeps the files at paths, all inside the
+// project, as their own. That ends when SquadAI writes the file again.
+func KeepFiles(projectRoot string, paths []string) error {
+	mu.Lock()
+	defer mu.Unlock()
+
+	doc, err := readSidecar(projectRoot)
+	if err != nil {
+		return err
+	}
+	for _, path := range paths {
+		_, rel, err := locate(projectRoot, path)
+		if err != nil {
+			return err
+		}
+		doc.Kept = union(doc.Kept, []string{rel})
+	}
+	doc.releaseKept()
+	return writeSidecar(projectRoot, doc)
 }

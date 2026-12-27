@@ -38,6 +38,9 @@ type sidecarDoc struct {
 	// Contents holds a digest of each file SquadAI writes as a whole, as it
 	// last wrote it, so a later change by the user can be told apart.
 	Contents map[string]string `json:"contents,omitempty"`
+	// Kept are files SquadAI wrote as a whole that the user keeps as their own.
+	// It comes with a cloned repository, so every check has to name them.
+	Kept []string `json:"kept,omitempty"`
 	// PersonalTools are the tools that someone applied with although the
 	// project does not mention them.
 	PersonalTools []string `json:"personal_tools,omitempty"`
@@ -365,7 +368,23 @@ func readSidecar(projectRoot string) (sidecarDoc, error) {
 			delete(doc.Contents, f)
 		}
 	}
+	doc.Kept = slices.DeleteFunc(doc.Kept, func(f string) bool { return !insideProject(f) })
+	doc.releaseKept()
 	return doc, nil
+}
+
+// releaseKept drops what else the record says about the files in Kept. Another
+// branch or an older version may have put it back.
+func (doc *sidecarDoc) releaseKept() {
+	doc.CreatedFiles = slices.DeleteFunc(doc.CreatedFiles, func(f string) bool { return slices.Contains(doc.Kept, f) })
+	for _, f := range doc.Kept {
+		delete(doc.Contents, f)
+		delete(doc.ManagedFiles, f)
+	}
+}
+
+func (doc *sidecarDoc) endKeeping(file string) {
+	doc.Kept = slices.DeleteFunc(doc.Kept, func(f string) bool { return f == file })
 }
 
 // readDoc returns an empty doc if the file does not exist; returns an error
@@ -431,6 +450,7 @@ func TrackCreatedFile(projectRoot, relPath string) error {
 		}
 	}
 
+	doc.endKeeping(relPath)
 	doc.CreatedFiles = append(doc.CreatedFiles, relPath)
 	sort.Strings(doc.CreatedFiles)
 
