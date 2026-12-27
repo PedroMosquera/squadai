@@ -15,6 +15,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/marker"
+	"github.com/PedroMosquera/squadai/internal/planner"
 	"github.com/PedroMosquera/squadai/internal/planner/budget"
 )
 
@@ -146,7 +147,7 @@ func (f setupForm) outdatedParts(fit *budget.FitResult, base *domain.MergedConfi
 	}
 	var parts []domain.PlannedAction
 	for _, a := range f.actions {
-		if leftOut[a.Component] && a.Action != domain.ActionSkip && !a.Stays() {
+		if leftOut[a.Component] && a.Action != domain.ActionSkip && !a.Stays() && planner.MayHold(projectDir, a) {
 			parts = append(parts, a)
 		}
 	}

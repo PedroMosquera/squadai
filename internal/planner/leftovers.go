@@ -399,6 +399,23 @@ func (l *leftovers) unwantedSections(path string) ([]string, error) {
 	return out, nil
 }
 
+// MayHold reports whether the file of a can have something from its component
+// already. It is quick, and says yes when it takes a plan to know.
+func MayHold(projectDir string, a domain.PlannedAction) bool {
+	if a.Action == domain.ActionCreate {
+		return false
+	}
+	if !domain.IsSharedInstructionsFile(projectDir, a.TargetPath) {
+		return true
+	}
+	data, err := fileutil.ReadTarget(projectDir, a.TargetPath)
+	return err != nil || slices.ContainsFunc(marker.SectionIDs(string(data)), func(id string) bool {
+		base, _, _ := strings.Cut(id, ":")
+		component, known := sectionComponents[base]
+		return !known || component == a.Component
+	})
+}
+
 func (l *leftovers) action(owner domain.AgentID, path, why string, removal cleanup.Removal) *domain.PlannedAction {
 	a := &domain.PlannedAction{
 		ID:         fmt.Sprintf("%s-stale-cleanup-%s", domain.BlockActionPrefix(owner), sanitizePath(path)),
