@@ -44,6 +44,7 @@ type keptServer struct {
 	whole  bool     // all of it is the user's
 	left   bool     // the setup dropped it, and SquadAI cannot take it out
 	gone   bool     // the setup dropped it, and SquadAI takes it out
+	stays  bool     // the setup dropped it, and nothing proves that it is SquadAI's
 }
 
 func (m serverMerge) changed() bool { return !reflect.DeepEqual(m.before, m.doc) }
@@ -221,7 +222,10 @@ func (i *Installer) mergeServers(agent domain.AgentID, path, projectDir string, 
 	}
 	for _, name := range prunable {
 		have, isMap := current[name].(map[string]any)
-		if record, known := fields[name]; !known || !isMap || record.Started(have) {
+		record, known := fields[name]
+		if !known && isMap && !managed.StartsAsSetUp(projectDir, name, have) {
+			m.dropped = append(m.dropped, keptServer{name: name, stays: true})
+		} else if !known || !isMap || record.Started(have) {
 			delete(servers, name)
 			if went := cfg.added(have, record); len(went) > 0 {
 				m.dropped = append(m.dropped, keptServer{name: name, fields: went, gone: true})
@@ -380,6 +384,8 @@ func (i *Installer) planServers(adapter domain.Adapter, targetPath, projectDir, 
 		note := leftOutNote
 		if d.gone {
 			note = wentNote
+		} else if d.stays {
+			note = staysNote
 		}
 		i.leave(targetPath, note(d.name, targetPath, d.fields))
 	}

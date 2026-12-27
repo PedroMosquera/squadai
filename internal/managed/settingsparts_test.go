@@ -281,27 +281,39 @@ func TestMergeSettings_NeverDropsADenyOnAGuess(t *testing.T) {
 func TestInspectStale_OlderRecords(t *testing.T) {
 	RegisterLegacyOwnership("test-rules", "test-marker", func(any) [][]string { return [][]string{{"ours"}} })
 	t.Cleanup(func() { delete(legacyOwned, "test-rules") })
-	for name, tc := range map[string]struct{ record, file, left string }{
+	for name, tc := range map[string]struct{ record, file, left, setup string }{
 		"deny and ask of a whole key": {
 			`{"managed_keys":["permissions"]}`,
-			`{"permissions":{"allow":["a"],"deny":["d"],"ask":["q"]}}`, `{"permissions":{"ask":["q"],"deny":["d"]}}`,
+			`{"permissions":{"allow":["a","mine"],"deny":["d"],"ask":["q"]}}`, `{"permissions":{"allow":["mine"],"ask":["q"],"deny":["d"]}}`,
+			`{"permissions":{"allow":["a"],"deny":["d"],"ask":["q"]}}`,
+		},
+		"whole key without a setup": {
+			`{"managed_keys":["permissions","theme"]}`,
+			`{"permissions":{"allow":["a"]},"theme":"x"}`, `{"permissions":{"allow":["a"]},"theme":"x"}`, ``,
 		},
 		"rule that the user made stricter": {
 			`{"managed_keys":["permission"],"managed_paths":{"permission":[["bash","a*"],["bash","b*"],["read","c"]]}}`,
-			`{"permission":{"bash":{"a*":"deny","b*":"ask"},"read":{"c":"deny"}}}`, `{"permission":{"bash":{"a*":"deny"}}}`,
+			`{"permission":{"bash":{"a*":"deny","b*":"ask"},"read":{"c":"deny"}}}`, `{"permission":{"bash":{"a*":"deny"}}}`, ``,
 		},
 		"OpenCode's rules of a whole key": {
 			`{"managed_keys":["permission"]}`,
 			`{"permission":{"edit":"deny","webfetch":"allow","bash":{"x*":"ask","y*":"allow"}}}`, `{"permission":{"bash":{"x*":"ask"},"edit":"deny"}}`,
+			`{"permission":{"edit":"deny","webfetch":"allow","bash":{"x*":"ask","y*":"allow"}}}`,
 		},
 		"key that a version took off its list": {
 			`{"managed_keys":["test-marker"]}`,
-			`{"test-marker":1,"test-rules":{"mine":1,"ours":1}}`, `{"test-rules":{"mine":1}}`,
+			`{"test-marker":1,"test-rules":{"mine":1,"ours":1}}`, `{"test-rules":{"mine":1}}`, ``,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			project := t.TempDir()
 			writeRecord(t, project, tc.record)
+			if tc.setup != "" {
+				setup := `{"adapters":{"any":{"settings":` + tc.setup + `}}}`
+				if err := os.WriteFile(filepath.Join(project, ".squadai", "project.json"), []byte(setup), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
 			path := filepath.Join(project, "s.json")
 			if err := os.WriteFile(path, []byte(tc.file), 0o644); err != nil {
 				t.Fatal(err)

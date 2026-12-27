@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/PedroMosquera/squadai/internal/codexconfig"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
@@ -31,6 +32,9 @@ type StaleContent struct {
 	// safely, so they cannot be taken out. Problem says more about a TOML file.
 	Unreadable bool
 	Problem    error
+	// Left names what is on record in a JSON file and stays, because nothing
+	// proves that SquadAI wrote it.
+	Left []string
 }
 
 // Deletable reports whether the whole file may be removed. Creation alone is
@@ -91,11 +95,11 @@ func inspectStale(projectRoot, path string, only, keep []string) (stale StaleCon
 			entry.ManagedKeys = slices.DeleteFunc(slices.Clone(entry.ManagedKeys), func(k string) bool { return !slices.Contains(only, k) })
 			entry.Settings = nil // the settings component still uses those
 		}
-		stale.Stripped, stale.Found, stale.OnlySquadAI = stripOwnedJSON(data, entry)
+		stale.Stripped, stale.Found, stale.OnlySquadAI, stale.Left = stripOwnedJSON(projectRoot, data, entry)
 		obj, err := fileutil.DecodeJSONObject(data)
 		if err != nil {
 			stale.Unreadable = len(entry.ManagedKeys) > 0 && (stale.Found || obj == nil)
-			stale.Stripped, stale.Found, stale.OnlySquadAI = data, false, false
+			stale.Stripped, stale.Found, stale.OnlySquadAI, stale.Left = data, false, false, nil
 		}
 		if stale.Created && len(only) == 0 && err == nil && len(obj) == 0 {
 			stale.Found, stale.OnlySquadAI = true, true
@@ -169,14 +173,17 @@ func RegisterLegacyOwnership(key, marker string, owned func(current any) [][]str
 	legacyOwned[key] = legacyRule{marker: marker, owned: owned}
 }
 
-// stripOwnedJSON removes SquadAI's content from a JSON object: what recorded
-// returns for a key, or the whole key when it is on record alone. This is the single place that interprets the sidecar for removal.
+// stripOwnedJSON removes SquadAI's content from a JSON object: of what recorded
+// returns for a key, or of the whole key when it is on record alone, the parts that
+// are proven to be SquadAI's. left names the others. This is the single place that
+// interprets the sidecar for removal.
 // Output matches MergeAndWriteJSON's format and keeps the key order of data.
-func stripOwnedJSON(data []byte, entry managedFileEntry) (out []byte, found, empty bool) {
+func stripOwnedJSON(projectRoot string, data []byte, entry managedFileEntry) (out []byte, found, empty bool, left []string) {
 	obj, _ := fileutil.DecodeJSONObject(data)
 	if obj == nil {
-		return data, false, false
+		return data, false, false, nil
 	}
+	setup := sync.OnceValue(func() projectSetup { return setupOf(projectRoot) })
 	keys := slices.Clone(entry.ManagedKeys)
 	for key, rule := range legacyOwned {
 		if slices.Contains(keys, rule.marker) && !slices.Contains(keys, key) {
@@ -191,13 +198,18 @@ func stripOwnedJSON(data []byte, entry managedFileEntry) (out []byte, found, emp
 		paths, narrowed := entry.recorded(key, val)
 		record, byPart := entry.Settings[key]
 		if !narrowed && !byPart {
-			delete(obj, key)
-			if left := notCertain(key, val); len(left) > 0 {
-				obj[key] = left
+			rest, names := withoutProven(setup(), key, val)
+			left = append(left, names...)
+			if !same(rest, val) {
+				found = true
+				if obj[key] = rest; rest == nil {
+					delete(obj, key)
+				}
 			}
-			found = true
 			continue
 		}
+		paths, names := entry.proven(setup, key, val, paths)
+		left = append(left, names...)
 		if rest := without(key, val, record.Wrote); !same(rest, val) {
 			found = true
 			if obj[key] = rest; rest == nil {
@@ -215,13 +227,13 @@ func stripOwnedJSON(data []byte, entry managedFileEntry) (out []byte, found, emp
 		}
 	}
 	if !found {
-		return data, false, false
+		return data, false, false, left
 	}
 	out, err := fileutil.ReadKeyOrder(data).Marshal(obj)
 	if err != nil {
-		return data, false, false
+		return data, false, false, nil
 	}
-	return out, true, len(obj) == 0
+	return out, true, len(obj) == 0, left
 }
 
 // removePath deletes the object child or string array element that path

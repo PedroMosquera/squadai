@@ -30,6 +30,10 @@ const (
 
 var claudeOwnedKeys = []string{keyEnabledPlugins, keyMarketplaces}
 
+func init() {
+	managed.RegisterEntryShape(keyMarketplaces, func(entry map[string]any) bool { return len(entry) == 1 && entry["source"] != nil })
+}
+
 // AddedClaudePlugins returns the plugins Apply newly enabled in the project's
 // Claude settings, sorted.
 func (i *Installer) AddedClaudePlugins() []string {

@@ -485,6 +485,10 @@ func TestOwnership_NamesTheSettingsThatGoWithTheServer(t *testing.T) {
 						delete(entry.(map[string]any), "entry_fields")
 					}
 					writeTestJSON(t, record, doc)
+					off := db["db"]
+					off.Enabled = false
+					setup := map[string]any{"mcp": map[string]any{"db": off}}
+					writeTestJSON(t, filepath.Join(project, ".squadai", "project.json"), setup)
 				}
 				installer := New(map[string]domain.MCPServerDef{"own": db["own"]})
 				planAndApply(t, installer, adapter, project)
@@ -498,6 +502,36 @@ func TestOwnership_NamesTheSettingsThatGoWithTheServer(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestOwnership_AServerThatOnlyAnOldRecordNamesStaysAndIsNamed(t *testing.T) {
+	servers := map[string]domain.MCPServerDef{
+		"db":  {Type: "local", Command: []string{"npx", "db"}, Environment: map[string]string{"MODE": "a"}, Enabled: true},
+		"own": {Type: "local", Command: []string{"npx", "own"}, Enabled: true},
+	}
+	for _, adapter := range ownershipAdapters() {
+		t.Run(string(adapter.ID()), func(t *testing.T) {
+			project := t.TempDir()
+			path, rootKey := mcpTarget(adapter, project), adapter.MCPRootKey()
+			planAndApply(t, New(servers), adapter, project)
+			before := string(rawServer(t, path, rootKey, "db"))
+			record := filepath.Join(project, ".squadai", "managed.json")
+			doc := readTestJSON(t, record)
+			for _, entry := range doc["managed_files"].(map[string]any) {
+				delete(entry.(map[string]any), "entry_fields")
+			}
+			writeTestJSON(t, record, doc)
+
+			installer := New(map[string]domain.MCPServerDef{"own": servers["own"]})
+			planAndApply(t, installer, adapter, project)
+			if after := string(rawServer(t, path, rootKey, "db")); after != before {
+				t.Errorf("the server is %s, was %s", after, before)
+			}
+			if said := strings.Join(installer.Notes(), "\n"); !strings.Contains(said, "does not use the db server now, but it stays in "+path) {
+				t.Errorf("the notes say %q", said)
+			}
+		})
 	}
 }
 

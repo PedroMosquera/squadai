@@ -51,11 +51,13 @@ const (
 )
 
 // Removal is the outcome for one file. Content is what is left without
-// SquadAI's content, Why explains Keep and Unsure.
+// SquadAI's content, Why explains Keep and Unsure. Left names what is on record
+// and stays, because nothing proves that SquadAI wrote it.
 type Removal struct {
 	Kind    Kind
 	Content []byte
 	Why     string
+	Left    []string
 }
 
 // Inspect works out what taking SquadAI's content out of the file at path
@@ -120,12 +122,14 @@ func inspectData(projectDir, path string, data []byte, all bool, parts []string)
 		}
 	}
 	switch {
+	case !found && len(stale.Left) > 0:
+		return Removal{Kind: Keep, Why: NoRecord}, nil
 	case !found:
 		return Removal{}, nil
 	case empty && stale.Created:
 		return Removal{Kind: Delete, Content: content}, nil
 	}
-	return Removal{Kind: Strip, Content: content}, nil
+	return Removal{Kind: Strip, Content: content, Left: stale.Left}, nil
 }
 
 // stripHooks also takes out SquadAI's hooks, which are not on record: their

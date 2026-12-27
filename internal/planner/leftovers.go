@@ -419,6 +419,9 @@ func (l *leftovers) action(owner domain.AgentID, path, why string, removal clean
 	case cleanup.Strip:
 		a.Action = domain.ActionUpdate
 		a.Description = fmt.Sprintf("strip squadai content from %s: %s (file kept)", path, why)
+		if len(removal.Left) > 0 {
+			a.Description += domain.OneLine(fmt.Sprintf(", but %s stays: %s", strings.Join(removal.Left, ", "), cleanup.NoRecord))
+		}
 	case cleanup.Keep:
 		a.Action = domain.ActionSkip
 		a.Mode = domain.ModeKeptForUser

@@ -344,7 +344,7 @@ func TestStaleCleanup_DisabledClaude_KeepsUserMCPServers(t *testing.T) {
 	cl := claude.New()
 	mcpPath := cl.MCPConfigPath(project)
 
-	writeFile(t, mcpPath, `{"mcpServers": {"context7": {"command": "npx"}, "mine": {"command": "my-server"}}}`)
+	writeFile(t, mcpPath, `{"mcpServers": {"context7": {"command": "npx", "args": ["-y", "@upstash/context7-mcp@1.0.0"]}, "mine": {"command": "my-server"}}}`)
 	if err := managed.WriteManagedEntries(project, ".mcp.json", "mcpServers", []string{"context7"}); err != nil {
 		t.Fatal(err)
 	}

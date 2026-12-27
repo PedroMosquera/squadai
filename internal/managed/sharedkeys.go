@@ -68,19 +68,6 @@ func (entry managedFileEntry) ruleBelow(p part) string {
 	return ownRules[path[0]]
 }
 
-// notCertain returns what stays of a key claimed as a whole: its deny and ask
-// rules, which can be the user's.
-func notCertain(key string, value any) map[string]any {
-	doc := make(map[string]any)
-	for _, p := range partsOf(key, value) {
-		if p.protects() {
-			p.set(doc, nil)
-		}
-	}
-	left, _ := doc[key].(map[string]any)
-	return left
-}
-
 func union(a, b []string) []string {
 	return slices.Compact(slices.Sorted(slices.Values(slices.Concat(a, b))))
 }

@@ -517,6 +517,7 @@ type removal struct {
 	instructions bool
 	userFields   []string
 	left         string // of removalStrip: what may be SquadAI's too
+	unproven     string // of removalStrip: what is on record without its value
 }
 
 var untouchedFile = removal{kind: removalKeep, why: "no SquadAI content found, left as is"}
@@ -617,6 +618,9 @@ func summarize(removals []removal) (result removeResult, stay []string) {
 				result.Kept = append(result.Kept, r.path)
 				stay = append(stay, r.path+" ("+r.left+": as the setup wants it, but .squadai/managed.json does not say who wrote it)")
 			}
+			if r.unproven != "" {
+				stay = append(stay, r.path+" ("+r.unproven+": "+cleanup.NoRecord+")")
+			}
 		case removalDelete:
 			result.Deleted = append(result.Deleted, r.path)
 		case removalChanged:
@@ -654,7 +658,7 @@ func planRemoval(projectDir, path string, squadAIs bool, whyKeep func(path strin
 		return removal{kind: removalChanged, link: link}, nil
 	}
 	whole := cleanup.WholeFileComponent(projectDir, path)
-	r := removal{kind: removalDelete, content: found.Content, perm: info.Mode().Perm(), why: found.Why}
+	r := removal{kind: removalDelete, content: found.Content, perm: info.Mode().Perm(), why: found.Why, unproven: strings.Join(found.Left, ", ")}
 	switch {
 	case found.Kind == cleanup.Keep:
 		r.kind = removalChanged
