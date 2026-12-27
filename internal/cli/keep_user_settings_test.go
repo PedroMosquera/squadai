@@ -427,37 +427,58 @@ func TestPermissions_ADeclaredRuleThatLostItsEffectGetsItBack(t *testing.T) {
 	}
 }
 
-func TestPermissions_ADeclaredRuleOfAnAgentCountsInAFileThatAnOlderVersionSorted(t *testing.T) {
-	for _, want := range []string{"deny", "ask"} {
-		t.Run(want, func(t *testing.T) {
+func TestPermissions_ADeclaredRuleCountsInAFileThatAnOlderVersionSorted(t *testing.T) {
+	agent := []string{"agent", "build", "permission"}
+	for name, c := range map[string]struct {
+		at          []string
+		want        string
+		also, users map[string]any
+	}{
+		"deny of an agent":                    {agent, "deny", nil, nil},
+		"ask of an agent":                     {agent, "ask", nil, nil},
+		"ask of an agent, and another deny":   {agent, "ask", map[string]any{"curl *": "deny"}, nil},
+		"ask, and another deny":               {[]string{"permission"}, "ask", map[string]any{"curl *": "deny"}, nil},
+		"ask, and another deny of the user":   {[]string{"permission"}, "ask", nil, map[string]any{"aws *": "deny"}},
+		"ask, and a deny on both sides of it": {[]string{"permission"}, "ask", map[string]any{"curl *": "deny"}, map[string]any{"zip *": "deny"}},
+	} {
+		t.Run(name, func(t *testing.T) {
 			project := setUpTDD(t)
+			rules := map[string]any{"npm publish*": "allow", "npm publish --tag*": c.want}
+			maps.Copy(rules, c.also)
 			editProjectConfig(t, project, func(cfg map[string]any) {
 				object(cfg, "components")["settings"] = map[string]any{"enabled": true}
-				object(cfg, "adapters", "opencode")["settings"] = map[string]any{"agent": map[string]any{"build": map[string]any{
-					"permission": map[string]any{"bash": map[string]any{"git push*": "allow", "git push --force*": want}},
-				}}}
+				settings := map[string]any{}
+				object(settings, c.at...)["bash"] = rules
+				object(cfg, "adapters", "opencode")["settings"] = settings
 			})
 			mustRun(t, runApply, "--no-review")
 			file := filepath.Join(project, "opencode.json")
-			sorted, err := json.MarshalIndent(jsonObject(t, file), "", "  ")
+			doc := jsonObject(t, file)
+			maps.Copy(object(doc, append(slices.Clone(c.at), "bash")...), c.users)
+			sorted, err := json.MarshalIndent(doc, "", "  ")
 			if err != nil {
 				t.Fatal(err)
 			}
 			writeUserFile(t, file, string(sorted))
 			asRecordedBy0_11(t, project, "opencode.json")
-			order := func() []string {
-				return fileutil.ReadKeyOrder([]byte(readFile(t, file))).Child("agent").Child("build").Child("permission").Child("bash").Keys()
+			counts := func() bool {
+				at := fileutil.ReadKeyOrder([]byte(readFile(t, file)))
+				for _, key := range c.at {
+					at = at.Child(key)
+				}
+				keys := at.Child("bash").Keys()
+				return slices.Index(keys, "npm publish*") < slices.Index(keys, "npm publish --tag*")
 			}
-			if got := order(); !slices.Equal(got, []string{"git push --force*", "git push*"}) {
-				t.Fatalf("precondition: %v", got)
+			if counts() {
+				t.Fatal("precondition: an older version sorts the narrow rule ahead of the wide one")
 			}
 			if _, err := runVerifyOutput("--ci"); err == nil {
 				t.Error("verify --ci passes while the rule has no effect")
 			}
 			for range 2 {
 				mustRun(t, runApply, "--no-review")
-				if got := order(); !slices.Equal(got, []string{"git push*", "git push --force*"}) {
-					t.Errorf("the rule still has no effect: %v", got)
+				if !counts() {
+					t.Errorf("the rule still has no effect:\n%s", readFile(t, file))
 				}
 				passesEveryVerify(t)
 			}
@@ -466,21 +487,28 @@ func TestPermissions_ADeclaredRuleOfAnAgentCountsInAFileThatAnOlderVersionSorted
 }
 
 func TestPermissions_DeclaredRulesOfAToolGoBehindAWeakerRuleForAllTools(t *testing.T) {
+	deny := map[string]any{"npm publish*": "deny"}
 	for name, c := range map[string]struct {
-		all  any
-		last string
+		declared, users map[string]any
+		all             any
+		last            string
 	}{
-		"allow":               {"allow", "bash"},
-		"allow, as a section": {map[string]any{"*": "allow"}, "bash"},
-		"a deny in it":        {map[string]any{"*": "allow", "*prod*": "deny"}, "*"},
-		"just as strict":      {"deny", "*"},
+		"allow":                               {deny, nil, "allow", "bash"},
+		"allow, as a section":                 {deny, nil, map[string]any{"*": "allow"}, "bash"},
+		"a deny in it":                        {deny, nil, map[string]any{"*": "allow", "*prod*": "deny"}, "*"},
+		"just as strict":                      {deny, nil, "deny", "*"},
+		"ask":                                 {deny, nil, "ask", "bash"},
+		"ask, and a declared allow":           {map[string]any{"npm publish*": "deny", "go test*": "allow"}, nil, "ask", "*"},
+		"ask, and an allow of the user":       {deny, map[string]any{"npm test*": "allow"}, "ask", "*"},
+		"ask in a section, and another allow": {deny, map[string]any{"npm test*": "allow"}, map[string]any{"*": "ask"}, "*"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			project := setUpTDD(t)
-			declareForOpenCode(t, project, map[string]any{"bash": map[string]any{"npm publish*": "deny"}})
+			declareForOpenCode(t, project, map[string]any{"bash": c.declared})
 			mustRun(t, runApply, "--no-review")
 			file := filepath.Join(project, "opencode.json")
 			order, doc := fileutil.ReadKeyOrder([]byte(readFile(t, file))), jsonObject(t, file)
+			maps.Copy(object(doc, "permission", "bash"), c.users)
 			object(doc, "permission")["*"] = c.all
 			sections := order.Child("permission")
 			sections.Insert(len(sections.Keys()), "*")
@@ -498,7 +526,7 @@ func TestPermissions_DeclaredRulesOfAToolGoBehindAWeakerRuleForAllTools(t *testi
 				}
 				keys := slices.DeleteFunc(fileutil.ReadKeyOrder([]byte(body)).Child("permission").Keys(), func(key string) bool { return key != "*" && key != "bash" })
 				if keys[len(keys)-1] != c.last || body != first {
-					t.Errorf("after apply %d the last of %v should be %s:\n%s", n+1, keys, c.last, body)
+					t.Errorf("apply %d: order %v, want %s last and nothing changed by the second one\n%s", n+1, keys, c.last, body)
 				}
 			}
 			passesEveryVerify(t)

@@ -338,11 +338,7 @@ func (m *merge) keepWhatWouldLose(agent domain.AgentID, projectDir, path string,
 		for _, name := range set {
 			before, next = before.Child(name), next.Child(name)
 		}
-		var own []any
-		for _, rules := range []any{m.parts.Wrote(key), m.parts.Shared(key), treeOf(m.parts.Others[key])} {
-			own = append(own, valueAt(map[string]any{key: rules}, set))
-		}
-		if permissions.Lifts(valueAt(m.existing, set), before, valueAt(m.doc, set), next, own) {
+		if permissions.Lifts(valueAt(m.existing, set), before, valueAt(m.doc, set), next, m.onRecord(set)) {
 			m.parts.Refuse(key, m.doc[key])
 			m.doc[key] = m.existing[key]
 			if key == "permission" {
@@ -351,6 +347,16 @@ func (m *merge) keepWhatWouldLose(agent domain.AgentID, projectDir, path string,
 		}
 	}
 	return nil
+}
+
+// onRecord returns what the record says about the rule set at path set: what the
+// settings wrote, what they found there and what other components wrote.
+func (m merge) onRecord(set []string) []any {
+	var out []any
+	for _, rules := range []any{m.parts.Wrote(set[0]), m.parts.Shared(set[0]), treeOf(m.parts.Others[set[0]])} {
+		out = append(out, valueAt(map[string]any{set[0]: rules}, set))
+	}
+	return out
 }
 
 // render returns doc, one of m, as the content of the file at path.
@@ -372,13 +378,28 @@ func (m merge) order(agent domain.AgentID, projectDir, path string, doc map[stri
 		*order.Child("permission") = *m.rules
 	}
 	if agent == domain.AgentOpenCode {
-		for _, path := range managed.RuleSets(doc) {
+		for _, set := range managed.RuleSets(doc) {
 			at := order
-			for _, name := range path {
+			for _, name := range set {
 				at = at.Child(name)
 			}
-			of := func(values any) any { return valueAt(map[string]any{path[0]: values}, path) }
-			placeRules(at, valueAt(doc, path), of(m.parts.Wrote(path[0])), withSame(of(m.parts.Shared(path[0])), of(m.want[path[0]]), valueAt(doc, path)), of(treeOf(m.parts.Others[path[0]])))
+			rules, record := valueAt(doc, set), m.onRecord(set)
+			own, shared, overlay := record[0], withSame(record[1], valueAt(m.want, set), valueAt(doc, set)), record[2]
+			stays := at.Clone()
+			placeRules(stays, rules, own, shared, overlay)
+			for _, path := range withoutEffect(at, rules, own, shared) {
+				moved := at.Clone()
+				from := moved
+				for _, name := range path[:len(path)-1] {
+					from = from.Child(name)
+				}
+				from.Remove(path[len(path)-1])
+				placed := moved.Clone()
+				if placeRules(placed, rules, own, shared, overlay); !permissions.Lifts(rules, stays, rules, placed, record) {
+					*at = *moved
+				}
+			}
+			placeRules(at, rules, own, shared, overlay)
 		}
 	}
 	return order, nil
@@ -411,27 +432,39 @@ func (m merge) movesRules(agent domain.AgentID, projectDir, path string) (bool, 
 	return false, nil
 }
 
-// placeRules gives the rules that order lacks a place. OpenCode applies the last
-// one that matches: a rule of the setup goes after those it asks for that sort
-// before it, the general ones, and after each that it restricts, but ahead of a
-// deny that is not its own and that it is weaker than, of a stricter rule that
-// only the user has, and of each stricter one of the setup that sorts after it or
-// that it would cover. One that already has a place gets another when a weaker
-// rule behind it takes all its effect, as in a file that an older version sorted.
-func placeRules(order *fileutil.KeyOrder, rules, own, shared, overlay any) {
+// withoutEffect returns the paths of the setup's rules behind which a weaker one
+// matches all that they match, as in a file that an older version sorted.
+func withoutEffect(order *fileutil.KeyOrder, rules, own, shared any) [][]string {
 	all, _ := rules.(map[string]any)
 	mine, _ := own.(map[string]any)
 	both, _ := shared.(map[string]any)
-	asks, _ := overlay.(map[string]any)
+	var out [][]string
 	keys := order.Keys()
 	for i, name := range keys {
 		asked := max(managed.RuleStrength(mine[name]), managed.RuleStrength(both[name]))
 		if slices.ContainsFunc(keys[i+1:], func(later string) bool {
 			return all[later] != nil && permissions.Covers(later, name) && managed.RuleStrength(all[later]) < asked
 		}) {
-			order.Remove(name)
+			out = append(out, []string{name})
+		}
+		for _, path := range withoutEffect(order.Child(name), all[name], mine[name], both[name]) {
+			out = append(out, append([]string{name}, path...))
 		}
 	}
+	return out
+}
+
+// placeRules gives the rules that order lacks a place. OpenCode applies the last
+// one that matches: a rule of the setup goes after those it asks for that sort
+// before it, the general ones, and after each that it restricts, but ahead of a
+// deny that is not its own and that it is weaker than, of a stricter rule that
+// only the user has, and of each stricter one of the setup that sorts after it or
+// that it would cover.
+func placeRules(order *fileutil.KeyOrder, rules, own, shared, overlay any) {
+	all, _ := rules.(map[string]any)
+	mine, _ := own.(map[string]any)
+	both, _ := shared.(map[string]any)
+	asks, _ := overlay.(map[string]any)
 	for _, name := range slices.Sorted(maps.Keys(all)) {
 		if keys := order.Keys(); !slices.Contains(keys, name) {
 			at, strength := 0, managed.RuleStrength(all[name])
@@ -451,7 +484,7 @@ func placeRules(order *fileutil.KeyOrder, rules, own, shared, overlay any) {
 			_, isRule := all[name].(string)
 			theirs := slices.IndexFunc(keys, func(key string) bool {
 				usersOnly := mine[key] == nil && both[key] == nil && asks[key] == nil
-				return mine[key] == nil && all[key] == "deny" || permissions.Weakens(name, all[name], key, all[key], mine[key]) ||
+				return mine[key] == nil && all[key] == "deny" && permissions.Overlap(key, name) || permissions.Weakens(name, all[name], key, all[key], mine[key]) ||
 					isRule && usersOnly && managed.RuleStrength(all[key]) > strength && permissions.Overlap(key, name)
 			})
 			if theirs >= 0 && all[name] != "deny" {

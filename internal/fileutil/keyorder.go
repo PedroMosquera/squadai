@@ -94,6 +94,15 @@ func (o *KeyOrder) Child(key string) *KeyOrder {
 	return o.children[key]
 }
 
+// Clone returns a copy of o that shares nothing with it.
+func (o *KeyOrder) Clone() *KeyOrder {
+	out := &KeyOrder{keys: slices.Clone(o.keys), mark: o.mark}
+	for key, child := range o.children {
+		*out.Child(key) = *child.Clone()
+	}
+	return out
+}
+
 // Insert places keys ahead of the one at index i, or last when i is the number of keys.
 func (o *KeyOrder) Insert(i int, keys ...string) {
 	o.keys = slices.Insert(o.keys, i, keys...)
