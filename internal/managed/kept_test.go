@@ -54,8 +54,9 @@ func TestKeepFiles_C_1_WinsOverEverythingElseOnRecord(t *testing.T) {
 	recorded(t, other, "a newer text")
 
 	for name, sides := range map[string][2]string{
-		"kept by us":   {sidecar(t, kept), sidecar(t, other)},
-		"kept by them": {sidecar(t, other), sidecar(t, kept)},
+		"kept by us":                               {sidecar(t, kept), sidecar(t, other)},
+		"kept by them":                             {sidecar(t, other), sidecar(t, kept)},
+		"kept by us, only they know who made it":   {`{"kept": {"` + role + `": false}}` + "\n", sidecar(t, other)},
 		"kept by both, only they know who made it": {`{"kept": {"` + role + `": false}}` + "\n", sidecar(t, kept)},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -92,5 +93,33 @@ func TestKeepFiles_C_2_EndsWhenSquadAIWritesTheFileAgain(t *testing.T) {
 	want := ContentRecord{Created: true, Known: true, Same: true}
 	if got, err := CompareContent(project, role, []byte("a newer text")); err != nil || got != want {
 		t.Errorf("on record as %+v (%v), want %+v", got, err, want)
+	}
+}
+
+func TestKeepFiles_C_2_EndsWhenSquadAICreatesTheFileAgain(t *testing.T) {
+	project := t.TempDir()
+	recorded(t, project, "SquadAI's text")
+	if err := KeepFiles(project, []string{role}); err != nil {
+		t.Fatal(err)
+	}
+	if err := TrackCreatedFile(project, role); err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := ListKept(project); err != nil || len(kept) != 0 {
+		t.Errorf("kept = %v (%v), want none", kept, err)
+	}
+}
+
+func TestListKept_LeavesOutWhatIsOutsideTheProject(t *testing.T) {
+	project := t.TempDir()
+	if err := KeepFiles(project, []string{role}); err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Replace(sidecar(t, project), role, "../"+role, 1)
+	if err := os.WriteFile(SidecarPath(project), []byte(text), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := ListKept(project); err != nil || len(kept) != 0 {
+		t.Errorf("kept = %v (%v), want none", kept, err)
 	}
 }

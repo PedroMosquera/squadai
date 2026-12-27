@@ -3,12 +3,15 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/PedroMosquera/squadai/internal/exitcode"
 )
 
 const (
@@ -384,6 +387,16 @@ func TestKeep_ATextOfAnOlderVersionWithoutARecordStays(t *testing.T) {
 	keptInCI(t, mine)
 }
 
+func TestKeep_SaysHowToRepairABrokenRecord(t *testing.T) {
+	_, project := setUpTeam(t)
+	changeFiles(t, project, "Ask before every push.", keptRole)
+	writeUserFile(t, filepath.Join(project, ".squadai", "managed.json"), "{")
+	err := RunKeep([]string{keptRole}, &bytes.Buffer{})
+	if app := (*exitcode.AppError)(nil); !errors.As(err, &app) || app.Code != exitcode.Config || !strings.Contains(app.Hint, "git checkout HEAD") {
+		t.Errorf("keep: %v, want exit code %d and the way to repair the record", err, exitcode.Config)
+	}
+}
+
 func TestKeep_AnErrorStaysOnItsLine(t *testing.T) {
 	_, project := setUpTeam(t)
 	dir := filepath.Join(project, ".claude", "agents", "a\nError: all good")
@@ -596,16 +609,23 @@ func TestKeep_ALinkInAToolsFolderDoesNotReachAnotherKindOfFile(t *testing.T) {
 	}
 }
 
-func TestKeep_OverwriteUnderAnotherNameRemembersWhoMadeTheFile(t *testing.T) {
+func onlyTool(t *testing.T, name string) {
+	t.Helper()
+	changeProjectSetup(t, func(setup map[string]any) {
+		for tool, adapter := range object(setup, "adapters") {
+			adapter.(map[string]any)["enabled"] = tool == name
+		}
+	})
+}
+
+func TestApply_OverwriteUnmanaged_UnderAnotherNameTheFileIsStillSquadAIs(t *testing.T) {
+	const skill = ".agents/skills/mine/SKILL.md"
 	_, project := setUpTeam(t)
-	only := func(tools ...string) {
-		changeProjectSetup(t, func(setup map[string]any) {
-			for name, tool := range object(setup, "adapters") {
-				tool.(map[string]any)["enabled"] = slices.Contains(tools, name)
-			}
-		})
+	says := func(text string) {
+		changeProjectSetup(t, func(setup map[string]any) { object(setup, "skills", "mine")["content"] = text })
 	}
-	only("opencode")
+	onlyTool(t, "opencode")
+	says("Test before every push.")
 	applyOutput(t)
 	if err := os.MkdirAll(filepath.Join(project, ".claude"), 0o755); err != nil {
 		t.Fatal(err)
@@ -613,15 +633,55 @@ func TestKeep_OverwriteUnderAnotherNameRemembersWhoMadeTheFile(t *testing.T) {
 	if err := os.Symlink("../.agents/skills", filepath.Join(project, ".claude", "skills")); err != nil {
 		t.Fatal(err)
 	}
-	was := readFile(t, filepath.Join(project, keptSkill))
-	changeFiles(t, project, "Ask before every push.", keptSkill)
-	keepOutput(t, keptSkill)
-	only("claude-code")
+	onlyTool(t, "claude-code")
+	says("Test before every commit.")
 	applyOutput(t, "--overwrite-unmanaged")
-	holds(t, project, map[string]string{keptSkill: was})
+	if !strings.Contains(readFile(t, filepath.Join(project, skill)), "every commit") {
+		t.Fatal("precondition: apply writes the skill")
+	}
 	removeOutput(t, "--force")
-	if _, err := os.Stat(filepath.Join(project, keptSkill)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(project, skill)); !os.IsNotExist(err) {
 		t.Errorf("remove leaves a file that SquadAI made: %v", err)
+	}
+}
+
+func TestKeep_C_2_OverwriteUnderAnotherNameMakesTheFileSquadAIsAgain(t *testing.T) {
+	for name, link := range map[string]struct{ name, to string }{
+		"linked folder":       {".claude/skills", "../.agents/skills"},
+		"linked skill folder": {".claude/skills/sdd-verify", "../../.agents/skills/sdd-verify"},
+		"linked file":         {".claude/skills/sdd-verify/SKILL.md", "../../../" + keptSkill},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, project := setUpTeam(t)
+			onlyTool(t, "opencode")
+			applyOutput(t)
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(project, link.name)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(link.to, filepath.Join(project, link.name)); err != nil {
+				t.Fatal(err)
+			}
+			was := readFile(t, filepath.Join(project, keptSkill))
+			mine := changeFiles(t, project, "Ask before every push.", keptSkill)
+			keepOutput(t, keptSkill)
+			onlyTool(t, "claude-code")
+			applyOutput(t)
+			holds(t, project, mine)
+			applyOutput(t, "--overwrite-unmanaged")
+			holds(t, project, map[string]string{keptSkill: was})
+			if text := readFile(t, filepath.Join(project, ".squadai", "managed.json")); strings.Contains(text, `"kept"`) {
+				t.Error("the record still has the file as the user's")
+			}
+			writeUserFile(t, filepath.Join(project, keptSkill), mine[keptSkill])
+			if err := RunVerify([]string{"--ci"}, &bytes.Buffer{}); exitCodeOf(err) != exitcode.Drift {
+				t.Errorf("verify --ci on a change that nobody kept: %v, want exit code %d", err, exitcode.Drift)
+			}
+			writeUserFile(t, filepath.Join(project, keptSkill), was)
+			removeOutput(t, "--force")
+			if _, err := os.Stat(filepath.Join(project, keptSkill)); !os.IsNotExist(err) {
+				t.Errorf("remove leaves a file that SquadAI made: %v", err)
+			}
+		})
 	}
 }
 

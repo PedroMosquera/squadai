@@ -51,10 +51,15 @@ func RunKeep(args []string, stdout io.Writer) error {
 			"Run the command in the root folder of the project, after 'squadai apply'.")
 	}
 
+	recorded, err := managed.ListRecordedFiles(projectDir)
+	if err != nil {
+		return err
+	}
+
 	var names, lines []string
 	for _, file := range files {
 		shown := domain.OneLine(filepath.ToSlash(file))
-		found, err := changedNames(projectDir, file)
+		found, err := changedNames(projectDir, file, recorded)
 		if err != nil {
 			return fmt.Errorf("%s: %s", shown, domain.OneLine(err.Error()))
 		}
@@ -83,7 +88,7 @@ func RunKeep(args []string, stdout io.Writer) error {
 // changedNames returns the names under which file has to go on record as the
 // user's, and none when it is there under each. One that SquadAI has no record of
 // goes too: an older version may have written it, and apply would update it.
-func changedNames(projectDir, file string) ([]string, error) {
+func changedNames(projectDir, file string, recorded []string) ([]string, error) {
 	path := file
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(projectDir, path)
@@ -99,10 +104,6 @@ func changedNames(projectDir, file string) ([]string, error) {
 		return nil, errors.New("there is no such file")
 	}
 	data, err := fileutil.ReadText(path)
-	if err != nil {
-		return nil, err
-	}
-	recorded, err := managed.ListRecordedFiles(projectDir)
 	if err != nil {
 		return nil, err
 	}

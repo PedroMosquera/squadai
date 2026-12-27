@@ -267,10 +267,22 @@ func Record(projectDir string, actions []domain.PlannedAction) error {
 		}
 		contents[path] = SquadAIText(component, data)
 	}
+	paths := slices.Collect(maps.Keys(contents))
+	kept, err := managed.ListKept(projectDir)
+	if err != nil {
+		return err
+	}
+	for name, created := range kept {
+		for _, path := range paths {
+			if managed.IsKept(projectDir, map[string]bool{name: created}, path) {
+				contents[filepath.Join(projectDir, name)] = contents[path]
+			}
+		}
+	}
 	if err := managed.RecordContents(projectDir, contents); err != nil {
 		return err
 	}
-	return forgetOtherNames(projectDir, slices.Collect(maps.Keys(contents)))
+	return forgetOtherNames(projectDir, paths)
 }
 
 // forgetOtherNames drops what is on record under any other name that leads to
@@ -282,10 +294,6 @@ func forgetOtherNames(projectDir string, paths []string) error {
 		return err
 	}
 	created, err := managed.ListCreatedFiles(projectDir)
-	if err != nil {
-		return err
-	}
-	kept, err := managed.ListKept(projectDir)
 	if err != nil {
 		return err
 	}
@@ -305,7 +313,7 @@ func forgetOtherNames(projectDir string, paths []string) error {
 			if !e.Same(now) {
 				continue
 			}
-			if kept[rel] || slices.Contains(created, rel) {
+			if slices.Contains(created, rel) {
 				if err := managed.TrackCreatedFile(projectDir, name); err != nil {
 					return err
 				}

@@ -637,6 +637,7 @@ Run it in the root folder after you changed the file on purpose. From then on th
 - `apply` no longer updates it, also when the setup changes, and `remove` leaves it
 - The file is listed under `kept` in `.squadai/managed.json`. Commit that file together with your change, so a reviewer sees both
 - To go back, delete the file and run `squadai apply`. `apply --overwrite-unmanaged` replaces it too
+- `squadai restore` with a backup from before your change replaces the file or deletes it, and keeps no copy of yours. Commit it first
 - Everybody who runs `apply` in the project, CI included, needs a version of SquadAI with this command. v0.11.0 does not know the list and replaces the file
 
 The command refuses a file without a change of yours and every other kind of file, and then records nothing. For MCP servers, settings and permission rules, put your change into `.squadai/project.json`. The same role of two tools is two files, so name both.
