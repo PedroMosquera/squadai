@@ -390,7 +390,7 @@ OpenCode applies the last rule that matches, so the order of the rules in `openc
 
 SquadAI also adds its own rules to `bash` and `read`. Each goes right after your last rule there that covers the same commands or paths, so it applies after a broad `"*": "allow"`, while a narrower rule of yours further down still wins. SquadAI leaves a rule out if that section already has it, if a `deny` of yours already covers it, or if it would weaken a `deny` in the file. Where rules are added, a single word such as `"bash": "ask"` becomes `"bash": {"*": "ask"}`, which means the same.
 
-OpenCode 2 calls `bash` `shell` and reads both names. OpenCode 1 reads only `bash`. If your file has a `shell` section, SquadAI adds its rules to both, so they work in either version. If you add `shell` after the first `apply`, delete the `_squadai_permissions` line (and the comma before it, if it was the last one) and run `apply` again. SquadAI does not add rules to a file that still has that line.
+OpenCode 2 calls `bash` `shell` and reads both names. OpenCode 1 reads only `bash`. If your file has a `shell` section, SquadAI adds its rules to both, so they work in either version. If you add `shell` after the first `apply`, delete the `_squadai_permissions` line (and the comma before it, if it was the last one) and run `apply` again. SquadAI does not add rules to a file that still has that line. OpenCode 2 also reads `write`, `patch` and `apply_patch` as `edit`, and `task` as `subagent`. If your team renames a tool under `permission` in `project.json` after an upgrade from v0.11.0 or older, `apply` asks first, because it cannot tell whether the rules under the old name are yours.
 
 Your order can still switch SquadAI's rules off, or the other way round:
 

@@ -240,7 +240,8 @@ func (m *SettingsMerge) merge(key string, want, have any, entry managedFileEntry
 			continue
 		}
 		next.Mixed = true
-		if oldClaim && !asked[p.id] && !p.protects() {
+		tooWeak := slices.ContainsFunc(wanted, p.loosens)
+		if oldClaim && !asked[p.id] && (tooWeak || !p.protects()) {
 			m.Unsure = append(m.Unsure, p.label())
 		}
 	}

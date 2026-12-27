@@ -131,6 +131,13 @@ func (p part) protects() bool {
 	return p.kind == element && len(p.path) == 2 && (p.path[1] == "deny" || p.path[1] == "ask")
 }
 
+// loosens reports whether p can let through what rule, of the same set, is stricter about.
+func (p part) loosens(rule part) bool {
+	set := ruleSet(p.path)
+	return set != nil && slices.Equal(ruleSet(rule.path), set) && sameTool(p.path[len(set):], rule.path[len(set):]) &&
+		RuleStrength(p.value) < RuleStrength(rule.value)
+}
+
 // weakens reports whether p would replace current by a rule that lets more through.
 func (p part) weakens(current any) bool {
 	return ruleSet(p.path) != nil && RuleStrength(p.value) < RuleStrength(current)
