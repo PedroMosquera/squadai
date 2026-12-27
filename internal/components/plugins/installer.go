@@ -37,6 +37,7 @@ type Installer struct {
 	policy domain.ApplyPolicy
 
 	addedClaudePlugins []string
+	claudeNote         string
 }
 
 // fileMerge is a settings file before and after SquadAI's entries are merged

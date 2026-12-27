@@ -183,7 +183,7 @@ func stripOwnedJSON(projectRoot string, data []byte, entry managedFileEntry) (ou
 	if obj == nil {
 		return data, false, false, nil
 	}
-	setup := sync.OnceValue(func() projectSetup { return setupOf(projectRoot) })
+	setup := sync.OnceValue(func() ProjectSetup { return setupOf(projectRoot) })
 	keys := slices.Clone(entry.ManagedKeys)
 	for key, rule := range legacyOwned {
 		if slices.Contains(keys, rule.marker) && !slices.Contains(keys, key) {

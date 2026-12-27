@@ -614,8 +614,10 @@ func summarize(removals []removal) (result removeResult, stay []string) {
 		switch r.kind {
 		case removalStrip:
 			result.Stripped = append(result.Stripped, r.path)
-			if r.left != "" {
+			if r.left != "" || r.unproven != "" {
 				result.Kept = append(result.Kept, r.path)
+			}
+			if r.left != "" {
 				stay = append(stay, r.path+" ("+r.left+": as the setup wants it, but .squadai/managed.json does not say who wrote it)")
 			}
 			if r.unproven != "" {
@@ -736,7 +738,7 @@ func printStaying(w io.Writer, stay []string, result removeResult) {
 		fmt.Fprintf(w, "  kept:    %s\n", domain.OneLine(line))
 	}
 	if len(result.UserFields) > 0 {
-		fmt.Fprintln(w, "Note: you added something to these MCP servers of SquadAI, which goes with them. The backup keeps it.")
+		fmt.Fprintln(w, "Note: these MCP servers of SquadAI hold something that it did not write or has no record of, which goes with them. The backup keeps it.")
 		for _, path := range slices.Sorted(maps.Keys(result.UserFields)) {
 			fmt.Fprintf(w, "  %s: %s\n", domain.OneLine(path), strings.Join(result.UserFields[path], ", "))
 		}

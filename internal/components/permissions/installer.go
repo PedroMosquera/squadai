@@ -23,6 +23,12 @@ const metaKey = "_squadai_permissions"
 // metaValue is the value written to the meta key — acts as a version marker.
 const metaValue = "managed"
 
+func init() {
+	managed.RegisterOwnEntries("files.readonlyInclude", func(_ managed.ProjectSetup, pattern string, value any) bool {
+		return value == true && slices.Contains(denyPaths, pattern)
+	})
+}
+
 // denyPaths lists file patterns that should be denied for reading.
 var denyPaths = []string{
 	"./.env*",

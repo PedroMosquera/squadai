@@ -633,6 +633,9 @@ func writeServerNotes(stdout io.Writer, p *planner.Planner) {
 			fmt.Fprintln(stdout, "Note: "+note)
 		}
 	}
+	if installer, ok := p.ComponentInstallers()[domain.ComponentPlugins].(*plugins.Installer); ok && installer.ClaudeNote() != "" {
+		fmt.Fprintln(stdout, "Note: "+installer.ClaudeNote())
+	}
 }
 
 // writeGoneNotes names what the user added to servers whose file, or part of it,

@@ -15,12 +15,14 @@ import (
 // it does not prove that SquadAI wrote the value that the file has there. The
 // functions below tell what does.
 
-// entryShapes has, by key, what the objects look like that SquadAI writes there.
-var entryShapes = map[string]func(value map[string]any) bool{}
+// ownEntries has, by key, what tells an entry that SquadAI writes there.
+var ownEntries = map[string]func(setup ProjectSetup, name string, value any) bool{}
 
-// RegisterEntryShape says which objects under key can be SquadAI's. Call it from
-// init only.
-func RegisterEntryShape(key string, fits func(value map[string]any) bool) { entryShapes[key] = fits }
+// RegisterOwnEntries says which entries of key are SquadAI's by their name and
+// value. Without it only servers can be. Call it from init only.
+func RegisterOwnEntries(key string, own func(setup ProjectSetup, name string, value any) bool) {
+	ownEntries[key] = own
+}
 
 // StartsAsSetUp reports whether server starts what the project's setup or the list
 // of SquadAI's own servers has under name, in any version of its package.
@@ -28,17 +30,36 @@ func StartsAsSetUp(projectRoot, name string, server map[string]any) bool {
 	return startsAs(setupOf(projectRoot), name, server)
 }
 
-// projectSetup is what project.json says that ends up in JSON files.
-type projectSetup struct {
+// ProjectSetup has what project.json and policy.json say that ends up in JSON
+// files.
+type ProjectSetup []setupPart
+
+type setupPart struct {
 	Adapters map[string]domain.AdapterConfig
 	MCP      map[string]domain.MCPServerDef
+	Plugins  map[string]domain.PluginDef
 }
 
-// setupOf returns nothing for a setup that cannot be read: then it proves nothing.
-func setupOf(projectRoot string) (setup projectSetup) {
-	data, err := fileutil.ReadTarget(projectRoot, filepath.Join(projectRoot, sidecarDir, "project.json"))
-	if err != nil || json.Unmarshal(data, &setup) != nil {
-		return projectSetup{}
+// HasPlugin reports whether the setup has a plugin that fits.
+func (s ProjectSetup) HasPlugin(fits func(domain.PluginDef) bool) bool {
+	return slices.ContainsFunc(s, func(part setupPart) bool {
+		return slices.ContainsFunc(slices.Collect(maps.Values(part.Plugins)), fits)
+	})
+}
+
+// setupOf leaves out a file that cannot be read: then it proves nothing.
+func setupOf(projectRoot string) (setup ProjectSetup) {
+	read := func(name string, into any) bool {
+		data, err := fileutil.ReadTarget(projectRoot, filepath.Join(projectRoot, sidecarDir, name))
+		return err == nil && json.Unmarshal(data, into) == nil
+	}
+	var project setupPart
+	if read("project.json", &project) {
+		setup = append(setup, project)
+	}
+	var policy struct{ Required setupPart }
+	if read("policy.json", &policy) {
+		setup = append(setup, policy.Required)
 	}
 	return setup
 }
@@ -53,7 +74,7 @@ func isMark(key string) bool {
 	return key == "$schema"
 }
 
-func startsAs(setup projectSetup, name string, server map[string]any) bool {
+func startsAs(setup ProjectSetup, name string, server map[string]any) bool {
 	is := codexconfig.StartOf(server)
 	if address, _ := server["serverUrl"].(string); address != "" {
 		is = append([]string{address}, is...)
@@ -61,8 +82,10 @@ func startsAs(setup projectSetup, name string, server map[string]any) bool {
 	starts := func(command ...string) bool {
 		return len(is) > 0 && slices.Equal(codexconfig.AnyVersion(is), codexconfig.AnyVersion(command))
 	}
-	if def, ok := setup.MCP[name]; ok && (starts(def.Command...) || starts(def.URL)) {
-		return true
+	for _, part := range setup {
+		if def, ok := part.MCP[name]; ok && (starts(def.Command...) || starts(def.URL)) {
+			return true
+		}
 	}
 	return slices.ContainsFunc(domain.DefaultMCPCatalog(), func(s domain.CuratedMCPServer) bool {
 		return s.Name == name && starts(append([]string{s.Command}, s.Args...)...)
@@ -71,7 +94,7 @@ func startsAs(setup projectSetup, name string, server map[string]any) bool {
 
 // proven splits paths, which entry has for key, into those that may go from
 // current and the names of what stays because it can be the user's.
-func (entry managedFileEntry) proven(setup func() projectSetup, key string, current any, paths [][]string) (sure [][]string, left []string) {
+func (entry managedFileEntry) proven(setup func() ProjectSetup, key string, current any, paths [][]string) (sure [][]string, left []string) {
 	if rule, legacy := legacyOwned[key]; legacy && entry.ManagedPaths[key] == nil && slices.Contains(entry.ManagedKeys, rule.marker) {
 		return paths, nil // rule.owned compares the values
 	}
@@ -81,8 +104,9 @@ func (entry managedFileEntry) proven(setup func() projectSetup, key string, curr
 			sure = append(sure, path) // removePath compares the text itself
 			continue
 		}
-		_, known := entry.EntryFields[key][path[0]]
-		if known && len(path) == 1 || key == rulesKey && len(path) == 2 || wroteEntry(setup, key, path[len(path)-1], value) {
+		server, isServer := value.(map[string]any)
+		wrote := isServer && len(path) == 1 && entry.EntryFields[key][path[0]].Started(server)
+		if wrote || key == rulesKey && len(path) == 2 || isOwn(setup, key, path[len(path)-1], value) {
 			sure = append(sure, path)
 		} else {
 			left = append(left, key+"."+path[0])
@@ -104,28 +128,25 @@ func valueBelow(value any, path []string) (child any, isObject bool) {
 	return value, len(path) > 0
 }
 
-func wroteEntry(setup func() projectSetup, key, name string, value any) bool {
-	switch v := value.(type) {
-	case bool:
-		return true
-	case map[string]any:
-		if fits := entryShapes[key]; fits != nil {
-			return fits(v)
-		}
-		return startsAs(setup(), name, v)
+func isOwn(setup func() ProjectSetup, key, name string, value any) bool {
+	if own := ownEntries[key]; own != nil {
+		return own(setup(), name, value)
 	}
-	return false
+	server, isServer := value.(map[string]any)
+	return isServer && startsAs(setup(), name, server)
 }
 
 // withoutProven returns the value of a key that is on record by its name alone,
 // without what the setup or SquadAI has for it, and names what stays.
-func withoutProven(setup projectSetup, key string, value any) (rest any, left []string) {
+func withoutProven(setup ProjectSetup, key string, value any) (rest any, left []string) {
 	if isMark(key) {
 		return nil, nil
 	}
 	rest = clone(value)
-	for _, tool := range setup.Adapters {
-		rest = without(key, rest, unprotected(key, tool.Settings[key]))
+	for _, part := range setup {
+		for _, tool := range part.Adapters {
+			rest = without(key, rest, unprotected(key, tool.Settings[key]))
+		}
 	}
 	children, isMap := rest.(map[string]any)
 	for _, name := range slices.Sorted(maps.Keys(children)) {

@@ -31,7 +31,23 @@ const (
 var claudeOwnedKeys = []string{keyEnabledPlugins, keyMarketplaces}
 
 func init() {
-	managed.RegisterEntryShape(keyMarketplaces, func(entry map[string]any) bool { return len(entry) == 1 && entry["source"] != nil })
+	managed.RegisterOwnEntries(keyEnabledPlugins, func(setup managed.ProjectSetup, id string, value any) bool {
+		return value == true && setup.HasPlugin(func(def domain.PluginDef) bool { return def.PluginID == id })
+	})
+	managed.RegisterOwnEntries(keyMarketplaces, func(setup managed.ProjectSetup, market string, value any) bool {
+		return setup.HasPlugin(func(def domain.PluginDef) bool {
+			entry, err := marketplaceEntry(def)
+			return err == nil && entry != nil && strings.HasSuffix(def.PluginID, "@"+market) && reflect.DeepEqual(value, entry)
+		})
+	})
+}
+
+func marketplaceEntry(def domain.PluginDef) (any, error) {
+	if def.Marketplace == nil {
+		return nil, nil
+	}
+	src, err := toJSONValue(def.Marketplace)
+	return map[string]any{"source": src}, err
 }
 
 // AddedClaudePlugins returns the plugins Apply newly enabled in the project's
@@ -40,15 +56,19 @@ func (i *Installer) AddedClaudePlugins() []string {
 	return i.addedClaudePlugins
 }
 
+// ClaudeNote says what Apply took out of the project's Claude settings, or is "".
+func (i *Installer) ClaudeNote() string { return i.claudeNote }
+
 type claudeMerge struct {
 	fileMerge
-	owned map[string][]string
+	owned  map[string][]string
+	pruned []string
 }
 
 // desiredClaude returns, per owned key, the entries the active claude_plugin
 // declarations call for. When two declarations name the same marketplace the
 // first by plugin name wins; the validator reports the clash.
-func (i *Installer) desiredClaude() (map[string]map[string]any, error) {
+func (i *Installer) desiredClaude() (_ map[string]map[string]any, err error) {
 	plugins := map[string]any{}
 	markets := map[string]any{}
 	for _, name := range sortedPluginNames(i.plugins) {
@@ -64,11 +84,9 @@ func (i *Installer) desiredClaude() (map[string]map[string]any, error) {
 		if _, dup := markets[market]; !ok || dup || def.Marketplace == nil {
 			continue
 		}
-		src, err := toJSONValue(def.Marketplace)
-		if err != nil {
+		if markets[market], err = marketplaceEntry(def); err != nil {
 			return nil, fmt.Errorf("plugin %s marketplace: %w", name, err)
 		}
-		markets[market] = map[string]any{"source": src}
 	}
 	return map[string]map[string]any{keyEnabledPlugins: plugins, keyMarketplaces: markets}, nil
 }
@@ -127,6 +145,10 @@ func (i *Installer) mergeClaude(path, projectDir string, policy domain.ApplyPoli
 				if _, ok := merged[n]; ok {
 					delete(merged, n)
 					pruned = true
+					if key == keyMarketplaces {
+						n = "the " + n + " marketplace"
+					}
+					m.pruned = append(m.pruned, n)
 				}
 			}
 		}
@@ -214,6 +236,10 @@ func (i *Installer) applyClaudeSettings(action domain.PlannedAction) error {
 	}
 	if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, data, 0644); err != nil {
 		return fmt.Errorf("write settings: %w", err)
+	}
+	if len(m.pruned) > 0 {
+		i.claudeNote = domain.OneLine(fmt.Sprintf("The setup does not have these plugins, and .squadai/managed.json says that SquadAI added them, so they went from %s: %s. If one was yours, the backup has it.",
+			action.TargetPath, strings.Join(m.pruned, ", ")))
 	}
 	before, _ := m.existing[keyEnabledPlugins].(map[string]any)
 	after, _ := m.doc[keyEnabledPlugins].(map[string]any)
