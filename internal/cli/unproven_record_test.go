@@ -105,6 +105,7 @@ func TestRecordWithoutValues_LeavesWhatNothingProvesToBeSquadAIs(t *testing.T) {
 			map[string]any{"managed_keys": []any{"env"}, "managed_entries": map[string]any{"env": []any{"K"}}}, nil, ""},
 		"rule for a whole tool": {"config/opencode.json", `{"permission": {"edit": "deny"}}` + "\n",
 			map[string]any{"managed_keys": []any{"permission"}, "managed_entries": map[string]any{"permission": []any{"edit"}}}, nil, ""},
+		"word for every tool":           {"config/opencode.json", `{"permission": "deny"}` + "\n", byNoPath([]any{"deny"}, "permission"), nil, ""},
 		"local settings of Claude Code": {".claude/settings.local.json", `{"env": {"K": "user"}, "model": "x"}` + "\n", keys("env", "model"), nil, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -139,17 +140,17 @@ func TestRecordWithoutValues_LeavesWhatNothingProvesToBeSquadAIs(t *testing.T) {
 
 func TestRulesOnRecord_ThatSquadAINeverWritesStayAndAreNamed(t *testing.T) {
 	const (
-		openCode = `{"permission": {"bash": {"terraform apply*": "ask"}, "read": {"customers/**": "deny"}}}` + "\n"
+		openCode = `{"permission": {"bash": {"terraform apply*": "ask"}, "edit": "deny", "read": {"customers/**": "deny"}}}` + "\n"
 		shell    = `{"permission": {"read": {"customers/**": "deny"}, "shell": {"terraform apply*": "ask"}}}` + "\n"
-		claude   = `{"permissions": {"allow": ["Bash(git rebase*)"], "ask": ["Bash(terraform apply*)"], "deny": ["Read(customers/**)"]}}` + "\n"
+		claude   = `{"permissions": {"allow": ["Bash(git rebase*)"], "ask": ["Bash(terraform apply*)"], "defaultMode": "plan", "deny": ["Read(customers/**)"]}}` + "\n"
 	)
 	for _, c := range []struct {
 		tool, file, content, key string
 		paths                    []any
 	}{
-		{"opencode", "opencode.json", openCode, "permission", []any{[]any{"bash", "terraform apply*"}, []any{"read", "customers/**"}, []any{"read", "gone/**"}}},
+		{"opencode", "opencode.json", openCode, "permission", []any{[]any{"bash", "terraform apply*"}, []any{"edit", "deny"}, []any{"read", "customers/**"}, []any{"read", "gone/**"}}},
 		{"opencode", "opencode.json", shell, "permission", []any{[]any{"shell", "terraform apply*"}, []any{"read", "customers/**"}}},
-		{"claude-code", ".claude/settings.json", claude, "permissions", []any{[]any{"ask", "Bash(terraform apply*)"}, []any{"deny", "Read(customers/**)"}, []any{"allow", "Bash(git rebase*)"}, []any{"deny", "Read(gone/**)"}}},
+		{"claude-code", ".claude/settings.json", claude, "permissions", []any{[]any{"ask", "Bash(terraform apply*)"}, []any{"deny", "Read(customers/**)"}, []any{"allow", "Bash(git rebase*)"}, []any{"defaultMode", "plan"}, []any{"deny", "Read(gone/**)"}}},
 	} {
 		for _, claimed := range []bool{false, true} {
 			for _, way := range []string{"off", "remove"} {

@@ -115,11 +115,11 @@ func (entry managedFileEntry) proven(setup func() ProjectSetup, key string, curr
 
 // valueBelow returns the child of an object that path leads to. isObject is false
 // when the last part of path is a text to compare or an element of a list, which
-// is the value then if the list has it.
+// is the value then if it is there.
 func valueBelow(value any, path []string) (child any, isObject bool) {
 	for i, name := range path {
 		object, isMap := value.(map[string]any)
-		if list, _ := value.([]any); i == len(path)-1 && slices.Contains(list, any(name)) {
+		if list, _ := value.([]any); i == len(path)-1 && (value == name || slices.Contains(list, any(name))) {
 			return name, false
 		}
 		if !isMap {
