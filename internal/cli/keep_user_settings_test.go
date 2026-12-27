@@ -501,6 +501,7 @@ func TestPermissions_DeclaredRulesOfAToolGoBehindAWeakerRuleForAllTools(t *testi
 		"ask, and a declared allow":           {map[string]any{"npm publish*": "deny", "go test*": "allow"}, nil, "ask", "*"},
 		"ask, and an allow of the user":       {deny, map[string]any{"npm test*": "allow"}, "ask", "*"},
 		"ask in a section, and another allow": {deny, map[string]any{"npm test*": "allow"}, map[string]any{"*": "ask"}, "*"},
+		"ask with any letter in it":           {deny, map[string]any{"npm test*": "allow"}, map[string]any{"*": "allow", "npm te?t*": "ask"}, "*"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			project := setUpTDD(t)
@@ -539,11 +540,14 @@ func TestPermissions_ADeclaredRuleStaysAheadOfOneThatIsJustAsStrict(t *testing.T
 	declareForOpenCode(t, project, map[string]any{"bash": map[string]any{"npm publish*": "deny"}})
 	mustRun(t, runApply, "--no-review")
 	file := filepath.Join(project, "opencode.json")
-	writeUserFile(t, file, strings.Replace(readFile(t, file), `"npm publish*": "deny"`, `"npm publish*": "deny", "npm *": "deny"`, 1))
+	writeUserFile(t, file, strings.Replace(readFile(t, file), `"npm publish*": "deny"`, `"ls *": "ask", "npm publish*": "deny", "npm *": "deny"`, 1))
+	order := func() []string {
+		return fileutil.ReadKeyOrder([]byte(readFile(t, file))).Child("permission").Child("bash").Keys()
+	}
+	before := order()
 	mustRun(t, runApply, "--no-review")
-	keys := fileutil.ReadKeyOrder([]byte(readFile(t, file))).Child("permission").Child("bash").Keys()
-	if i := slices.Index(keys, "npm publish*"); i < 0 || i+1 >= len(keys) || keys[i+1] != "npm *" {
-		t.Errorf("the declared rule moved without need: %v", keys)
+	if after := order(); !slices.Contains(before, "npm *") || !slices.Equal(before, after) {
+		t.Errorf("a rule moved without need:\n%v\n%v", before, after)
 	}
 }
 

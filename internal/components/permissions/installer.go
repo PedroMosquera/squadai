@@ -1185,16 +1185,17 @@ func inOrder(permission any, order *fileutil.KeyOrder) []rule {
 	return rules
 }
 
-// overlaps reports whether some string matches both globs. b has no "?".
+// overlaps reports whether some string matches both globs.
 func overlaps(a, b string) bool {
 	return slices.ContainsFunc(readings(a), func(a string) bool {
 		return slices.ContainsFunc(readings(b), func(b string) bool { return compareGlobs(a, b, true) })
 	})
 }
 
-// compareGlobs matches a against b. A "*" in b stands for any text when expand is set, and
-// otherwise for itself, which only a "*" in a matches.
-func compareGlobs(a, b string, expand bool) bool {
+// compareGlobs matches one glob against another. When expand is set, "*" and "?" in narrow stand
+// for any text and any letter. Otherwise they stand for themselves: only "*" matches "*".
+func compareGlobs(broad, narrow string, expand bool) bool {
+	a, b := []rune(broad), []rune(narrow)
 	next, cur := make([]bool, len(b)+1), make([]bool, len(b)+1) // next[j]: a[i+1:] matches b[j:]
 	for i := len(a); i >= 0; i-- {
 		for j := len(b); j >= 0; j-- {
@@ -1206,7 +1207,7 @@ func compareGlobs(a, b string, expand bool) bool {
 			case j < len(b) && b[j] == '*':
 				cur[j] = expand && (cur[j+1] || i < len(a) && next[j])
 			default:
-				cur[j] = i < len(a) && j < len(b) && (a[i] == b[j] || a[i] == '?') && next[j+1]
+				cur[j] = i < len(a) && j < len(b) && (a[i] == b[j] || a[i] == '?' || expand && b[j] == '?') && next[j+1]
 			}
 		}
 		next, cur = cur, next
