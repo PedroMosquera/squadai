@@ -781,22 +781,25 @@ func TestPermissions_AnOldRuleThatLetsMoreThroughIsNamed(t *testing.T) {
 	for effect, named := range map[string]bool{"allow": true, "ask": true, "deny": false} {
 		t.Run(effect, func(t *testing.T) {
 			project := setUpTDD(t)
-			declare := func(rules any) {
+			declare := func(rules map[string]any) {
 				editProjectConfig(t, project, func(cfg map[string]any) {
 					object(cfg, "components")["settings"] = map[string]any{"enabled": true}
-					object(cfg, "adapters", "opencode")["settings"] = map[string]any{"agent": map[string]any{"build": map[string]any{"permission": map[string]any{"edit": rules}}}}
+					object(cfg, "adapters", "opencode")["settings"] = map[string]any{"agent": map[string]any{"build": map[string]any{"permission": rules}}}
 				})
 			}
-			declare(map[string]any{"*": "allow", "src/**": effect})
+			declare(map[string]any{"edit": map[string]any{"*": "allow", "src/**": effect}, "codesearch": "ask"})
 			mustRun(t, runApply, "--no-review")
 			asRecordedBy0_11(t, project, "opencode.json")
-			declare("deny")
+			declare(map[string]any{"edit": "deny"})
 			out := runApplyOutput(t)
 			if rule := object(jsonObject(t, "opencode.json"), "agent", "build", "permission", "edit")["src/**"]; rule != effect {
 				t.Fatalf("precondition: a rule that may be the user's stays, got %v\n%s", rule, out)
 			}
 			if lines := linesWith(out, "opencode.json", "src/**", "cannot tell whether it is yours"); named != (len(lines) > 0) {
 				t.Errorf("named = %v, want %v:\n%s", lines, named, out)
+			}
+			if strings.Contains(out, "codesearch") {
+				t.Errorf("an ask for another tool is in nobody's way:\n%s", out)
 			}
 			if out := runApplyOutput(t); strings.Contains(out, "src/**") {
 				t.Errorf("once is enough:\n%s", out)
