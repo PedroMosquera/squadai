@@ -900,6 +900,14 @@ func mergeClaudePermissions(existing interface{}, overlay interface{}) interface
 // names for some tools and treats a backslash as a slash.
 type openCodeVersion int
 
+// versionsWith returns the versions that have a tool with this name.
+func versionsWith(name string) []openCodeVersion {
+	if name == "shell" {
+		return []openCodeVersion{2}
+	}
+	return []openCodeVersion{1, 2}
+}
+
 func (v openCodeVersion) section(name string) string {
 	if v == 2 {
 		return managed.ToolOf(name)
@@ -909,7 +917,7 @@ func (v openCodeVersion) section(name string) string {
 
 // switched returns the section that a switch with this name stands for.
 func (v openCodeVersion) switched(name string) string {
-	if v == 1 && slices.Contains([]string{"write", "patch", "multiedit"}, name) {
+	if v == 1 && (name == "write" || name == "patch") {
 		return "edit"
 	}
 	return name
@@ -1012,10 +1020,7 @@ func (t toolSwitches) deny(permission map[string]any, order *fileutil.KeyOrder, 
 	for name, value := range permission {
 		sections[name] = openCodeSection(value, order.Child(name))
 	}
-	return !slices.ContainsFunc([]openCodeVersion{1, 2}, func(v openCodeVersion) bool {
-		if v == 1 && name == "shell" {
-			return false // version 1 has no such tool
-		}
+	return !slices.ContainsFunc(versionsWith(name), func(v openCodeVersion) bool {
 		denied := false
 		for _, under := range v.read(sections, order, t) {
 			if !Covers(v.section(under.name), v.section(name)) {
@@ -1277,13 +1282,13 @@ func openCodeSection(value any, order *fileutil.KeyOrder) map[string]any {
 
 // placeRule returns how many of target's rules pattern goes after: up to the last that covers it,
 // in the version where that comes first. ok is false when the user already decided pattern, when a
-// deny covers it in every version, or when an ask would weaken a deny in one of them.
+// deny covers it in every version with the tool, or when an ask would weaken a deny in one of them.
 func placeRule(sections map[string]map[string]any, order *fileutil.KeyOrder, tools toolSwitches, target, pattern string, want any) (at int, ok bool) {
 	if tools.words[target] == "deny" && sections[target] == nil {
 		return 0, false // a first rule would replace the switch in version 1
 	}
 	at = len(sections[target])
-	for _, v := range []openCodeVersion{1, 2} {
+	for _, v := range versionsWith(target) {
 		place, denied, weakens, reached := 0, false, false, false
 		for _, under := range v.read(sections, order, tools) {
 			isTarget := under.name == target && !under.isSwitch

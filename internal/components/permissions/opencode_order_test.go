@@ -392,7 +392,7 @@ func TestApply_OpenCodeRules_C_1_ASwitchAddedAfterTheRulesNeverMakesThemWeaker(t
 	lifted, settled := 0, 0
 	for n := 0; n < 300; n++ {
 		var sections []string
-		for _, s := range []string{`"*":"allow"`, `"bash":{"git *":"allow","rm*":"deny"}`, `"shell":{"sudo *":"allow"}`, `"bash":{"*":"allow"}`, `"read":{"./.env.example":"allow"}`, `"read":"ask"`, `"edit":"deny"`} {
+		for _, s := range []string{`"*":"allow"`, `"bash":{"git *":"allow","rm*":"deny"}`, `"shell":{"sudo *":"allow"}`, `"bash":{"*":"allow"}`, `"bash":"deny"`, `"read":{"./.env.example":"allow"}`, `"read":"ask"`, `"edit":"deny"`} {
 			name, _, _ := strings.Cut(s, ":")
 			if rng.Intn(3) == 0 && !strings.Contains(strings.Join(sections, ","), name+":") {
 				sections = append(sections, s)
@@ -400,8 +400,8 @@ func TestApply_OpenCodeRules_C_1_ASwitchAddedAfterTheRulesNeverMakesThemWeaker(t
 		}
 		rng.Shuffle(len(sections), func(i, j int) { sections[i], sections[j] = sections[j], sections[i] })
 		var tools []string
-		for _, i := range rng.Perm(5)[:1+rng.Intn(2)] {
-			tools = append(tools, `"`+[]string{"*", "bash", "shell", "read", "bas*"}[i]+`":`+[]string{"true", "false", "false"}[rng.Intn(3)])
+		for _, i := range rng.Perm(6)[:1+rng.Intn(2)] {
+			tools = append(tools, `"`+[]string{"*", "bash", "shell", "read", "bas*", "edit"}[i]+`":`+[]string{"true", "false", "false"}[rng.Intn(3)])
 		}
 		seed := `"permission":{` + strings.Join(sections, ",") + `}}`
 		switched := `{"tools":{` + strings.Join(tools, ",") + `},`
@@ -453,6 +453,15 @@ func TestApply_OpenCodeRules_C_1_ASwitchAddedAfterTheRulesNeverMakesThemWeaker(t
 		}
 		if again := apply(got); again != got {
 			t.Fatalf("another apply changes the file\nfirst: %s\nsecond: %s", got, again)
+		}
+		results, err := New().Verify(opencode.New(), "", dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range results {
+			if !r.Passed {
+				t.Fatalf("verify after two applies: %+v\nthe user's: %s\nwritten: %s", r, switched+seed, got)
+			}
 		}
 	}
 	if lifted == 0 || settled*2 < lifted {
