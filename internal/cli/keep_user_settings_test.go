@@ -427,6 +427,85 @@ func TestPermissions_ADeclaredRuleThatLostItsEffectGetsItBack(t *testing.T) {
 	}
 }
 
+func TestPermissions_ADeclaredRuleOfAnAgentCountsInAFileThatAnOlderVersionSorted(t *testing.T) {
+	for _, want := range []string{"deny", "ask"} {
+		t.Run(want, func(t *testing.T) {
+			project := setUpTDD(t)
+			editProjectConfig(t, project, func(cfg map[string]any) {
+				object(cfg, "components")["settings"] = map[string]any{"enabled": true}
+				object(cfg, "adapters", "opencode")["settings"] = map[string]any{"agent": map[string]any{"build": map[string]any{
+					"permission": map[string]any{"bash": map[string]any{"git push*": "allow", "git push --force*": want}},
+				}}}
+			})
+			mustRun(t, runApply, "--no-review")
+			file := filepath.Join(project, "opencode.json")
+			sorted, err := json.MarshalIndent(jsonObject(t, file), "", "  ")
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeUserFile(t, file, string(sorted))
+			asRecordedBy0_11(t, project, "opencode.json")
+			order := func() []string {
+				return fileutil.ReadKeyOrder([]byte(readFile(t, file))).Child("agent").Child("build").Child("permission").Child("bash").Keys()
+			}
+			if got := order(); !slices.Equal(got, []string{"git push --force*", "git push*"}) {
+				t.Fatalf("precondition: %v", got)
+			}
+			if _, err := runVerifyOutput("--ci"); err == nil {
+				t.Error("verify --ci passes while the rule has no effect")
+			}
+			for range 2 {
+				mustRun(t, runApply, "--no-review")
+				if got := order(); !slices.Equal(got, []string{"git push*", "git push --force*"}) {
+					t.Errorf("the rule still has no effect: %v", got)
+				}
+				passesEveryVerify(t)
+			}
+		})
+	}
+}
+
+func TestPermissions_DeclaredRulesOfAToolGoBehindAWeakerRuleForAllTools(t *testing.T) {
+	for name, c := range map[string]struct {
+		all  any
+		last string
+	}{
+		"allow":               {"allow", "bash"},
+		"allow, as a section": {map[string]any{"*": "allow"}, "bash"},
+		"a deny in it":        {map[string]any{"*": "allow", "*prod*": "deny"}, "*"},
+		"just as strict":      {"deny", "*"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := setUpTDD(t)
+			declareForOpenCode(t, project, map[string]any{"bash": map[string]any{"npm publish*": "deny"}})
+			mustRun(t, runApply, "--no-review")
+			file := filepath.Join(project, "opencode.json")
+			order, doc := fileutil.ReadKeyOrder([]byte(readFile(t, file))), jsonObject(t, file)
+			object(doc, "permission")["*"] = c.all
+			sections := order.Child("permission")
+			sections.Insert(len(sections.Keys()), "*")
+			text, err := order.Marshal(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeUserFile(t, file, string(text))
+			var first string
+			for n := range 2 {
+				mustRun(t, runApply, "--no-review")
+				body := readFile(t, file)
+				if n == 0 {
+					first = body
+				}
+				keys := slices.DeleteFunc(fileutil.ReadKeyOrder([]byte(body)).Child("permission").Keys(), func(key string) bool { return key != "*" && key != "bash" })
+				if keys[len(keys)-1] != c.last || body != first {
+					t.Errorf("after apply %d the last of %v should be %s:\n%s", n+1, keys, c.last, body)
+				}
+			}
+			passesEveryVerify(t)
+		})
+	}
+}
+
 func TestPermissions_ADeclaredDenyCountsTheSameInAnOldAndANewProject(t *testing.T) {
 	for name, declared := range map[string]map[string]any{
 		"part of a command":        {"bash": map[string]any{"*prod*": "deny"}},

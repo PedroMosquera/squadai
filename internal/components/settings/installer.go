@@ -230,6 +230,8 @@ type merge struct {
 	want map[string]any
 	// rules is the new order of OpenCode's permission, nil when it does not change.
 	rules *fileutil.KeyOrder
+	// moves says that rules in the file get another place.
+	moves bool
 }
 
 func (m merge) nothingToSay() bool { return !m.declared && len(m.parts.Values) == 0 }
@@ -237,7 +239,7 @@ func (m merge) nothingToSay() bool { return !m.declared && len(m.parts.Values) =
 // current reports whether the file holds what the setup asks for. A conflict is
 // a value that is not what the setup asks for.
 func (m merge) current() bool {
-	return m.rules == nil && len(m.conflicts) == 0 && len(m.existing) == len(m.doc) && managedKeysMatch(m.existing, m.doc)
+	return m.rules == nil && !m.moves && len(m.conflicts) == 0 && len(m.existing) == len(m.doc) && managedKeysMatch(m.existing, m.doc)
 }
 
 func (m merge) keptNote(path string) string {
@@ -300,15 +302,13 @@ func (i *Installer) merge(agent domain.AgentID, projectDir, path string, policy 
 		if err != nil {
 			return merge{}, err
 		}
-		if next == nil {
-			if next, err = placed(existing["permission"], projectDir, path, order.Child("permission")); err != nil {
-				return merge{}, err
-			}
-		}
 		m.doc["permission"], m.rules, m.parts.Gone = rules, next, map[string][][]string{"permission": gone}
 	}
 	if problem == nil && agent == domain.AgentOpenCode {
 		if err := m.keepWhatWouldLose(agent, projectDir, path, policy); err != nil {
+			return merge{}, err
+		}
+		if m.moves, err = m.movesRules(agent, projectDir, path); err != nil {
 			return merge{}, err
 		}
 	}
@@ -384,25 +384,31 @@ func (m merge) order(agent domain.AgentID, projectDir, path string, doc map[stri
 	return order, nil
 }
 
-// placed returns order when it moves one of rules, which the file at path has.
-func placed(rules any, projectDir, path string, order *fileutil.KeyOrder) (*fileutil.KeyOrder, error) {
-	sections, _ := rules.(map[string]any)
-	if sections == nil {
-		return nil, nil
-	}
-	file, err := fileutil.ReadFileKeyOrder(projectDir, path)
+// movesRules reports whether a rule that the file at path has gets another place.
+func (m merge) movesRules(agent domain.AgentID, projectDir, path string) (bool, error) {
+	was, err := fileutil.ReadFileKeyOrder(projectDir, path)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
-	was, err := file.Child("permission").Marshal(sections)
+	is, err := m.order(agent, projectDir, path, m.doc)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
-	is, err := order.Marshal(sections)
-	if err != nil || bytes.Equal(was, is) {
-		return nil, err
+	for _, set := range managed.RuleSets(m.existing) {
+		rules, _ := valueAt(m.existing, set).(map[string]any)
+		before, after := was, is
+		for _, name := range set {
+			before, after = before.Child(name), after.Child(name)
+		}
+		old, err := before.Marshal(rules)
+		if err != nil {
+			return false, err
+		}
+		if placed, err := after.Marshal(rules); err != nil || !bytes.Equal(old, placed) {
+			return true, err
+		}
 	}
-	return order, nil
+	return false, nil
 }
 
 // placeRules gives the rules that order lacks a place. OpenCode applies the last
@@ -419,8 +425,9 @@ func placeRules(order *fileutil.KeyOrder, rules, own, shared, overlay any) {
 	asks, _ := overlay.(map[string]any)
 	keys := order.Keys()
 	for i, name := range keys {
-		if _, isRule := all[name].(string); isRule && (mine[name] != nil || both[name] != nil) && slices.ContainsFunc(keys[i+1:], func(later string) bool {
-			return permissions.Covers(later, name) && managed.RuleStrength(all[later]) < managed.RuleStrength(all[name])
+		asked := max(managed.RuleStrength(mine[name]), managed.RuleStrength(both[name]))
+		if slices.ContainsFunc(keys[i+1:], func(later string) bool {
+			return all[later] != nil && permissions.Covers(later, name) && managed.RuleStrength(all[later]) < asked
 		}) {
 			order.Remove(name)
 		}
