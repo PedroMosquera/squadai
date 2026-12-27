@@ -180,7 +180,7 @@ func TestFullPipeline_VSCode_MigratesLegacyMCPKeepingUserServer(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(legacyPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	seed := `{"servers": {"context7": {"type": "http", "url": "https://mcp.context7.com/mcp"}, "my-db": {"command": "pg-mcp"}}}`
+	seed := `{"servers": {"context7": {"command": "npx", "args": ["-y", "@upstash/context7-mcp@latest"]}, "my-db": {"command": "pg-mcp"}}}`
 	if err := os.WriteFile(legacyPath, []byte(seed), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +212,7 @@ func TestFullPipeline_Pi_MigratesLegacyMCPOutOfPiJSON(t *testing.T) {
 	adapters := []domain.Adapter{pi.New()}
 
 	piJSON := filepath.Join(project, "pi.json")
-	seed := `{"mcp": {"context7": {"type": "remote", "url": "https://mcp.context7.com/mcp"}, "mine": {"type": "local", "command": ["my-mcp"]}}}`
+	seed := `{"mcp": {"context7": {"type": "local", "command": ["npx", "-y", "@upstash/context7-mcp@latest"]}, "mine": {"type": "local", "command": ["my-mcp"]}}}`
 	if err := os.WriteFile(piJSON, []byte(seed), 0o644); err != nil {
 		t.Fatal(err)
 	}

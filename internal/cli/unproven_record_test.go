@@ -146,7 +146,7 @@ func TestRecordWithoutValues_ServerThatTheSetupDroppedStaysAndIsNamed(t *testing
 		if serverOf(t, file, "local") == nil {
 			t.Fatalf("apply took out a server that nothing proves to be SquadAI's:\n%s", out)
 		}
-		if len(linesWith(out, file, "local", "may be yours")) != 1 {
+		if len(linesWith(out, string(filepath.Separator)+file+":", "local", "may be yours")) != 1 {
 			t.Errorf("nobody hears that the server stays:\n%s", out)
 		}
 		if out := runApplyOutput(t); serverOf(t, file, "local") == nil || strings.Contains(out, "may be yours") {
@@ -321,14 +321,14 @@ func TestRecordWithoutValues_ServerInAnOldFileStaysAndIsNamed(t *testing.T) {
 			content := `{"` + key + `": {"mine": {"command": "my-private", "args": ["--x"]}}}` + "\n"
 			writeUserFile(t, file, content)
 			claimJSON(t, file, map[string]any{"managed_keys": []any{key}, "managed_entries": map[string]any{key: []any{"mine"}}})
-			if out := applyOutput(t, "--dry-run"); len(linesWith(out, file, "mine", "may be yours")) != 1 {
+			if out := applyOutput(t, "--dry-run"); len(linesWith(out, string(filepath.Separator)+file+":", "mine", "may be yours")) != 1 {
 				t.Errorf("the preview does not name the server that stays:\n%s", out)
 			}
 			out := applyOutput(t)
 			if serverIn(t, file, key, "mine") == nil {
 				t.Fatalf("apply took out a server that nothing proves to be SquadAI's:\n%s", out)
 			}
-			if len(linesWith(out, file, "mine", "may be yours")) != 1 {
+			if len(linesWith(out, string(filepath.Separator)+file+":", "mine", "may be yours")) != 1 {
 				t.Errorf("nobody hears that the server stays:\n%s", out)
 			}
 			if again := applyOutput(t); serverIn(t, file, key, "mine") == nil || strings.Contains(again, "may be yours") {
