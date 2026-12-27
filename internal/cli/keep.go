@@ -55,10 +55,10 @@ func RunKeep(args []string, stdout io.Writer) error {
 		shown := domain.OneLine(filepath.ToSlash(file))
 		found, err := changedNames(projectDir, file)
 		if err != nil {
-			return fmt.Errorf("%s: %w", shown, err)
+			return fmt.Errorf("%s: %s", shown, domain.OneLine(err.Error()))
 		}
 		if len(found) == 0 {
-			lines = append(lines, shown+" is yours already")
+			lines = append(lines, shown+" is on record as yours already")
 			continue
 		}
 		names = append(names, found...)
@@ -79,16 +79,15 @@ func RunKeep(args []string, stdout io.Writer) error {
 	return nil
 }
 
-// changedNames returns every name under which file, which the user changed, is
-// on record as SquadAI's, and none when it is the user's already.
+// changedNames returns the names under which file has to go on record as the
+// user's, and none when it is there under each. One that SquadAI has no record of
+// goes too: an older version may have written it, and apply would update it.
 func changedNames(projectDir, file string) ([]string, error) {
 	path := file
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(projectDir, path)
 	}
-	switch cleanup.WholeFileComponent(projectDir, path) {
-	case domain.ComponentAgents, domain.ComponentCommands, domain.ComponentSkills, domain.ComponentWorkflows:
-	default:
+	if !cleanup.CanKeep(projectDir, path) {
 		return nil, errors.New("not a role, skill, command or workflow of a tool in this project")
 	}
 	if _, err := fileutil.Target(projectDir, path); err != nil {
@@ -107,6 +106,7 @@ func changedNames(projectDir, file string) ([]string, error) {
 		return nil, err
 	}
 	var names []string
+	known := false
 	for _, name := range recorded {
 		other, ok := cleanup.EntryOf(filepath.Join(projectDir, name))
 		if !ok || !other.Same(entry) {
@@ -116,10 +116,17 @@ func changedNames(projectDir, file string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
+		known = true
+		if record.Kept {
+			continue
+		}
 		if record.Same {
 			return nil, errors.New("it has no change of yours. Change it first, then run this command")
 		}
 		names = append(names, name)
+	}
+	if !known {
+		return []string{path}, nil
 	}
 	return names, nil
 }

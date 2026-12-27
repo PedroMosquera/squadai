@@ -163,6 +163,8 @@ func inspectWhole(projectDir, path string, component domain.ComponentID, data []
 		return Removal{}, err
 	}
 	switch {
+	case record.Kept:
+		return Removal{Kind: Keep, Why: KeptByUser}, nil
 	case record.Known && !record.Same:
 		return Removal{Kind: Keep, Why: Changed}, nil
 	case !record.Same && !record.Created:
@@ -407,6 +409,17 @@ func WholeFileComponent(projectDir, path string) domain.ComponentID {
 		}
 	}
 	return ""
+}
+
+func init() { managed.RegisterCanKeep(CanKeep) }
+
+// CanKeep reports whether the user can make the file at path their own.
+func CanKeep(projectDir, path string) bool {
+	switch WholeFileComponent(projectDir, path) {
+	case domain.ComponentAgents, domain.ComponentCommands, domain.ComponentSkills, domain.ComponentWorkflows:
+		return true
+	}
+	return false
 }
 
 // ToolComponent is WholeFileComponent for the role, skill, command and

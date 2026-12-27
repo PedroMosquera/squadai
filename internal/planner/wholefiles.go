@@ -81,7 +81,7 @@ func (p *Planner) WrittenBefore(actions []domain.PlannedAction) (map[string][]by
 		if err != nil {
 			return nil, fmt.Errorf("read what earlier runs wrote: %w", err)
 		}
-		if !record.Known && w.recognizes(path, data) {
+		if !record.Known && !record.Kept && w.recognizes(path, data) {
 			texts[path] = cleanup.SquadAIText(component, data)
 		}
 	}
@@ -91,9 +91,17 @@ func (p *Planner) WrittenBefore(actions []domain.PlannedAction) (map[string][]by
 // keepUserFiles returns actions without changes to a whole file that holds
 // something SquadAI did not write. One skipped action per file says why.
 func (w *wholeFiles) keepUserFiles(actions []domain.PlannedAction, overwrite bool) ([]domain.PlannedAction, error) {
+	own, err := managed.ListKept(w.projectDir)
+	if err != nil {
+		return nil, fmt.Errorf("read which files the user keeps: %w", err)
+	}
 	var out []domain.PlannedAction
 	kept := map[string]bool{}
 	for _, a := range actions {
+		if a.Action == domain.ActionSkip && a.Mode == "" && !overwrite && slices.Contains(own, relTo(w.projectDir, a.TargetPath)) {
+			a.Mode = domain.ModeKeptForUser
+			a.Description = fmt.Sprintf("keep %s: %s", a.TargetPath, cleanup.KeptByUser)
+		}
 		if a.Action == domain.ActionSkip || a.Component == domain.ComponentCleanup {
 			out = append(out, a)
 			continue
@@ -129,7 +137,7 @@ func (w *wholeFiles) keepUserFiles(actions []domain.PlannedAction, overwrite boo
 			a.Description = fmt.Sprintf("keep %s: %s. SquadAI's version was not written; to get it, delete the file and apply again", a.TargetPath, why)
 			if why != cleanup.NotWritten && why != cleanup.KeptByUser {
 				a.Unmet = []string{"SquadAI's version"}
-				if cleanup.WholeFileComponent(w.projectDir, a.TargetPath) != domain.ComponentHooks {
+				if cleanup.CanKeep(w.projectDir, a.TargetPath) {
 					a.Description += ". To keep yours for good, run 'squadai keep' with the file"
 				}
 			}
@@ -138,6 +146,14 @@ func (w *wholeFiles) keepUserFiles(actions []domain.PlannedAction, overwrite boo
 		out = append(out, a)
 	}
 	return out, nil
+}
+
+func relTo(dir, path string) string {
+	rel, err := filepath.Rel(dir, path)
+	if err != nil {
+		return path
+	}
+	return rel
 }
 
 // writesWholeFile reports whether a replaces its file instead of a part of it.

@@ -56,6 +56,7 @@ func TestKeepFiles_C_1_WinsOverEverythingElseOnRecord(t *testing.T) {
 	for name, sides := range map[string][2]string{
 		"kept by us":   {sidecar(t, kept), sidecar(t, other)},
 		"kept by them": {sidecar(t, other), sidecar(t, kept)},
+		"kept by both, only they know who made it": {`{"kept": {"` + role + `": false}}` + "\n", sidecar(t, kept)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			project := t.TempDir()
@@ -71,6 +72,12 @@ func TestKeepFiles_C_1_WinsOverEverythingElseOnRecord(t *testing.T) {
 				t.Fatal(err)
 			}
 			isKept(t, project)
+			if err := RecordContents(project, map[string][]byte{role: []byte("SquadAI's text again")}); err != nil {
+				t.Fatal(err)
+			}
+			if created, err := ListCreatedFiles(project); err != nil || !slices.Contains(created, role) {
+				t.Errorf("created files = %v (%v), want the role: SquadAI made it", created, err)
+			}
 		})
 	}
 }

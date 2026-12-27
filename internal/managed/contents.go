@@ -67,11 +67,12 @@ func CompareContent(projectRoot, path string, content []byte) (ContentRecord, er
 		return ContentRecord{}, err
 	}
 	sum, known := doc.Contents[rel]
+	_, kept := doc.Kept[rel]
 	return ContentRecord{
 		Created: slices.Contains(doc.CreatedFiles, rel),
 		Known:   known,
 		Same:    known && sum == Digest(content),
-		Kept:    slices.Contains(doc.Kept, rel),
+		Kept:    kept,
 	}, nil
 }
 
@@ -92,7 +93,7 @@ func ListRecordedFiles(projectRoot string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	all := slices.Concat(doc.CreatedFiles, slices.Collect(maps.Keys(doc.ManagedFiles)), slices.Collect(maps.Keys(doc.Contents)))
+	all := slices.Concat(doc.CreatedFiles, slices.Collect(maps.Keys(doc.ManagedFiles)), slices.Collect(maps.Keys(doc.Contents)), slices.Collect(maps.Keys(doc.Kept)))
 	slices.Sort(all)
 	return slices.Compact(all), nil
 }
@@ -160,6 +161,15 @@ func ListPersonalTools(projectRoot string) ([]string, error) {
 	return doc.PersonalTools, err
 }
 
+// ListKept returns the files that the user keeps as their own (relative paths).
+func ListKept(projectRoot string) ([]string, error) {
+	mu.Lock()
+	defer mu.Unlock()
+
+	doc, err := readSidecar(projectRoot)
+	return slices.Sorted(maps.Keys(doc.Kept)), err
+}
+
 // KeepFiles records that the user keeps the files at paths, all inside the
 // project, as their own. That ends when SquadAI writes the file again.
 func KeepFiles(projectRoot string, paths []string) error {
@@ -175,7 +185,10 @@ func KeepFiles(projectRoot string, paths []string) error {
 		if err != nil {
 			return err
 		}
-		doc.Kept = union(doc.Kept, []string{rel})
+		if doc.Kept == nil {
+			doc.Kept = make(map[string]bool)
+		}
+		doc.Kept[rel] = doc.Kept[rel] || slices.Contains(doc.CreatedFiles, rel)
 	}
 	doc.releaseKept()
 	return writeSidecar(projectRoot, doc)

@@ -632,10 +632,11 @@ squadai keep <file>...
 
 Run it in the root folder after you changed the file on purpose. From then on the file is yours, as if you had written it yourself:
 
-- `verify --ci` passes and names the file in its `project-content-kept` line. Later edits pass too
+- `verify --ci` passes and names the file in its `project-content-kept` line, or in `project-files-unused` when the setup no longer uses it. Later edits pass too
 - `apply` no longer updates it, also when the setup changes, and `remove` leaves it
 - The file is listed under `kept` in `.squadai/managed.json`. Commit that file together with your change, so a reviewer sees both
 - To go back, delete the file and run `squadai apply`. `apply --overwrite-unmanaged` replaces it too
+- Everybody who runs `apply` in the project, CI included, needs a version of SquadAI with this command. v0.11.0 does not know the list and replaces the file
 
 The command refuses a file without a change of yours and every other kind of file, and then records nothing. For MCP servers, settings and permission rules, put your change into `.squadai/project.json`. The same role of two tools is two files, so name both.
 

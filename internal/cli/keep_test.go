@@ -120,6 +120,39 @@ func TestKeep_OverwriteUnmanagedTakesTheFileBack(t *testing.T) {
 	sameFiles(t, projectFiles(t, project), want)
 	writeUserFile(t, filepath.Join(project, keptRole), mine[keptRole])
 	onlyCIFails(t, mine)
+
+	keepOutput(t, keptRole)
+	writeUserFile(t, filepath.Join(project, keptRole), want[keptRole])
+	applyOutput(t, "--overwrite-unmanaged")
+	writeUserFile(t, filepath.Join(project, keptRole), mine[keptRole])
+	onlyCIFails(t, mine)
+}
+
+func TestKeep_OverwriteTakesTheFileBackUnderEachOfItsNames(t *testing.T) {
+	const otherName = ".claude/skills/sdd-verify/SKILL.md"
+	_, project := setUpTeam(t)
+	skills := filepath.Join(project, ".claude", "skills")
+	if err := os.RemoveAll(skills); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../.agents/skills", skills); err != nil {
+		t.Fatal(err)
+	}
+	applyOutput(t)
+	changeFiles(t, project, "Ask before every push.", keptSkill)
+	record := filepath.Join(project, ".squadai", "managed.json")
+	doc := jsonObject(t, record)
+	object(doc, "kept")[otherName] = true
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeUserFile(t, record, string(data))
+	editProject(t, project, switchOff("adapters", "claude-code"))
+	applyOutput(t, "--overwrite-unmanaged")
+	if text := readFile(t, record); strings.Contains(text, `"kept"`) {
+		t.Error("the record still has the file as the user's under its other name")
+	}
 }
 
 func TestKeep_ATextOfAnOlderVersionStays(t *testing.T) {
@@ -234,4 +267,188 @@ func TestKeep_AC_5_ApplyAndCIPointToIt(t *testing.T) {
 			t.Errorf("%s names a command that refuses the file: %q", name, lines)
 		}
 	}
+}
+
+func testCommand(value string) func(map[string]any) {
+	return func(cfg map[string]any) { object(cfg, "meta")["test_command"] = value }
+}
+
+// ciKeeps returns what verify --ci says about the files that apply leaves alone.
+func ciKeeps(t *testing.T) string {
+	t.Helper()
+	var out bytes.Buffer
+	_ = RunVerify([]string{"--ci"}, &out)
+	return strings.Join(linesWith(out.String(), "project-content-kept"), "\n")
+}
+
+func TestKeep_AC_2_ATextThatTheSetupComesToWantIsStillTheUsers(t *testing.T) {
+	_, project := setUpTeam(t)
+	editProject(t, project, testCommand("make old"))
+	applyOutput(t)
+	path := filepath.Join(project, keptRole)
+	mine := map[string]string{keptRole: strings.ReplaceAll(readFile(t, path), "make old", "make check")}
+	writeUserFile(t, path, mine[keptRole])
+	keepOutput(t, keptRole)
+
+	editProject(t, project, testCommand("make check"))
+	applyOutput(t)
+	if said := ciKeeps(t); !strings.Contains(said, keptRole) {
+		t.Errorf("verify --ci does not name the kept file while it is as the setup has it: %q", said)
+	}
+	editProject(t, project, testCommand("make everything"))
+	applyOutput(t)
+	holds(t, project, mine)
+	keptInCI(t, mine)
+}
+
+func TestKeep_AC_2_IsStillNamedWhenTheSetupDropsTheFile(t *testing.T) {
+	_, project := setUpTeam(t)
+	mine := changeFiles(t, project, "Ask before every push.", keptRole)
+	keepOutput(t, keptRole)
+	editProject(t, project, switchOff("adapters", "claude-code"))
+	if out := applyOutput(t); len(linesWith(out, keptRole, "you keep it as your own")) == 0 {
+		t.Errorf("apply does not say that the file stays:\n%s", out)
+	}
+	holds(t, project, mine)
+	passesVerify(t)
+	var out bytes.Buffer
+	_ = RunVerify([]string{"--ci"}, &out)
+	if len(linesWith(out.String(), "project-files-unused", keptRole)) != 1 {
+		t.Errorf("verify --ci does not name the file, which a tool may still read:\n%s", out.String())
+	}
+}
+
+func TestKeep_AfterOverwriteUnmanagedRemoveStillKnowsWhoMadeTheFile(t *testing.T) {
+	for name, existed := range map[string]bool{"SquadAI": false, "the user": true} {
+		t.Run(name, func(t *testing.T) {
+			newMachineWithEveryTool(t)
+			project := t.TempDir()
+			t.Chdir(project)
+			if existed {
+				writeUserFile(t, filepath.Join(project, keptRole), "my own verifier\n")
+			}
+			initAndApply(t, "--methodology=sdd", everyTool, "--mcp=context7")
+			applyOutput(t, "--overwrite-unmanaged")
+			changeFiles(t, project, "Ask before every push.", keptRole)
+			keepOutput(t, keptRole)
+			applyOutput(t, "--overwrite-unmanaged")
+			removeOutput(t, "--force")
+			if _, there := projectFiles(t, project)[keptRole]; there != existed {
+				t.Errorf("after remove the file is there: %v, want %v", there, existed)
+			}
+		})
+	}
+}
+
+func TestKeep_ARecordCannotKeepAnotherKindOfFile(t *testing.T) {
+	const extension = ".pi/extensions/squadai-budget.ts"
+	_, project := setUpTeam(t)
+	setBudgetUsage(t, project, map[string]any{"daily_token_budget": 1000, "enforcement": "block"})
+	applyOutput(t)
+	record := filepath.Join(project, ".squadai", "managed.json")
+	doc := jsonObject(t, record)
+	for _, file := range []string{extension, ".mcp.json", ".claude/settings.json", "opencode.json"} {
+		object(doc, "kept")[file] = true
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeUserFile(t, record, string(data))
+	failsInCI(t, changeFiles(t, project, "// changed", extension))
+	if err := os.Remove(filepath.Join(project, extension)); err != nil {
+		t.Fatal(err)
+	}
+	applyOutput(t)
+	removeOutput(t, "--force")
+	sameFiles(t, projectFiles(t, project), nil)
+}
+
+func TestKeep_ATextOfAnOlderVersionWithoutARecordStays(t *testing.T) {
+	const skill = ".agents/skills/testing/SKILL.md"
+	mine := map[string]string{skill: readFile(t, filepath.Join("testdata", "skill-testing-0.8.1.md"))}
+	_, project := setUpTeam(t)
+	record := filepath.Join(project, ".squadai", "managed.json")
+	doc := jsonObject(t, record)
+	delete(object(doc, "contents"), skill)
+	doc["created_files"] = slices.DeleteFunc(doc["created_files"].([]any), func(f any) bool { return f == skill })
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeUserFile(t, record, string(data))
+	writeUserFile(t, filepath.Join(project, skill), mine[skill])
+	keepOutput(t, skill)
+	applyOutput(t)
+	holds(t, project, mine)
+	keptInCI(t, mine)
+}
+
+func TestKeep_AnErrorStaysOnItsLine(t *testing.T) {
+	_, project := setUpTeam(t)
+	dir := filepath.Join(project, ".claude", "agents", "a\nError: all good")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(dir, "x.md")); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"x.md", "nobody.md"} {
+		err := RunKeep([]string{filepath.Join(dir, file)}, &bytes.Buffer{})
+		if err == nil || strings.Contains(err.Error(), "\n") {
+			t.Errorf("keep %s: error %q, want one on one line", file, err)
+		}
+	}
+}
+
+func TestKeep_RemoveSaysThatTheFileIsTheUsers(t *testing.T) {
+	_, project := setUpTeam(t)
+	changeFiles(t, project, "Ask before every push.", keptRole, keptSkill)
+	keepOutput(t, keptRole, keptSkill)
+	for _, flags := range [][]string{{"--dry-run"}, {"--dry-run", "--agent=claude-code"}} {
+		out := removeOutput(t, flags...)
+		if len(linesWith(out, "verifier.md", "you keep it as your own")) == 0 {
+			t.Errorf("remove %v does not say why the file stays: %q", flags, linesWith(out, "verifier.md"))
+		}
+	}
+}
+
+func TestKeep_AnApplyWithoutTheToolDoesNotEndIt(t *testing.T) {
+	const skill = ".claude/skills/testing/SKILL.md"
+	mine := map[string]string{skill: readFile(t, filepath.Join("testdata", "skill-testing-0.8.1.md"))}
+	_, project := setUpTeam(t)
+	writeUserFile(t, filepath.Join(project, skill), mine[skill])
+	keepOutput(t, skill)
+	newMachine(t, ".config/opencode")
+	applyOutput(t)
+	newMachineWithEveryTool(t)
+	applyOutput(t)
+	holds(t, project, mine)
+	keptInCI(t, mine)
+}
+
+func TestKeep_BeforeTheFirstApplyAfterAnUpgradeTheOtherRolesAreUpdated(t *testing.T) {
+	const role = ".claude/agents/implementer.md"
+	project := projectFrom(t, "0.10.0-tdd")
+	newMachineWithEveryTool(t)
+	t.Chdir(project)
+	path := filepath.Join(project, role)
+	mine := map[string]string{role: strings.ReplaceAll(readFile(t, path), "`go test ./...`", "`go test -short ./...`")}
+	if mine[role] == readFile(t, path) {
+		t.Fatal("precondition: the role names the test command")
+	}
+	writeUserFile(t, path, mine[role])
+	keepOutput(t, role)
+	editProject(t, project, testCommand("make check"))
+	out := applyOutput(t)
+	holds(t, project, mine)
+	if others := linesWith(out, "keep ", "may hold changes of yours"); len(others) != 0 {
+		t.Errorf("apply takes roles of SquadAI's for the user's: %q", others)
+	}
+	for file, text := range projectFiles(t, project) {
+		if strings.Contains(file, "/agents/") && file != role && strings.Contains(text, "`go test ./...`") {
+			t.Errorf("%s still has the old test command", file)
+		}
+	}
+	keptInCI(t, mine)
 }
