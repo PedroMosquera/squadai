@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -477,30 +479,167 @@ func TestRunInit_MCPContext7EnabledByDefault(t *testing.T) {
 	}
 }
 
-func TestRunInit_MCPSummaryPrinted(t *testing.T) {
-	dir := t.TempDir()
-	// Create a go.mod so we get project metadata (triggers the summary block).
-	goMod := "module github.com/example/test\n\ngo 1.24\n"
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0644); err != nil {
-		t.Fatal(err)
-	}
-	orig, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chdir(orig) })
-	if err := os.Chdir(dir); err != nil {
-		t.Fatalf("chdir: %v", err)
-	}
+func TestRunInit_MCPSummaryPrinted_AC_1_C_1(t *testing.T) {
+	const custom = `{"mcp":{"z-custom":{"enabled":true,"url":"private-value"},"a-disabled":{"enabled":false}}}`
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		saved string
+		want  []string
+	}{
+		{"none", []string{"--mcp=none"}, "", []string{}},
+		{"default", nil, "", []string{"context7", "github", "memory", "sentry", "sequential-thinking", "squadai"}},
+		{"one", []string{"--mcp=context7"}, "", []string{"context7"}},
+		{"force", []string{"--force", "--mcp=none"}, custom, []string{}},
+		{"force-recover", []string{"--force", "--mcp=context7"}, `{"mcp":`, []string{"context7"}},
+		{"merge", []string{"--merge", "--mcp=context7"}, custom, []string{"a-disabled", "context7", "z-custom"}},
+		{"control", []string{"--merge", "--mcp=none"}, `{"mcp":{"a\u202eb":{}}}`, []string{"a\u202eb"}},
+		{"skip-empty", []string{"--mcp=github"}, `{"mcp":{},"methodology":"sdd"}`, []string{}},
+		{"skip-custom", []string{"--mcp=github"}, custom, []string{"a-disabled", "z-custom"}},
+	} {
+		for _, mode := range []string{"human", "json"} {
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				path := config.ProjectConfigPath(setupInitDir(t))
+				if tc.saved != "" {
+					writeUserFile(t, path, tc.saved)
+				}
+				args := append([]string{"--methodology=tdd", "--without-memory"}, tc.args...)
+				if mode == "json" {
+					args = append(args, "--json")
+				}
+				var buf bytes.Buffer
+				if err := RunInit(args, &buf); err != nil {
+					t.Fatal(err)
+				}
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.HasPrefix(tc.name, "skip-") && string(data) != tc.saved {
+					t.Error("skipped project changed")
+				}
+				var project domain.ProjectConfig
+				if err := json.Unmarshal(data, &project); err != nil {
+					t.Fatal(err)
+				}
+				ids := slices.Sorted(maps.Keys(project.MCP))
+				if !slices.Equal(ids, tc.want) {
+					t.Fatalf("project MCP = %q, want %q", ids, tc.want)
+				}
+				if strings.Contains(buf.String(), "private-value") {
+					t.Error("output contains server definition")
+				}
+				if mode == "json" {
+					var result initResult
+					if err := json.Unmarshal(buf.Bytes(), &result); err != nil {
+						t.Fatal(err)
+					}
+					if result.MCPServers == nil || !slices.Equal(result.MCPServers, ids) {
+						t.Errorf("mcp_servers = %#v, want array %q", result.MCPServers, ids)
+					}
+					if result.Methodology != "tdd" || !result.Components["agents"] || len(result.SkillsWritten) == 0 {
+						t.Error("expected TDD methodology, agents and starter skills")
+					}
+					return
+				}
 
-	var buf bytes.Buffer
-	if err := RunInit([]string{"--methodology=tdd"}, &buf); err != nil {
-		t.Fatalf("RunInit error: %v", err)
+				want := strings.Join(ids, ", ")
+				if len(ids) == 0 {
+					want = "none"
+				} else if tc.name == "control" {
+					want = `"a\u202eb"`
+				}
+				_, after, ok := strings.Cut(buf.String(), "\n  MCP servers: ")
+				got, _, _ := strings.Cut(after, "\n")
+				if !ok || got != want || strings.Count(buf.String(), "MCP servers:") != 1 {
+					t.Errorf("MCP summary = %q, want %q", got, want)
+				}
+			})
+		}
 	}
+}
 
-	out := buf.String()
-	if !strings.Contains(out, "MCP servers: context7") {
-		t.Errorf("output should contain 'MCP servers: context7', got:\n%s", out)
+func TestRunInit_SkipDanglingProjectLink_AC_2_C_2(t *testing.T) {
+	path := config.ProjectConfigPath(setupInitDir(t))
+	link(t, "missing.json", path)
+	if err := RunInit(nil, io.Discard); err == nil {
+		t.Error("expected a load error for a dangling project link")
+	}
+	if target, err := os.Readlink(path); err != nil || target != "missing.json" {
+		t.Error("init replaced the dangling project link")
+	}
+}
+
+func TestRunInit_SkipProjectLink_AC_2_C_2(t *testing.T) {
+	t.Run("device", func(t *testing.T) {
+		path := config.ProjectConfigPath(setupInitDir(t))
+		link(t, os.DevNull, path)
+		var buf bytes.Buffer
+		err := RunInit(nil, &buf)
+		if err == nil || !strings.Contains(err.Error(), "regular file") {
+			t.Errorf("expected a nonregular file error, got %v", err)
+		}
+		if buf.Len() != 0 {
+			t.Error("unexpected output on failure")
+		}
+	})
+	t.Run("regular", func(t *testing.T) {
+		project := setupInitDir(t)
+		target := filepath.Join(project, "saved.json")
+		writeUserFile(t, target, `{"mcp":{"custom":{}}}`)
+		path := config.ProjectConfigPath(project)
+		link(t, target, path)
+		var buf bytes.Buffer
+		if err := RunInit([]string{"--mcp=none"}, &buf); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(buf.String(), "\n  MCP servers: custom\n") {
+			t.Error("missing saved declaration from linked project")
+		}
+		if got, err := os.Readlink(path); err != nil || got != target {
+			t.Error("init replaced the project link")
+		}
+	})
+}
+
+func TestRunInit_SkipInvalidProject_AC_2_C_2(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		saved string
+	}{
+		{"malformed", `{"mcp":{"private-value":`},
+		{"control", `{"mcp":{"private-value\u001b":{}}}`},
+		{"directory", ""},
+	} {
+		for _, mode := range []string{"human", "json"} {
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				project := setupInitDir(t)
+				home := os.Getenv("HOME")
+				path := config.ProjectConfigPath(project)
+				if tc.saved == "" {
+					writeUserFile(t, filepath.Join(path, "sentinel"), "untouched")
+				} else {
+					writeUserFile(t, path, tc.saved)
+				}
+				before := projectSnapshot(t, project)
+				homeBefore := projectSnapshot(t, home)
+				args := []string{"--mcp=github", "--with-policy"}
+				if mode == "json" {
+					args = append(args, "--json")
+				}
+				var buf bytes.Buffer
+				err := RunInit(args, &buf)
+				if err == nil || strings.Contains(err.Error(), "private-value") {
+					t.Errorf("expected a safe load error, got %v", err)
+				}
+				if buf.Len() != 0 {
+					t.Error("unexpected output on failure")
+				}
+				if !maps.Equal(before, projectSnapshot(t, project)) || !maps.Equal(homeBefore, projectSnapshot(t, home)) {
+					t.Error("init changed the project or home on failure")
+				}
+			})
+		}
 	}
 }
 

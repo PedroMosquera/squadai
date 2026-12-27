@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/PedroMosquera/squadai/internal/assets"
 	"github.com/PedroMosquera/squadai/internal/config"
@@ -270,7 +271,12 @@ func RunInit(args []string, stdout io.Writer) error {
 
 	// Create project config.
 	projectPath := config.ProjectConfigPath(projectDir)
-	_, projectExists := os.Stat(projectPath)
+	stat := os.Stat
+	if !force && !merge {
+		// A dangling project link must not be mistaken for a new project.
+		stat = os.Lstat
+	}
+	_, statErr := stat(projectPath)
 
 	withFlags := func(cfg *domain.ProjectConfig) {
 		if presetValue != "" {
@@ -284,12 +290,22 @@ func RunInit(args []string, stdout io.Writer) error {
 		}
 	}
 
-	// proj holds the final config used for both human-readable and JSON output.
 	var proj *domain.ProjectConfig
-	if projectExists == nil && !force && !merge {
-		// Existing config, no overwrite requested — skip.
+	if !force && !merge && !os.IsNotExist(statErr) {
+		info, err := os.Stat(projectPath)
+		if err != nil || !info.Mode().IsRegular() {
+			return fmt.Errorf("cannot load existing .squadai/project.json: expected a readable regular file")
+		}
+		existing, loadErr := config.LoadProject(projectDir)
+		if loadErr != nil {
+			return fmt.Errorf("cannot load existing .squadai/project.json: check its permissions and contents")
+		}
+		// Only the MCP list describes the saved project on skip.
+		proj = buildSmartProjectConfig(meta, selectedAdapters, meth, mcpSelections, pluginSelections, modelTier)
+		withFlags(proj)
+		proj.MCP = existing.MCP
 		fmt.Fprintf(humanOut, "  exists  %s\n", relPath(projectDir, projectPath))
-	} else if projectExists == nil && merge {
+	} else if statErr == nil && merge {
 		// Merge mode: load existing, build fresh detection, merge together.
 		existing, loadErr := config.LoadProject(projectDir)
 		if loadErr != nil {
@@ -312,17 +328,11 @@ func RunInit(args []string, stdout io.Writer) error {
 		if err := config.WriteJSON(projectDir, projectPath, proj); err != nil {
 			return fmt.Errorf("write project config: %w", err)
 		}
-		if projectExists == nil && force {
+		if statErr == nil && force {
 			fmt.Fprintf(humanOut, "  overwritten %s\n", relPath(projectDir, projectPath))
 		} else {
 			fmt.Fprintf(humanOut, "  created %s\n", relPath(projectDir, projectPath))
 		}
-	}
-
-	// When proj was not written (exists + no-op skip), build it for JSON output.
-	if proj == nil {
-		proj = buildSmartProjectConfig(meta, selectedAdapters, meth, mcpSelections, pluginSelections, modelTier)
-		withFlags(proj)
 	}
 
 	// Create policy config if requested.
@@ -409,6 +419,12 @@ func RunInit(args []string, stdout io.Writer) error {
 		}
 	}
 
+	mcpIDs := make([]string, 0, len(proj.MCP))
+	for k := range proj.MCP {
+		mcpIDs = append(mcpIDs, k)
+	}
+	sort.Strings(mcpIDs)
+
 	if jsonOut {
 		// Build adapter ID list.
 		adapterIDs := make([]string, 0, len(selectedAdapters))
@@ -416,17 +432,11 @@ func RunInit(args []string, stdout io.Writer) error {
 			adapterIDs = append(adapterIDs, string(a.ID()))
 		}
 
-		// Build component/MCP/plugin state from the computed project config.
+		// Build component/plugin state from the computed project config.
 		componentMap := make(map[string]bool, len(proj.Components))
 		for k, v := range proj.Components {
 			componentMap[k] = v.Enabled
 		}
-
-		mcpIDs := make([]string, 0, len(proj.MCP))
-		for k := range proj.MCP {
-			mcpIDs = append(mcpIDs, k)
-		}
-		sort.Strings(mcpIDs)
 
 		pluginIDs := make([]string, 0, len(proj.Plugins))
 		for k := range proj.Plugins {
@@ -482,14 +492,15 @@ func RunInit(args []string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "  Methodology: %s — %s\n", meth, methodologyDescription(meth))
 		fmt.Fprintf(stdout, "  Team roles:  %s\n", strings.Join(roleNames, ", "))
 	}
-	mcpServers := DefaultMCPServers()
-	if len(mcpServers) > 0 {
-		mcpNames := make([]string, 0, len(mcpServers))
-		for name := range mcpServers {
-			mcpNames = append(mcpNames, name)
+	if len(mcpIDs) == 0 {
+		fmt.Fprintln(stdout, "  MCP servers: none")
+	} else {
+		for i, id := range mcpIDs {
+			if strings.ContainsFunc(id, func(r rune) bool { return !unicode.IsPrint(r) }) {
+				mcpIDs[i] = fmt.Sprintf("%q", id)
+			}
 		}
-		sort.Strings(mcpNames)
-		fmt.Fprintf(stdout, "  MCP servers: %s\n", strings.Join(mcpNames, ", "))
+		fmt.Fprintf(stdout, "  MCP servers: %s\n", strings.Join(mcpIDs, ", "))
 	}
 	fmt.Fprintln(stdout)
 	fmt.Fprintln(stdout, "Next steps:")
