@@ -534,6 +534,19 @@ func TestPermissions_DeclaredRulesOfAToolGoBehindAWeakerRuleForAllTools(t *testi
 	}
 }
 
+func TestPermissions_ADeclaredRuleStaysAheadOfOneThatIsJustAsStrict(t *testing.T) {
+	project := setUpTDD(t)
+	declareForOpenCode(t, project, map[string]any{"bash": map[string]any{"npm publish*": "deny"}})
+	mustRun(t, runApply, "--no-review")
+	file := filepath.Join(project, "opencode.json")
+	writeUserFile(t, file, strings.Replace(readFile(t, file), `"npm publish*": "deny"`, `"npm publish*": "deny", "npm *": "deny"`, 1))
+	mustRun(t, runApply, "--no-review")
+	keys := fileutil.ReadKeyOrder([]byte(readFile(t, file))).Child("permission").Child("bash").Keys()
+	if i := slices.Index(keys, "npm publish*"); i < 0 || i+1 >= len(keys) || keys[i+1] != "npm *" {
+		t.Errorf("the declared rule moved without need: %v", keys)
+	}
+}
+
 func TestPermissions_ADeclaredDenyCountsTheSameInAnOldAndANewProject(t *testing.T) {
 	for name, declared := range map[string]map[string]any{
 		"part of a command":        {"bash": map[string]any{"*prod*": "deny"}},
