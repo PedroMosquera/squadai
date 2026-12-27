@@ -267,10 +267,66 @@ type tokenBudgetJSON struct {
 	Model       string                                  `json:"model,omitempty"`
 	Approximate bool                                    `json:"approximate"`
 	ByCategory  map[string]tokenprofile.CategorySummary `json:"by_category"`
+	Files       []tokenBudgetFileJSON                   `json:"files"`
+}
+
+type tokenBudgetFileJSON struct {
+	Path     string `json:"path"`
+	Category string `json:"category"`
+	Bytes    int    `json:"bytes"`
+	Tokens   int    `json:"tokens"`
+}
+
+// topFilesLimit caps the per-file section of the human output.
+const topFilesLimit = 10
+
+type fileRow struct {
+	Path     string
+	Category string
+	Bytes    int
+	Tokens   int
+}
+
+// rankFiles merges entries by path (summing bytes and tokens) and returns the
+// rows sorted by tokens descending, then path ascending. It never returns nil
+// and does not modify the report. A merged row takes the category of its
+// highest-token entry, ties broken by category ascending.
+func rankFiles(r *tokenprofile.Report) []fileRow {
+	rows := []fileRow{}
+	idx := make(map[string]int)
+	best := make(map[string]tokenprofile.Entry)
+	for _, e := range r.Entries {
+		i, ok := idx[e.Path]
+		if !ok {
+			idx[e.Path] = len(rows)
+			rows = append(rows, fileRow{Path: e.Path, Category: e.Category, Bytes: e.Bytes, Tokens: e.Tokens})
+			best[e.Path] = e
+			continue
+		}
+		rows[i].Bytes += e.Bytes
+		rows[i].Tokens += e.Tokens
+		b := best[e.Path]
+		if e.Tokens > b.Tokens || (e.Tokens == b.Tokens && e.Category < b.Category) {
+			best[e.Path] = e
+			rows[i].Category = e.Category
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].Tokens != rows[j].Tokens {
+			return rows[i].Tokens > rows[j].Tokens
+		}
+		return rows[i].Path < rows[j].Path
+	})
+	return rows
 }
 
 func printTokenBudgetJSON(w io.Writer, r *tokenprofile.Report) error {
+	files := []tokenBudgetFileJSON{}
+	for _, f := range rankFiles(r) {
+		files = append(files, tokenBudgetFileJSON{Path: f.Path, Category: f.Category, Bytes: f.Bytes, Tokens: f.Tokens})
+	}
 	out := tokenBudgetJSON{
+		Files:       files,
 		TotalBytes:  r.TotalBytes,
 		TotalTokens: r.TotalTokens,
 		Missing:     r.Missing,
@@ -316,6 +372,21 @@ func printTokenBudgetHuman(w io.Writer, r *tokenprofile.Report) {
 	if r.Approximate {
 		fmt.Fprintln(w)
 		fmt.Fprintln(w, "~ = character-based approximation; no exact tokenizer available for this model")
+	}
+
+	if rows := rankFiles(r); len(rows) > 0 {
+		fmt.Fprintln(w)
+		heading := "Top files by tokens"
+		if len(rows) > topFilesLimit {
+			fmt.Fprintf(w, "%s (top %d of %d)\n", heading, topFilesLimit, len(rows))
+			rows = rows[:topFilesLimit]
+		} else {
+			fmt.Fprintln(w, heading)
+		}
+		fmt.Fprintf(w, "%8s  %-16s  %s\n", "Tokens", "Component", "Path")
+		for _, f := range rows {
+			fmt.Fprintf(w, "%8s  %-16s  %s\n", formatTokens(f.Tokens, r.Approximate), f.Category, f.Path)
+		}
 	}
 
 	if r.Missing > 0 {
