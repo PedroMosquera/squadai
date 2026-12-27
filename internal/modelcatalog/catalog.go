@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/PedroMosquera/squadai/internal/assets"
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 )
 
 // EmbeddedPath is the asset path of the embedded catalog.
@@ -279,7 +280,13 @@ func Load(homeDir, projectDir string) (*Catalog, error) {
 		}
 	}
 	if projectDir != "" {
-		if err := c.mergePath(ProjectOverridePath(projectDir), SourceProject); err != nil {
+		path := ProjectOverridePath(projectDir)
+		if _, err := os.Lstat(path); err == nil {
+			if _, err := fileutil.ReadInside(projectDir, filepath.Join(".squadai", filepath.Base(path))); err != nil {
+				return nil, fmt.Errorf("%s: %w", path, err)
+			}
+		}
+		if err := c.mergePath(path, SourceProject); err != nil {
 			return nil, err
 		}
 	}

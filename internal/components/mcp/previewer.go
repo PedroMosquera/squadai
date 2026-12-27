@@ -28,6 +28,12 @@ func (i *Installer) Preview(adapter domain.Adapter, homeDir, projectDir string) 
 			TargetPath: action.TargetPath,
 		}
 
+		if yours, err := i.OnlyUserValuesDiffer(action, projectDir); err != nil {
+			return nil, err
+		} else if yours {
+			// The review can still replace the server, so it has to show it.
+			action.Action, entry.Action = domain.ActionUpdate, domain.ActionUpdate
+		}
 		if action.Action == domain.ActionSkip {
 			entries = append(entries, entry)
 			continue
@@ -51,7 +57,7 @@ func (i *Installer) Preview(adapter domain.Adapter, homeDir, projectDir string) 
 				return nil, err
 			}
 			if entry.Conflicts = conflicts; len(conflicts) > 0 {
-				if proposedBytes, err = fileutil.MarshalForFile(action.TargetPath, kept); err != nil {
+				if proposedBytes, err = fileutil.MarshalForFile(action.ProjectDir, action.TargetPath, kept); err != nil {
 					return nil, err
 				}
 				entry.Diff = fileutil.UnifiedDiff(action.TargetPath, string(existingBytes), string(proposedBytes))
@@ -103,7 +109,7 @@ func normalizeJSON(v any) (any, error) {
 // readFileOrEmpty returns the file's bytes or an empty slice if the file
 // does not exist. Non-ENOENT errors are propagated.
 func readFileOrEmpty(path string) ([]byte, error) {
-	data, err := os.ReadFile(path)
+	data, err := fileutil.ReadText(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil

@@ -16,6 +16,15 @@ func IsSharedInstructionsFile(projectDir, path string) bool {
 	return projectDir != "" && path == SharedInstructionsFile(projectDir)
 }
 
+// ProjectPath returns path as VerifyResult.Path holds it.
+func ProjectPath(projectDir, path string) string {
+	rel, err := filepath.Rel(projectDir, path)
+	if err != nil {
+		return ""
+	}
+	return filepath.ToSlash(rel)
+}
+
 // BlockOwner returns the agent a marker block written to path belongs to: ""
 // for the shared AGENTS.md, which carries one adapter-neutral copy, otherwise
 // agent. Installers map "" to the unscoped section ID and neutral content.

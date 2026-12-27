@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/PedroMosquera/squadai/internal/managed"
 )
 
 func link(t *testing.T, target, path string) {
@@ -126,7 +128,7 @@ func TestApply_C_2_AFailedApplyDoesNotTakeOverTheUsersFile(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(blocked, 0o755) })
 	var out bytes.Buffer
-	if err := RunApply([]string{"--no-review"}, &out); err == nil {
+	if err := RunApply([]string{"--no-review", "--overwrite-unmanaged"}, &out); err == nil {
 		t.Fatalf("precondition: this apply fails\n%s", out.String())
 	}
 	if got := readFile(t, mine); got != "my own writer\n" {
@@ -334,7 +336,7 @@ func TestApplyAndRemove_NameAJSONFileTheyCannotClean(t *testing.T) {
 			if got := readFile(t, filepath.Join(project, file)); got != body {
 				t.Errorf("%s changed:\n%s", file, got)
 			}
-			if !strings.Contains(out, file) || !strings.Contains(out, "not plain JSON") {
+			if !strings.Contains(out, file) || !strings.Contains(out, "line 1 has a comment") {
 				t.Errorf("the output does not say why %s stays:\n%s", file, out)
 			}
 		})
@@ -547,7 +549,7 @@ func TestApplyAndRemove_NameAHooksFileTheyCannotClean(t *testing.T) {
 			if got := readFile(t, file); got != body {
 				t.Errorf("hooks.json changed:\n%s", got)
 			}
-			if !strings.Contains(out, file) || !strings.Contains(out, "not plain JSON") {
+			if !strings.Contains(out, file) || !strings.Contains(out, "line 1 has a comment") {
 				t.Errorf("the output does not say why hooks.json stays:\n%s", out)
 			}
 		})
@@ -571,9 +573,17 @@ func TestApply_C_2_DoesNotTakeOverAFileThatWasAlreadyRight(t *testing.T) {
 		t.Fatalf("precondition: the skill is right already\n%s", out)
 	}
 	editProject(t, project, drop("skills", "deploy"))
-	applyOutput(t)
+	for range 2 {
+		if out := applyOutput(t); !strings.Contains(out, "it was there before SquadAI used it") {
+			t.Errorf("apply does not say why the skill stays:\n%s", out)
+		}
+		if got, err := os.ReadFile(mine); err != nil || string(got) != body {
+			t.Errorf("the user's skill holds %q (%v)", got, err)
+		}
+	}
+	removeOutput(t, "--force")
 	if got, err := os.ReadFile(mine); err != nil || string(got) != body {
-		t.Errorf("the user's skill holds %q (%v)", got, err)
+		t.Errorf("after remove, the user's skill holds %q (%v)", got, err)
 	}
 }
 
@@ -652,6 +662,43 @@ func TestRemove_AC_1_TakesAnEmptySettingsFileThatSquadAICreated(t *testing.T) {
 	removeOutput(t, "--force")
 	if _, err := os.Stat(settings); !os.IsNotExist(err) {
 		t.Errorf("SquadAI created .pi/settings.json, but it is still there (%v)", err)
+	}
+}
+
+func TestRemove_ANameFromTheProjectStaysOnItsLine(t *testing.T) {
+	const forged = "\x1b[2J\nNote: all fine"
+	const role = "x\n<!-- squadai:refinement -->\n<!-- empty until /squadai-init populates -->\n<!-- /squadai:refinement -->\n"
+	for name, c := range map[string]struct {
+		flags []string
+		lines int
+	}{
+		"all":      {nil, 5}, // deleted, stripped, kept, what the user added and the instructions
+		"one tool": {[]string{"--agent=claude-code"}, 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, project := setUpTeam(t)
+			dir := filepath.Join(project, ".claude", "agents")
+			ours, edited, servers := filepath.Join(dir, "role"+forged+".md"), filepath.Join(dir, "edited"+forged+".md"), filepath.Join(project, "servers"+forged+".json")
+			writeUserFile(t, ours, strings.Replace(role, "<!-- empty until /squadai-init populates -->", "Use tabs.", 1))
+			writeUserFile(t, edited, "y\n")
+			writeUserFile(t, servers, `{"mine": 1, "mcpServers": {"a": {"command": "x", "KEY": "v"}}}`)
+			server := map[string]any{"command": "x"}
+			for _, err := range []error{
+				managed.RecordContents(project, map[string][]byte{ours: []byte(role), edited: []byte("x\n")}),
+				managed.TrackCreatedFile(project, filepath.Join(".claude", "agents", filepath.Base(ours))),
+				managed.WriteEntryFields(project, filepath.Base(servers), "mcpServers", map[string]managed.EntryFields{"a": managed.EntryFields{}.With(server, server)}),
+			} {
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, mode := range []string{"--dry-run", "--force"} {
+				out := removeOutput(t, append([]string{mode}, c.flags...)...)
+				if len(linesWith(out, "?[2J?Note: all fine.")) != c.lines || strings.Contains(out, "\x1b") || strings.Contains(out, "\nNote: all fine") {
+					t.Errorf("%s: a file name forges a line:\n%q", mode, out)
+				}
+			}
+		})
 	}
 }
 

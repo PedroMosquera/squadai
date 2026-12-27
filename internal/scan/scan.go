@@ -17,6 +17,7 @@ import (
 
 	"github.com/PedroMosquera/squadai/internal/config"
 	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 )
 
 // Severity orders findings. The zero value is SeverityInfo.
@@ -315,6 +316,10 @@ func (s *scanner) read(path string) ([]byte, bool, error) {
 		return nil, false, nil
 	}
 	s.seen[path] = true
+	if s.leadsAway(path) {
+		s.skip(path, errors.New("a link leads out of the project"))
+		return nil, false, nil
+	}
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return nil, false, nil
@@ -326,6 +331,18 @@ func (s *scanner) read(path string) ([]byte, bool, error) {
 	s.report.Scanned = append(s.report.Scanned, file)
 	s.sources[file] = data
 	return data, true, nil
+}
+
+// leadsAway reports whether path is a link out of the project and its repository.
+// What a clone brings must not hide behind a link. The home folder does not count
+// as a repository: the private files there are no part of a clone.
+func (s *scanner) leadsAway(path string) bool {
+	if !fileutil.LeadsOutside(s.projectDir, path) {
+		return false
+	}
+	repository := fileutil.Repository(s.projectDir)
+	home, _ := os.UserHomeDir()
+	return repository == "" || fileutil.SameFile(repository, home) || fileutil.LeadsOutside(repository, path)
 }
 
 func (s *scanner) skip(path string, err error) {
@@ -348,6 +365,19 @@ func (s *scanner) claudeSettings(path string, scope settingsScope) error {
 	return nil
 }
 
+// decode reads a JSON file of a tool into v, also one with comments.
+func decode(data []byte, v any) error {
+	doc, err := fileutil.DecodeJSONObject(data)
+	if doc == nil {
+		return err
+	}
+	plain, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(plain, v)
+}
+
 func (s *scanner) codexHooks(path string) error {
 	data, ok, err := s.read(path)
 	if err != nil || !ok {
@@ -356,7 +386,7 @@ func (s *scanner) codexHooks(path string) error {
 	var doc struct {
 		Hooks hookGroups `json:"hooks"`
 	}
-	if err := json.Unmarshal(data, &doc); err != nil {
+	if err := decode(data, &doc); err != nil {
 		s.skip(path, fmt.Errorf("parse JSON: %w", err))
 		return nil
 	}
@@ -416,7 +446,7 @@ func parsePackages(file string, data []byte, agent domain.AgentID) ([]pluginPack
 		return nil, nil
 	}
 	var doc map[string]any
-	if err := json.Unmarshal(data, &doc); err != nil {
+	if err := decode(data, &doc); err != nil {
 		return nil, err
 	}
 	list, _ := doc[key].([]any)
@@ -531,7 +561,7 @@ func parseClaudeSettings(file string, data []byte) ([]hookCommand, projectSettin
 		EnabledPlugins map[string]any `json:"enabledPlugins"`
 		Hooks          hookGroups     `json:"hooks"`
 	}
-	if err := json.Unmarshal(data, &doc); err != nil {
+	if err := decode(data, &doc); err != nil {
 		return nil, projectSettings{}, fmt.Errorf("parse JSON: %w", err)
 	}
 	settings := projectSettings{file: file, defaultMode: doc.Permissions.DefaultMode, env: stringMap(doc.Env)}
@@ -578,7 +608,7 @@ func (g hookGroups) commands(file string) []hookCommand {
 // separate args array, or a single array (OpenCode).
 func parseMCPJSON(file string, data []byte, rootKey, envKey, urlKey string) ([]mcpServer, error) {
 	var doc map[string]json.RawMessage
-	if err := json.Unmarshal(data, &doc); err != nil {
+	if err := decode(data, &doc); err != nil {
 		return nil, fmt.Errorf("parse JSON: %w", err)
 	}
 	raw, ok := doc[rootKey]

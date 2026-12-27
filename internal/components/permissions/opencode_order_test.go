@@ -378,7 +378,7 @@ func TestStrip_AC_1_KeepsUserKeyOrder(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"z":1,"permission":{},"a":2}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := Strip(path, domain.AgentOpenCode); err != nil {
+	if err := Strip("", path, domain.AgentOpenCode); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(path)

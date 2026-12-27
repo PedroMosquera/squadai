@@ -28,7 +28,7 @@
 
 - Use table-driven tests for cases with multiple inputs.
 - Test files live alongside implementation (`foo.go` → `foo_test.go`).
-- Run `go test -race ./...` to detect data races.
+- Run `make test-race` to detect data races.
 - Use `t.TempDir()` for filesystem tests (automatic cleanup).
 - Test behavior, not implementation details. Mock at boundaries, not internals.
 - Name tests descriptively: `TestFunctionName_Scenario_ExpectedResult`.

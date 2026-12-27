@@ -1127,7 +1127,7 @@ func TestRunInit_Merge_PreservesExistingConfig(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, initial); err != nil {
+	if err := config.WriteJSON("", projectPath, initial); err != nil {
 		t.Fatalf("write initial project config: %v", err)
 	}
 
@@ -1174,7 +1174,7 @@ func TestRunInit_Merge_AddsNewAdapters(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, initial); err != nil {
+	if err := config.WriteJSON("", projectPath, initial); err != nil {
 		t.Fatalf("write initial project config: %v", err)
 	}
 
@@ -1235,7 +1235,7 @@ func TestRunInit_Merge_PreservesMethodology(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, initial); err != nil {
+	if err := config.WriteJSON("", projectPath, initial); err != nil {
 		t.Fatalf("write initial project config: %v", err)
 	}
 
@@ -1285,7 +1285,7 @@ func TestRunInit_Merge_OverridesMethodologyWhenExplicit(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, initial); err != nil {
+	if err := config.WriteJSON("", projectPath, initial); err != nil {
 		t.Fatalf("write initial project config: %v", err)
 	}
 
@@ -1333,7 +1333,7 @@ func TestRunInit_Merge_UpdatesMeta(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, initial); err != nil {
+	if err := config.WriteJSON("", projectPath, initial); err != nil {
 		t.Fatalf("write initial project config: %v", err)
 	}
 
@@ -1409,7 +1409,7 @@ func TestRunInit_Merge_OutputSaysMerged(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, initial); err != nil {
+	if err := config.WriteJSON("", projectPath, initial); err != nil {
 		t.Fatalf("write initial project config: %v", err)
 	}
 

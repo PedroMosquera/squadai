@@ -62,3 +62,20 @@ func TestApply_KeepsTheRefinementOfEveryFile(t *testing.T) {
 		}
 	}
 }
+
+func TestKeepRefinement_TwoBlocksLoseNoProjectInstructions(t *testing.T) {
+	block := func(s string) string {
+		return marker.OpenTag(refinementSectionID) + "\n" + s + "\n" + marker.CloseTag(refinementSectionID) + "\n"
+	}
+	existing := "mine\n\n" + block(refinementPlaceholder) + "\n" + block("Use tabs.") + "\n" + block("Test first.") + "\n" + block("Use tabs.")
+	got := keepRefinement(existing, existing)
+	if !marker.HasSection(got, refinementSectionID) {
+		t.Errorf("still several blocks:\n%s", got)
+	}
+	if r := marker.ExtractSection(got, refinementSectionID); r != "Use tabs.\n\nTest first." {
+		t.Errorf("project instructions = %q", r)
+	}
+	if !strings.HasPrefix(got, "mine\n") {
+		t.Errorf("text of the user changed:\n%s", got)
+	}
+}

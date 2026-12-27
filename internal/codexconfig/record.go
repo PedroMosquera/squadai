@@ -44,6 +44,9 @@ type Plan struct {
 	// Stayed are the keys and approvals of the user that stay although this project
 	// gives its server other values now.
 	Stayed map[string][]string
+	// Unknown are the values that stay in a server although an older version of
+	// SquadAI may have put them there for another project.
+	Unknown map[string][]string
 	// Adopted are the servers that this project changes although it did not set them
 	// up: a project that is gone did, or an older version, which kept no record.
 	Adopted []string
@@ -61,12 +64,15 @@ type Plan struct {
 // PlanFor returns the plan for the config at path when the project asks for
 // servers, each given as its complete table. It writes nothing.
 func PlanFor(path, project string, servers map[string]string) (Plan, error) {
-	return Plan{Path: path, project: realDir(project)}.fill(servers)
+	return Plan{Path: path, project: realDir(project)}.fill(project, servers)
 }
 
-func (p Plan) fill(servers map[string]string) (Plan, error) {
+func (p Plan) fill(projectDir string, servers map[string]string) (Plan, error) {
 	path := p.Path
-	data, err := os.ReadFile(path)
+	data, err := fileutil.ReadText(path)
+	if link, _ := fileutil.LinkProblem(projectDir, path); link != "" {
+		data, err = nil, os.ErrNotExist // it cannot be written either
+	}
 	if err != nil && !os.IsNotExist(err) {
 		return p, fmt.Errorf("read the Codex configuration: %w", err)
 	}
@@ -77,6 +83,7 @@ func (p Plan) fill(servers map[string]string) (Plan, error) {
 		return p, nil
 	}
 	p.was, p.known = p.records[path]
+	p.Unknown = map[string][]string{}
 	wrote := p.wrote(servers)
 	want := p.resolve(servers, wrote)
 
@@ -105,6 +112,12 @@ func (p Plan) fill(servers map[string]string) (Plan, error) {
 		delete(want, name)
 		delete(p.Shared, name)
 		delete(p.Replaced, name)
+	}
+	maps.DeleteFunc(p.Unknown, func(name string, settings []string) bool {
+		return len(settings) == 0 || len(p.Dropped[name]) > 0 || slices.Contains(res.Kept, name)
+	})
+	for _, settings := range p.Unknown {
+		slices.Sort(settings)
 	}
 	p.next.Wrote = want
 	return p, nil
@@ -165,6 +178,61 @@ func (p *Plan) resolve(servers, wrote map[string]string) map[string]string {
 	return want
 }
 
+// StartsAsBefore reports whether Next has the server name with the command or
+// address that it has in Now.
+func (p Plan) StartsAsBefore(name string) bool {
+	in := func(text string) map[string]any {
+		doc, _ := read(text)
+		servers, _ := doc[RootKey].(map[string]any)
+		server, _ := servers[name].(map[string]any)
+		return server
+	}
+	return sameStart(in(p.Now), in(p.Next))
+}
+
+// UserFields names what the user added to or changed in the servers of SquadAI
+// that Next leaves out, by server.
+func (p Plan) UserFields() map[string][]string {
+	now, err := split(p.Now)
+	if err != nil {
+		return nil
+	}
+	next, err := split(p.Next)
+	if err != nil {
+		return nil
+	}
+	mainOf := func(f *file, name string) *table {
+		if i := slices.IndexFunc(f.tables, func(t table) bool { return t.server() == name && len(t.path) == 2 }); i >= 0 {
+			return &f.tables[i]
+		}
+		return nil
+	}
+	fields := map[string][]string{}
+	for name, table := range p.wrote(nil) {
+		if mainOf(now, name) == nil || mainOf(next, name) != nil {
+			continue
+		}
+		was := serverIn(table)
+		for key, value := range serverIn(now.serverText(name, mainOf(now, name))) {
+			if key == "tools" || reflect.DeepEqual(value, was[key]) {
+				continue // Codex adds tools when the user approves one
+			}
+			parts, _ := value.(map[string]any)
+			had, _ := was[key].(map[string]any)
+			for part, v := range parts {
+				if !reflect.DeepEqual(v, had[part]) {
+					fields[name] = append(fields[name], key+"."+part)
+				}
+			}
+			if len(parts) == 0 {
+				fields[name] = append(fields[name], key)
+			}
+		}
+		slices.Sort(fields[name])
+	}
+	return fields
+}
+
 // Current reports whether the file has the servers that this project asks for, and
 // none that only it asked for before. What others left does not count. A server of
 // SquadAI's that somebody replaced in the block does, until apply says so.
@@ -220,7 +288,7 @@ func (p Plan) Record() error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	if _, err := fileutil.WriteAtomic(path, append(data, '\n'), 0o600); err != nil {
+	if _, err := fileutil.WriteAtomic("", path, append(data, '\n'), 0o600); err != nil {
 		return err
 	}
 	// A server's table may hold a secret.
@@ -230,7 +298,7 @@ func (p Plan) Record() error {
 // Release records that project asks for no server any more. It leaves the file at
 // path as it is, and what SquadAI still has there on record.
 func Release(path, project string) error {
-	p, err := Plan{Path: path, project: realDir(project)}.fill(nil)
+	p, err := Plan{Path: path, project: realDir(project)}.fill(project, nil)
 	if err != nil || p.Problem != nil {
 		return err
 	}
@@ -320,12 +388,20 @@ func (p *Plan) wrote(servers map[string]string) map[string]string {
 			continue
 		}
 		asked := serverIn(servers[name])
-		start := startOf(in)
-		same := func(other []string) bool { return slices.Equal(anyVersion(other), anyVersion(start)) }
-		named := name == "squadai" || !slices.Equal(anyVersion(start), start)
+		start := StartOf(in)
+		same := func(other []string) bool { return slices.Equal(AnyVersion(other), AnyVersion(start)) }
+		named := name == "squadai" || !slices.Equal(AnyVersion(start), start)
 		offered := named && (same(offer(name)) || name == "github" && same(oldGitHub))
-		if twice(name) || older && offered || !p.known && same(startOf(asked)) {
+		if twice(name) || older && offered || !p.known && same(StartOf(asked)) {
 			out[name] = f.common(t, asked)
+			known, all := serverIn(out[name]), serverIn(f.serverText(name, &t))
+			for _, key := range keyHolders {
+				for _, setting := range missing(key, all[key], known[key]) {
+					if asked != nil && slices.Contains(missing(key, all[key], asked[key]), setting) {
+						p.Unknown[name] = append(p.Unknown[name], setting)
+					}
+				}
+			}
 		}
 	}
 	if !f.hasBlock() {
@@ -366,15 +442,21 @@ func settingsOf(table string) map[string]any {
 
 // common returns t with what starts the server, and of its other values the parts
 // that server has too, whatever their value: without a record nobody can say who
-// changed one, and older versions replaced it at every apply.
+// changed one, and older versions replaced it at every apply. A variable or header
+// that differs is not what SquadAI wrote: people fill in their keys there.
 func (f *file) common(t table, server map[string]any) string {
 	out := f.lines[t.header]
-	in := serverIn(f.text(t))
+	in := serverIn(f.serverText(t.server(), &t))
 	for _, key := range slices.Sorted(maps.Keys(in)) {
 		value := in[key]
 		if parts, ok := value.(map[string]any); ok {
 			has, _ := server[key].(map[string]any)
 			maps.DeleteFunc(parts, func(part string, _ any) bool { return has[part] == nil })
+			if slices.Contains(keyHolders, key) {
+				for part := range parts {
+					parts[part] = has[part]
+				}
+			}
 		} else if _, ok := value.([]any); ok && !slices.Contains(startKeys, key) {
 			value = server[key]
 		}
@@ -389,6 +471,9 @@ func (f *file) common(t table, server map[string]any) string {
 	}
 	return out
 }
+
+// keyHolders are the settings in which people fill in their keys.
+var keyHolders = []string{"env", "http_headers"}
 
 // oldGitHub is how versions before 0.10 started the github server.
 var oldGitHub = []string{"npx", "-y", "@modelcontextprotocol/server-github"}
@@ -419,25 +504,28 @@ func isOffer(name, table string, orOther bool) bool {
 		extra := slices.ContainsFunc(slices.Collect(maps.Keys(server)), func(key string) bool {
 			return !slices.Contains(startKeys, key) && key != "env_vars"
 		})
-		is, start := startOf(server), offer(name)
+		is, start := StartOf(server), offer(name)
 		if orOther {
-			is, start = anyVersion(is), anyVersion(start)
+			is, start = AnyVersion(is), AnyVersion(start)
 		}
 		return !extra && slices.Equal(is, start) && slices.Equal(forward, s.RequiredEnvVars)
 	}
 	return false
 }
 
-func startOf(server map[string]any) []string {
+// StartOf returns what says which program or address server is. A command can be
+// one text or, as in OpenCode, the list with its arguments.
+func StartOf(server map[string]any) []string {
 	var out []string
-	for _, key := range []string{"url", "command"} {
-		if s, ok := server[key].(string); ok {
-			out = append(out, s)
+	for _, key := range []string{"url", "serverUrl", "command", "args"} {
+		switch v := server[key].(type) {
+		case string:
+			out = append(out, v)
+		case []any:
+			for _, a := range v {
+				out = append(out, fmt.Sprint(a))
+			}
 		}
-	}
-	args, _ := server["args"].([]any)
-	for _, a := range args {
-		out = append(out, fmt.Sprint(a))
 	}
 	return out
 }
@@ -469,8 +557,8 @@ var (
 	runners = map[string]runner{"npx": npm, "bunx": npm, "uvx": npm, "docker": docker, "podman": docker}
 )
 
-// anyVersion returns start without the version of the package that it runs.
-func anyVersion(start []string) []string {
+// AnyVersion returns start without the version of the package that it runs.
+func AnyVersion(start []string) []string {
 	out := slices.Clone(start)
 	if len(out) < 2 {
 		return out

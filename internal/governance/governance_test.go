@@ -28,9 +28,9 @@ func TestCheckDrift_Empty_NoResults(t *testing.T) {
 func TestCheckDrift_MarkerFile_Intact(t *testing.T) {
 	dir := t.TempDir()
 	relPath := "CLAUDE.md"
-	content := marker.OpenTag("roles") + "\n# Roles\n" + marker.CloseTag("roles") + "\n"
+	content := marker.OpenTag("team") + "\n# Team\n" + marker.CloseTag("team") + "\n"
 	writeFile(t, dir, relPath, content)
-	mustWriteManagedKeys(t, dir, relPath, []string{"roles"})
+	mustWriteManagedKeys(t, dir, relPath, []string{"team"})
 
 	results, err := governance.CheckDrift(dir)
 	if err != nil {
@@ -48,7 +48,7 @@ func TestCheckDrift_MarkerFile_Stripped(t *testing.T) {
 	dir := t.TempDir()
 	relPath := "CLAUDE.md"
 	writeFile(t, dir, relPath, "# No markers here\n")
-	mustWriteManagedKeys(t, dir, relPath, []string{"roles"})
+	mustWriteManagedKeys(t, dir, relPath, []string{"team"})
 
 	results, err := governance.CheckDrift(dir)
 	if err != nil {
@@ -62,10 +62,10 @@ func TestCheckDrift_MarkerFile_Stripped(t *testing.T) {
 func TestCheckDrift_MultipleMarkerKeys_PartialStrip(t *testing.T) {
 	dir := t.TempDir()
 	relPath := "AGENTS.md"
-	// Only "memory" markers are present; "roles" markers are stripped.
+	// Only "memory" markers are present; "team" markers are stripped.
 	content := marker.OpenTag("memory") + "\n# Memory\n" + marker.CloseTag("memory") + "\n"
 	writeFile(t, dir, relPath, content)
-	mustWriteManagedKeys(t, dir, relPath, []string{"memory", "roles"})
+	mustWriteManagedKeys(t, dir, relPath, []string{"memory", "team"})
 
 	results, err := governance.CheckDrift(dir)
 	if err != nil {
@@ -79,7 +79,7 @@ func TestCheckDrift_MultipleMarkerKeys_PartialStrip(t *testing.T) {
 func TestCheckDrift_FileDeleted(t *testing.T) {
 	dir := t.TempDir()
 	relPath := "AGENTS.md"
-	mustWriteManagedKeys(t, dir, relPath, []string{"roles"})
+	mustWriteManagedKeys(t, dir, relPath, []string{"team"})
 
 	results, err := governance.CheckDrift(dir)
 	if err != nil {

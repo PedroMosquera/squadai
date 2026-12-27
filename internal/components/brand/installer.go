@@ -72,7 +72,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 
 	var actions []domain.PlannedAction
 	for _, tgt := range brandTargets(adapter, homeDir, projectDir) {
-		action, err := planTarget(domain.BlockOwner(adapter.ID(), projectDir, tgt.path), tgt)
+		action, err := planTarget(domain.BlockOwner(adapter.ID(), projectDir, tgt.path), projectDir, tgt)
 		if err != nil {
 			return nil, err
 		}
@@ -83,8 +83,8 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 
 // planTarget computes the planned action for a single banner target file.
 // owner is "" for the shared AGENTS.md, which gets the generic banner.
-func planTarget(owner domain.AgentID, tgt brandTarget) (domain.PlannedAction, error) {
-	existing, err := fileutil.ReadFileOrEmpty(tgt.path)
+func planTarget(owner domain.AgentID, projectDir string, tgt brandTarget) (domain.PlannedAction, error) {
+	existing, err := fileutil.ReadTarget(projectDir, tgt.path)
 	if err != nil {
 		return domain.PlannedAction{}, fmt.Errorf("read target file: %w", err)
 	}
@@ -141,7 +141,7 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 	fenced := "```text\n" + banner + "\n```\n"
 	updated := InjectContent(string(existing), action.Agent, fenced)
 
-	_, err = fileutil.WriteAtomic(action.TargetPath, []byte(updated), 0644)
+	_, err = fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, []byte(updated), 0644)
 	if err != nil {
 		return fmt.Errorf("write target: %w", err)
 	}
@@ -161,7 +161,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 		if tgt.global {
 			checkPrefix = "brand-global"
 		}
-		targetResults, err := verifyTarget(domain.BlockOwner(adapter.ID(), projectDir, tgt.path), tgt.path, checkPrefix)
+		targetResults, err := verifyTarget(domain.BlockOwner(adapter.ID(), projectDir, tgt.path), projectDir, tgt.path, checkPrefix)
 		if err != nil {
 			return nil, err
 		}
@@ -171,7 +171,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 }
 
 // verifyTarget checks a single banner target file.
-func verifyTarget(owner domain.AgentID, promptPath, checkPrefix string) ([]domain.VerifyResult, error) {
+func verifyTarget(owner domain.AgentID, projectDir, promptPath, checkPrefix string) ([]domain.VerifyResult, error) {
 	var results []domain.VerifyResult
 
 	// Check file exists.
@@ -190,7 +190,7 @@ func verifyTarget(owner domain.AgentID, promptPath, checkPrefix string) ([]domai
 	})
 
 	// Check marker section exists.
-	content, err := os.ReadFile(promptPath)
+	content, err := fileutil.ReadTarget(projectDir, promptPath)
 	if err != nil {
 		return nil, fmt.Errorf("read target: %w", err)
 	}
@@ -284,8 +284,6 @@ func InjectContent(document string, agentID domain.AgentID, content string) stri
 	if agentID == "" {
 		return marker.InjectSection(marker.StripScoped(document, SectionID), SectionID, content)
 	}
-	if marker.HasSection(document, SectionID) {
-		document = marker.InjectSection(document, SectionID, "")
-	}
+	document = marker.InjectSection(document, SectionID, "")
 	return marker.InjectSection(document, SectionIDForAgentID(agentID), content)
 }

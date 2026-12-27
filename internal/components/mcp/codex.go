@@ -53,13 +53,24 @@ func (i *Installer) tomlPlan(agent domain.AgentID, path string) (codexconfig.Pla
 	for _, name := range slices.Sorted(maps.Keys(p.Stayed)) {
 		notes = append(notes, fmt.Sprintf("This project gives the %s server other values now. Your settings for it stay in %s: %s.", name, path, strings.Join(p.Stayed[name], ", ")))
 	}
+	went := p.UserFields()
+	for _, name := range slices.Sorted(maps.Keys(went)) {
+		notes = append(notes, wentNote(name, path, went[name]))
+	}
+	for _, name := range slices.Sorted(maps.Keys(p.Unknown)) {
+		notes = append(notes, fmt.Sprintf("SquadAI has no record of who set these on the %s server in %s, so they stay: %s. Take out what is not yours, it could be from another project.", name, path, strings.Join(p.Unknown[name], ", ")))
+	}
 	for _, name := range slices.Sorted(maps.Keys(p.Dropped)) {
 		settings := strings.Join(p.Dropped[name], ", ")
 		if tables[name] == "" {
 			notes = append(notes, fmt.Sprintf("Codex does not start with settings for a server that it does not have, and there is no %s server in %s. SquadAI took these out: %s.", name, path, settings))
 			continue
 		}
-		notes = append(notes, fmt.Sprintf("The %s server runs something else now, so your settings for the earlier one were left out of %s: %s. Add them again if the new one needs them.", name, path, settings))
+		if p.StartsAsBefore(name) {
+			notes = append(notes, fmt.Sprintf("The %s server in %s has other values now, and this project did not set it up before, so these settings were left out: %s. Add them again if it needs them.", name, path, settings))
+			continue
+		}
+		notes = append(notes, leftOutNote(name, path, p.Dropped[name]))
 	}
 	return p, notes, err
 }
@@ -69,7 +80,7 @@ func (i *Installer) planTOMLConfigFile(adapter domain.Adapter, targetPath string
 	if err != nil {
 		return nil, err
 	}
-	i.notes = nil
+	i.notes, i.blocked = nil, nil
 	for _, name := range slices.Sorted(maps.Keys(p.Shared)) {
 		i.notes = append(i.notes, fmt.Sprintf("Codex has one %s server for all projects, and keeps the one that %s set up. To change it, change the setup of both projects and run 'squadai apply' in each. Settings that you add to it in %s stay.", name, p.Shared[name], targetPath))
 	}
@@ -80,15 +91,13 @@ func (i *Installer) planTOMLConfigFile(adapter domain.Adapter, targetPath string
 		Action:     domain.ActionUpdate,
 		TargetPath: targetPath,
 	}
-	var without string
-	if len(p.Kept) > 0 {
-		without = ", without " + strings.Join(p.Kept, " and ") + " (you have your own)"
-	}
+	without := withoutServers(p.Kept)
 	switch {
 	case p.Problem != nil:
 		action.Action = domain.ActionSkip
 		action.Description = tomlPrefix + "MCP server configuration left as it is: " + p.Problem.Error()
 		i.notes = []string{fmt.Sprintf("Codex's MCP servers were not changed, because of a problem in %s: %v. Fix it and run 'squadai apply' again.", targetPath, p.Problem)}
+		i.blocked = []string{targetPath}
 		return []domain.PlannedAction{action}, nil
 	case p.Next == p.Now && p.OnRecord():
 		if len(i.servers) == 0 {
@@ -121,7 +130,7 @@ func (i *Installer) applyTOMLConfigFile(action domain.PlannedAction) error {
 		if err := os.MkdirAll(filepath.Dir(action.TargetPath), 0755); err != nil {
 			return fmt.Errorf("create config dir: %w", err)
 		}
-		if _, err := fileutil.WriteAtomic(action.TargetPath, []byte(p.Next), 0644); err != nil {
+		if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, []byte(p.Next), 0644); err != nil {
 			return fmt.Errorf("write MCP TOML config: %w", err)
 		}
 	}

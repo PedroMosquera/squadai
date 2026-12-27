@@ -209,7 +209,13 @@ func serverIn(text string) map[string]any {
 }
 
 func sameStart(a, b map[string]any) bool {
-	return a != nil && b != nil && !slices.ContainsFunc(startKeys, func(key string) bool { return !reflect.DeepEqual(a[key], b[key]) })
+	return a != nil && b != nil && reflect.DeepEqual(a["url"], b["url"]) && slices.Equal(words(a), words(b))
+}
+
+// words returns the command of server and its arguments, which can be in one list,
+// and an empty list of arguments says the same as none.
+func words(server map[string]any) []string {
+	return StartOf(map[string]any{"command": server["command"], "args": server["args"]})
 }
 
 // merged is one of SquadAI's servers together with what the user added to it.
@@ -254,7 +260,7 @@ func (f *file) merge(name, now, wrote string, old *table, moved bool) (*merged, 
 	}
 
 	m := &merged{server: map[string]any{}, drop: map[string]bool{}}
-	another := moved || !sameServer(name, in, now)
+	another := moved || !SameServer(name, in, serverIn(now), isOffer(name, now, false))
 	changed := !reflect.DeepEqual(settingsOf(wrote), settingsOf(now))
 	for key, value := range in {
 		next := want[key]
@@ -331,15 +337,15 @@ func (f *file) merge(name, now, wrote string, old *table, moved bool) (*merged, 
 	return m, nil
 }
 
-// sameServer reports whether what the user gave the server was may go to the table
-// now. The command of a project has to be the same, also in its version. Only
-// SquadAI's own server can be newer.
-func sameServer(name string, was map[string]any, now string) bool {
-	if sameStart(was, serverIn(now)) {
+// SameServer reports whether what the user gave the server was may go to now. The
+// command of a project has to be the same, also in its version. Only a server that
+// is offered, which is SquadAI's own, can be newer.
+func SameServer(name string, was, now map[string]any, offered bool) bool {
+	if sameStart(was, now) {
 		return true
 	}
-	from := anyVersion(startOf(was))
-	return isOffer(name, now, false) && (slices.Equal(from, anyVersion(offer(name))) || name == "github" && slices.Equal(from, oldGitHub))
+	from := AnyVersion(StartOf(was))
+	return offered && (slices.Equal(from, AnyVersion(offer(name))) || name == "github" && slices.Equal(from, oldGitHub))
 }
 
 // withoutTrust returns the part of a setting of the user that may go to a server
@@ -368,6 +374,12 @@ func withoutTrust(key string, value any) any {
 func missing(key string, had, next any) []string {
 	if had == nil || reflect.DeepEqual(had, next) {
 		return nil
+	}
+	if list, ok := had.([]any); ok {
+		all, _ := next.([]any)
+		if !slices.ContainsFunc(list, func(v any) bool { return !contains(all, v) }) {
+			return nil
+		}
 	}
 	parts, ok := had.(map[string]any)
 	if !ok {

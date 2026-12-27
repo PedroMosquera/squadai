@@ -63,7 +63,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	actionID := fmt.Sprintf("%s-workflow-%s", adapter.ID(), filename)
 	description := fmt.Sprintf("workflow:%s:%s", i.config.Methodology, filename)
 
-	existing, err := fileutil.ReadFileOrEmpty(targetPath)
+	existing, err := fileutil.ReadTarget(projectDir, targetPath)
 	if err != nil {
 		return nil, fmt.Errorf("read workflow %s: %w", filename, err)
 	}
@@ -119,7 +119,7 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 		return fmt.Errorf("create workflows dir: %w", err)
 	}
 
-	if _, err := fileutil.WriteAtomic(action.TargetPath, []byte(content), 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, []byte(content), 0644); err != nil {
 		return fmt.Errorf("write workflow: %w", err)
 	}
 
@@ -171,11 +171,12 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 	targetPath := filepath.Join(workflowsDir, filename)
 	checkName := fmt.Sprintf("workflow-%s", filename)
 
-	data, err := os.ReadFile(targetPath)
+	data, err := fileutil.ReadText(targetPath)
 	if err != nil {
 		return []domain.VerifyResult{{
 			Check:     checkName + "-exists",
 			Passed:    false,
+			Path:      domain.ProjectPath(projectDir, targetPath),
 			Severity:  domain.SeverityError,
 			Component: "workflows",
 			Message:   fmt.Sprintf("workflow file not found: %s", targetPath),
@@ -194,6 +195,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 	return []domain.VerifyResult{{
 		Check:     checkName + "-current",
 		Passed:    false,
+		Path:      domain.ProjectPath(projectDir, targetPath),
 		Severity:  domain.SeverityError,
 		Component: "workflows",
 		Message:   fmt.Sprintf("workflow %s content does not match expected", filename),

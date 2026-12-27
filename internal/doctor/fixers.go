@@ -70,7 +70,7 @@ func fixCreateUserConfig(_ context.Context, d *Doctor) error {
 	}
 
 	path := config.UserConfigPath(d.homeDir)
-	if _, err := fileutil.WriteAtomic(path, data, 0o644); err != nil {
+	if _, err := fileutil.WriteAtomic("", path, data, 0o644); err != nil {
 		return fmt.Errorf("write default user config: %w", err)
 	}
 	return nil

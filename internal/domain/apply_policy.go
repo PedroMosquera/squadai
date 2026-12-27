@@ -74,6 +74,12 @@ type PolicyAware interface {
 	SetApplyPolicy(ApplyPolicy)
 }
 
+// SkipRecorder is an optional interface for component installers that have
+// something to put on record about a file that apply leaves as it is.
+type SkipRecorder interface {
+	RecordSkipped(action PlannedAction) error
+}
+
 // UserValueAware is an optional interface for component installers that merge
 // into files with values of the user. OnlyUserValuesDiffer reports whether the
 // action would write nothing if those values are kept.

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -39,7 +40,7 @@ func TestKeyOrder_AC_1_MarshalKeepsOrderAtEveryLevel(t *testing.T) {
     }
   ],
   "new1": {},
-  "new2": "\u003cb\u003e\u0026"
+  "new2": "<b>&"
 }
 `
 	if string(got) != want {
@@ -63,7 +64,7 @@ func TestKeyOrder_AC_2_SortedOrMissingInputMatchesMarshalIndent(t *testing.T) {
 			t.Errorf("%s input: got:\n%s\nwant:\n%s", name, got, want)
 		}
 	}
-	got, err := MarshalForFile(filepath.Join(t.TempDir(), "missing.json"), doc)
+	got, err := MarshalForFile("", filepath.Join(t.TempDir(), "missing.json"), doc)
 	if err != nil || string(got) != want {
 		t.Errorf("missing file: err %v, got:\n%s", err, got)
 	}
@@ -90,7 +91,25 @@ func TestKeyOrder_ReadsPastArrays(t *testing.T) {
 }
 
 func TestMarshalForFile_UnreadableFileIsAnError(t *testing.T) {
-	if _, err := MarshalForFile(t.TempDir(), map[string]any{}); err == nil {
+	if _, err := MarshalForFile("", t.TempDir(), map[string]any{}); err == nil {
 		t.Error("a path that cannot be read must not silently fall back to sorted keys")
+	}
+}
+
+func TestKeyOrder_ChangesToACloneLeaveTheOriginalAlone(t *testing.T) {
+	const doc = `{"z": {"b": 1, "a": 2, "c": 3}, "y": 1}`
+	order := ReadKeyOrder([]byte(doc))
+	clone := order.Clone()
+	clone.Remove("z")
+	clone.Child("z").Remove("b")
+	clone.Child("z").Insert(0, "new")
+	if got := order.Keys(); !slices.Equal(got, []string{"z", "y"}) {
+		t.Errorf("keys = %v", got)
+	}
+	if got := order.Child("z").Keys(); !slices.Equal(got, []string{"b", "a", "c"}) {
+		t.Errorf("keys of z = %v", got)
+	}
+	if got := clone.Child("z").Keys(); !slices.Equal(got, []string{"new", "a", "c"}) {
+		t.Errorf("keys of z in the clone = %v", got)
 	}
 }

@@ -48,8 +48,8 @@ func TestStartAgent_IsSavedAppliedAndTakenAwayAgain(t *testing.T) {
 	if got := ClaudeStartAgent(dir); got != "orchestrator" {
 		t.Fatalf("start agent = %q after apply", got)
 	}
-	if pending, _, err := PendingFiles(os.Getenv("HOME"), dir); err != nil || len(pending) > 0 {
-		t.Errorf("a second apply still wants to write %v (%v)", pending, err)
+	if files, err := PlanFiles(os.Getenv("HOME"), dir); err != nil || len(files.Pending) > 0 {
+		t.Errorf("a second apply still wants to write %v (%v)", files.Pending, err)
 	}
 
 	runOK(t, removeCmd, "--force")
@@ -138,5 +138,19 @@ func TestStartAgent_OneTheUserChoseLaterIsNeverRemoved(t *testing.T) {
 				t.Errorf("the user's own start agent became %q", got)
 			}
 		})
+	}
+}
+
+func TestClaudeStartAgent_LeavesALinkOutOfTheProjectAlone(t *testing.T) {
+	project, outside := t.TempDir(), filepath.Join(t.TempDir(), "settings.json")
+	writeUserFile(t, outside, `{"agent":"private"}`)
+	if err := os.Mkdir(filepath.Join(project, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(project, ".claude", "settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	if got := ClaudeStartAgent(project); got != "" {
+		t.Errorf("start agent = %q, want none", got)
 	}
 }

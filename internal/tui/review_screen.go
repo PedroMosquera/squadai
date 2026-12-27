@@ -382,7 +382,7 @@ func (m reviewModel) listPage() page {
 	p := page{title: "Review changes", side: count(len(m.shown), "change", "changes")}
 	if len(m.shown) == 0 {
 		p.add(successStyle.Bold(true).Render("✓ Nothing to change"))
-		p.add(mutedStyle.Render("Your files already match your setup."))
+		p.add(mutedStyle.Render("There is nothing left to write."))
 		if len(m.groups) > 0 {
 			p.add("")
 			p.add(treeLines(m.branches(), width)...)

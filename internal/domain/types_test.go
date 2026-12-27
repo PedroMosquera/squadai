@@ -275,8 +275,8 @@ func TestValidationError_Message(t *testing.T) {
 	if !stringContains(msg, "config.json") {
 		t.Errorf("error message should contain source, got: %s", msg)
 	}
-	if !stringContains(msg, "2 issue") {
-		t.Errorf("error message should contain issue count, got: %s", msg)
+	if !stringContains(msg, "bad field; missing value") {
+		t.Errorf("error message should contain the issues, got: %s", msg)
 	}
 }
 

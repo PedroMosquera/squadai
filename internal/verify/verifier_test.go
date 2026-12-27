@@ -790,11 +790,8 @@ func TestVerify_HealthCheck_ConfiguredButNotDetected(t *testing.T) {
 	for _, r := range report.Results {
 		if r.Check == "agent-claude-code-detected" {
 			found = true
-			if r.Passed {
-				t.Error("claude-code should fail — configured but not detected")
-			}
-			if r.Severity != domain.SeverityError {
-				t.Errorf("configured-but-not-detected should be error, got %q", r.Severity)
+			if !r.Passed || r.Severity != domain.SeverityWarning {
+				t.Errorf("configured but not detected: passed %v, severity %q, want a warning", r.Passed, r.Severity)
 			}
 		}
 	}
@@ -802,8 +799,8 @@ func TestVerify_HealthCheck_ConfiguredButNotDetected(t *testing.T) {
 		t.Error("expected agent-claude-code-detected health check")
 	}
 
-	if report.AllPass {
-		t.Error("should not pass when configured adapter is not detected")
+	if !report.AllPass {
+		t.Error("a tool that only a teammate has must not fail verify")
 	}
 }
 

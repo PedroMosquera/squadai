@@ -2,10 +2,15 @@ package marker
 
 import (
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 )
 
-const prefix = "squadai"
+const (
+	prefix        = "squadai"
+	byteOrderMark = "\uFEFF"
+)
 
 // OpenTag returns the opening marker for a section.
 //
@@ -36,130 +41,247 @@ func HashCloseTag(sectionID string) string {
 	return fmt.Sprintf("# %s:%s:end", prefix, sectionID)
 }
 
-// InjectSection inserts or replaces content between marker tags in a document.
+// ids are all sections that a version of SquadAI has written. "ID:agent" is one
+// of them for a single agent. Markers with another ID are text of the user.
+var ids = []string{
+	"agents-md", "brand", "copilot-instructions", "efficiency", "mcp",
+	"memory", "memory-protocol", "refinement", "team", "team-standards",
+}
+
+// Known reports whether SquadAI writes sections with this ID.
+func Known(sectionID string) bool {
+	base, _, _ := strings.Cut(sectionID, ":")
+	return slices.Contains(ids, base)
+}
+
+// InjectSection inserts, replaces or, with empty content, removes a section.
 //
-// Behavior:
-//   - If both open and close markers exist: replaces content between them.
-//   - If content is empty: removes the entire section including markers.
-//   - If section not found: appends at end with markers.
-//   - Content outside markers is never modified.
+// Only an opening marker followed by its own closing marker, each alone on its
+// line, is a section. Of pairs inside each other none is. Every other marker is
+// text of the user and stays, like all text outside the section. When the
+// document has several sections of this ID, the first is used and the rest are
+// removed. A new section goes at the end; removing it gives the bytes back that
+// were there before.
 func InjectSection(document, sectionID, content string) string {
-	return injectBetween(document, OpenTag(sectionID), CloseTag(sectionID), content)
+	return inject(document, false, sectionID, content)
 }
 
 // InjectHashSection is InjectSection for hash-comment markers (TOML/shell-style
 // files where HTML comments are invalid syntax).
 func InjectHashSection(document, sectionID, content string) string {
-	return injectBetween(document, HashOpenTag(sectionID), HashCloseTag(sectionID), content)
+	return inject(document, true, sectionID, content)
 }
 
-// injectBetween inserts or replaces content between arbitrary open/close tags.
-func injectBetween(document, open, close, content string) string {
-	openIdx := strings.Index(document, open)
-	closeIdx := strings.Index(document, close)
+type section struct {
+	id         string
+	hash       bool
+	start, end int // the markers and what is between them, without the last line end
+	body       string
+}
 
-	// Section exists — replace or remove.
-	if openIdx >= 0 && closeIdx >= 0 && closeIdx > openIdx {
-		before := document[:openIdx]
-		after := document[closeIdx+len(close):]
+var markerLine = regexp.MustCompile(`^(?:<!-- (/?)squadai:(\S+) -->|# squadai:(\S+):(start|end))[ \t]*\r?$`)
 
-		// Remove section entirely if content is empty.
-		if content == "" {
-			result := strings.TrimRight(before, "\n") + after
-			if strings.TrimSpace(result) == "" {
-				return ""
+// parseMarker returns the marker in line. SquadAI's are those with a known ID,
+// or with own.
+func parseMarker(line, own string) (id string, hash, closes, ok bool) {
+	m := markerLine.FindStringSubmatch(line)
+	if m == nil || m[2]+m[3] != own && !Known(m[2]+m[3]) {
+		return "", false, false, false
+	}
+	return m[2] + m[3], m[3] != "", m[1] != "" || m[4] == "end", true
+}
+
+// sections finds the sections of both marker styles, in document order. own is
+// an ID that counts although Known does not have it.
+func sections(document, own string) []section {
+	type opening struct {
+		section
+		bodyStart int
+		holds     bool // another marker follows it
+	}
+	var found []section
+	var open []opening
+	for at := 0; at < len(document); {
+		next := len(document)
+		if i := strings.IndexByte(document[at:], '\n'); i >= 0 {
+			next = at + i + 1
+		}
+		start := at
+		if at == 0 && strings.HasPrefix(document, byteOrderMark) {
+			start = len(byteOrderMark)
+		}
+		line := strings.TrimSuffix(document[start:next], "\n")
+		if id, hash, closes, ok := parseMarker(line, own); ok {
+			last := len(open) - 1
+			for closes && last >= 0 && (open[last].id != id || open[last].hash != hash) {
+				last--
 			}
-			return result
+			switch {
+			case !closes:
+				open = append(open, opening{section{id: id, hash: hash, start: start}, next, false})
+			case last < 0:
+				for i := range open {
+					open[i].holds = true
+				}
+			default:
+				s := open[last]
+				if s.holds || last < len(open)-1 {
+					found = slices.DeleteFunc(found, func(inner section) bool { return inner.start > s.start })
+				} else {
+					s.body = document[s.bodyStart:at]
+					s.end = start + len(strings.TrimSuffix(line, "\r"))
+					found = append(found, s.section)
+				}
+				open = open[:last]
+				for i := range open {
+					open[i].holds = true
+				}
+			}
 		}
+		at = next
+	}
+	return found
+}
 
-		return before + open + "\n" + content + "\n" + close + after
+func find(document string, hash bool, sectionID string) []section {
+	return slices.DeleteFunc(sections(document, sectionID), func(s section) bool { return s.id != sectionID || s.hash != hash })
+}
+
+func inject(document string, hash bool, sectionID, content string) string {
+	open, close := OpenTag(sectionID), CloseTag(sectionID)
+	if hash {
+		open, close = HashOpenTag(sectionID), HashCloseTag(sectionID)
+	}
+	block := open + "\n" + escape(content) + "\n" + close
+	if content != "" {
+		// 0.11 and older did not escape the content.
+		document = strings.Replace(document, open+"\n"+content+"\n"+close, block, 1)
 	}
 
-	// Section not found — append.
-	if content == "" {
+	found := find(document, hash, sectionID)
+	for i, s := range slices.Backward(found) {
+		if i == 0 && content != "" {
+			return document[:s.start] + block + document[s.end:]
+		}
+		document = remove(document, s)
+	}
+	switch {
+	case content == "":
 		return document
+	case document == "":
+		return block + "\n"
+	case strings.HasSuffix(document, "\n"):
+		return document + "\n" + block + "\n"
+	default:
+		// No line end after the block tells remove that there was none before it.
+		return document + "\n\n" + block
 	}
+}
 
-	block := open + "\n" + content + "\n" + close + "\n"
-
-	if document == "" {
-		return block
+// remove takes out a section and the blank line that inject put before it.
+func remove(document string, s section) string {
+	before, after := document[:s.start], document[s.end:]
+	rest, ended := strings.CutPrefix(strings.TrimPrefix(after, "\r"), "\n")
+	switch {
+	case !ended:
+		before = cutLastSuffix(before, "\r\n\r\n", "\n\n")
+	case strings.HasSuffix(before, "\n\r\n"):
+		before = strings.TrimSuffix(before, "\r\n")
+	case strings.HasSuffix(before, "\n\n"), before == "\n":
+		before = strings.TrimSuffix(before, "\n")
 	}
+	if strings.TrimSpace(strings.TrimPrefix(before+rest, byteOrderMark)) == "" {
+		return ""
+	}
+	return before + rest
+}
 
-	// Ensure a blank line before the new section.
-	if !strings.HasSuffix(document, "\n\n") {
-		if strings.HasSuffix(document, "\n") {
-			document += "\n"
-		} else {
-			document += "\n\n"
+func cutLastSuffix(s string, suffixes ...string) string {
+	for _, suffix := range suffixes {
+		if cut, ok := strings.CutSuffix(s, suffix); ok {
+			return cut
 		}
 	}
+	return s
+}
 
-	return document + block
+// escape indents the marker lines in content by one space, so that they do not
+// end the section. unescape is its exact opposite.
+func escape(content string) string {
+	return mapMarkerLines(content, func(line string) string { return " " + line })
+}
+
+func unescape(content string) string {
+	return mapMarkerLines(content, func(line string) string { return strings.TrimPrefix(line, " ") })
+}
+
+func mapMarkerLines(content string, f func(line string) string) string {
+	if !strings.Contains(content, prefix+":") {
+		return content
+	}
+	lines := strings.Split(content, "\n")
+	for i, line := range lines {
+		if _, _, _, ok := parseMarker(strings.TrimLeft(line, " "), ""); ok {
+			lines[i] = f(line)
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // ExtractSection returns the content between markers, or empty string if not found.
 func ExtractSection(document, sectionID string) string {
-	return extractBetween(document, OpenTag(sectionID), CloseTag(sectionID))
+	return extract(document, false, sectionID)
 }
 
 // ExtractHashSection is ExtractSection for hash-comment markers.
 func ExtractHashSection(document, sectionID string) string {
-	return extractBetween(document, HashOpenTag(sectionID), HashCloseTag(sectionID))
+	return extract(document, true, sectionID)
 }
 
-// extractBetween returns the content between arbitrary open/close tags.
-func extractBetween(document, open, close string) string {
-	openIdx := strings.Index(document, open)
-	closeIdx := strings.Index(document, close)
-
-	if openIdx < 0 || closeIdx < 0 || closeIdx <= openIdx {
+func extract(document string, hash bool, sectionID string) string {
+	found := find(document, hash, sectionID)
+	if len(found) == 0 {
 		return ""
 	}
-
-	between := document[openIdx+len(open) : closeIdx]
-	return strings.TrimPrefix(strings.TrimSuffix(strings.TrimRight(between, "\n"), "\n"), "\n")
+	return found[0].content()
 }
 
-// HasSection reports whether a document contains the markers for a section.
+// ExtractSections returns the content of every section of this ID.
+func ExtractSections(document, sectionID string) []string {
+	var out []string
+	for _, s := range find(document, false, sectionID) {
+		out = append(out, s.content())
+	}
+	return out
+}
+
+func (s section) content() string { return unescape(strings.TrimRight(s.body, "\n")) }
+
+// HasSection reports whether a document contains the section exactly once.
+// Several sections of one ID need InjectSection to become one again.
 func HasSection(document, sectionID string) bool {
-	return strings.Contains(document, OpenTag(sectionID)) &&
-		strings.Contains(document, CloseTag(sectionID))
+	return len(find(document, false, sectionID)) == 1
 }
 
-// HasHashSection reports whether a document contains hash-comment markers for a section.
+// HasHashSection is HasSection for hash-comment markers.
 func HasHashSection(document, sectionID string) bool {
-	return strings.Contains(document, HashOpenTag(sectionID)) &&
-		strings.Contains(document, HashCloseTag(sectionID))
+	return len(find(document, true, sectionID)) == 1
 }
 
 // SectionIDs returns the IDs of the HTML-comment sections in document, each
 // once, in order of first appearance.
 func SectionIDs(document string) []string {
-	openPrefix := fmt.Sprintf("<!-- %s:", prefix)
-	seen := make(map[string]struct{})
-	var ids []string
-	search := document
-	for {
-		idx := strings.Index(search, openPrefix)
-		if idx < 0 {
-			break
+	return sectionIDs(document, false)
+}
+
+func sectionIDs(document string, hash bool) []string {
+	var out []string
+	for _, s := range sections(document, "") {
+		if s.hash == hash && !slices.Contains(out, s.id) {
+			out = append(out, s.id)
 		}
-		rest := search[idx+len(openPrefix):]
-		end := strings.Index(rest, " -->")
-		if end < 0 {
-			break
-		}
-		id := rest[:end]
-		if !strings.HasPrefix(id, "/") {
-			if _, exists := seen[id]; !exists {
-				seen[id] = struct{}{}
-				ids = append(ids, id)
-			}
-		}
-		search = rest[end+len(" -->"):]
 	}
-	return ids
+	return out
 }
 
 // StripAll removes all squadai marker blocks from document.
@@ -172,30 +294,13 @@ func StripAll(document string) (string, bool) {
 // StripAllExcept is StripAll leaving the keep sections in place. The bool
 // reports whether anything was removed.
 func StripAllExcept(document string, keep ...string) (string, bool) {
-	kept := make(map[string]bool, len(keep))
-	for _, id := range keep {
-		kept[id] = true
-	}
-	result := document
 	found := false
-	for _, id := range SectionIDs(document) {
-		if kept[id] {
-			continue
+	for _, s := range slices.Backward(sections(document, "")) {
+		if !slices.Contains(keep, s.id) {
+			document, found = remove(document, s), true
 		}
-		result = InjectSection(result, id, "")
-		found = true
 	}
-	for _, id := range discoverHashSectionIDs(document) {
-		if kept[id] {
-			continue
-		}
-		result = InjectHashSection(result, id, "")
-		found = true
-	}
-	if !found {
-		return document, false
-	}
-	return result, true
+	return document, found
 }
 
 // StripScoped removes every adapter-scoped variant of base ("base:<agent>"),
@@ -207,30 +312,4 @@ func StripScoped(document, base string) string {
 		}
 	}
 	return document
-}
-
-// discoverHashSectionIDs scans a document for hash-comment open tags
-// ("# squadai:<id>:start" on its own line) and returns the unique section IDs.
-func discoverHashSectionIDs(document string) []string {
-	openPrefix := fmt.Sprintf("# %s:", prefix)
-	const openSuffix = ":start"
-
-	seen := make(map[string]struct{})
-	var ids []string
-
-	for _, line := range strings.Split(document, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if !strings.HasPrefix(trimmed, openPrefix) || !strings.HasSuffix(trimmed, openSuffix) {
-			continue
-		}
-		id := trimmed[len(openPrefix) : len(trimmed)-len(openSuffix)]
-		if id == "" {
-			continue
-		}
-		if _, exists := seen[id]; !exists {
-			seen[id] = struct{}{}
-			ids = append(ids, id)
-		}
-	}
-	return ids
 }

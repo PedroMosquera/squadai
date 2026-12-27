@@ -33,7 +33,7 @@ func buildMCPConfig(t *testing.T, home, project string, adapters map[domain.Agen
 		userCfg.Adapters[string(id)] = domain.AdapterConfig{Enabled: enabled}
 		projAdapters[string(id)] = domain.AdapterConfig{Enabled: enabled}
 	}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatalf("write user config: %v", err)
 	}
 	projCfg := &domain.ProjectConfig{
@@ -45,7 +45,7 @@ func buildMCPConfig(t *testing.T, home, project string, adapters map[domain.Agen
 		},
 		MCP: cli.DefaultMCPServers(),
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 	user, err := config.LoadUser(home)
@@ -180,7 +180,7 @@ func TestFullPipeline_VSCode_MigratesLegacyMCPKeepingUserServer(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(legacyPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	seed := `{"servers": {"context7": {"type": "http", "url": "https://mcp.context7.com/mcp"}, "my-db": {"command": "pg-mcp"}}}`
+	seed := `{"servers": {"context7": {"command": "npx", "args": ["-y", "@upstash/context7-mcp@latest"]}, "my-db": {"command": "pg-mcp"}}}`
 	if err := os.WriteFile(legacyPath, []byte(seed), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +212,7 @@ func TestFullPipeline_Pi_MigratesLegacyMCPOutOfPiJSON(t *testing.T) {
 	adapters := []domain.Adapter{pi.New()}
 
 	piJSON := filepath.Join(project, "pi.json")
-	seed := `{"mcp": {"context7": {"type": "remote", "url": "https://mcp.context7.com/mcp"}, "mine": {"type": "local", "command": ["my-mcp"]}}}`
+	seed := `{"mcp": {"context7": {"type": "local", "command": ["npx", "-y", "@upstash/context7-mcp@latest"]}, "mine": {"type": "local", "command": ["my-mcp"]}}}`
 	if err := os.WriteFile(piJSON, []byte(seed), 0o644); err != nil {
 		t.Fatal(err)
 	}

@@ -114,7 +114,12 @@ func Reindex(projectDir string) (int, error) {
 			return nil
 		}
 
-		data, readErr := os.ReadFile(path)
+		rel, relErr := filepath.Rel(projectDir, path)
+		if relErr != nil {
+			return nil
+		}
+		// The index is shown to agents, and a cloned project can hold links to private files.
+		data, readErr := fileutil.ReadInside(projectDir, rel)
 		if readErr != nil {
 			return nil
 		}
@@ -123,11 +128,6 @@ func Reindex(projectDir string) (int, error) {
 		body := stripFrontmatter(content)
 		firstLine := firstNonEmptyLine(body)
 		words := tokenize(content)
-
-		rel, relErr := filepath.Rel(projectDir, path)
-		if relErr != nil {
-			rel = path
-		}
 
 		entries = append(entries, IndexEntry{
 			Path:      rel,
@@ -151,21 +151,19 @@ func Reindex(projectDir string) (int, error) {
 	}
 
 	destPath := filepath.Join(projectDir, indexPath)
-	if _, err := fileutil.WriteAtomic(destPath, data, 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(projectDir, destPath, data, 0644); err != nil {
 		return 0, err
 	}
 
 	return len(entries), nil
 }
 
-// LoadIndex reads .squadai/memory-index.json. Returns empty Index if absent.
+// LoadIndex reads .squadai/memory-index.json. Returns empty Index if absent, or if
+// it is a link out of the project: the index of another one is not for this one's agents.
 func LoadIndex(projectDir string) (Index, error) {
 	path := filepath.Join(projectDir, indexPath)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return Index{}, nil
-		}
+	data, err := fileutil.ReadTarget(projectDir, path)
+	if err != nil || len(data) == 0 {
 		return Index{}, err
 	}
 

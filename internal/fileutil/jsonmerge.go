@@ -131,7 +131,7 @@ type MergeAndWriteResult struct {
 // Returns an error only for IO / parse failures. Unresolved conflicts are
 // reported as a VALUE in MergeAndWriteResult.Conflicts — the caller decides
 // how to surface them (domain.ConflictError for CLI/TUI).
-func MergeAndWriteJSON(path string, incoming map[string]any, managedKeys, overrides []string, perm os.FileMode) (MergeAndWriteResult, error) {
+func MergeAndWriteJSON(projectDir, path string, incoming map[string]any, managedKeys, overrides []string, perm os.FileMode) (MergeAndWriteResult, error) {
 	existing, err := ReadJSONFile(path)
 	if err != nil {
 		return MergeAndWriteResult{}, fmt.Errorf("read existing: %w", err)
@@ -145,12 +145,12 @@ func MergeAndWriteJSON(path string, incoming map[string]any, managedKeys, overri
 		return MergeAndWriteResult{Conflicts: conflicts}, nil
 	}
 
-	data, err := MarshalForFile(path, merged)
+	data, err := MarshalForFile(projectDir, path, merged)
 	if err != nil {
 		return MergeAndWriteResult{}, err
 	}
 
-	wr, err := WriteAtomic(path, data, perm)
+	wr, err := WriteAtomic(projectDir, path, data, perm)
 	if err != nil {
 		return MergeAndWriteResult{}, fmt.Errorf("write %s: %w", path, err)
 	}

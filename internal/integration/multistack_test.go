@@ -144,7 +144,7 @@ func buildConventionalConfigWithMeta(t *testing.T, home, project string, meta do
 
 	userCfg := domain.DefaultUserConfig()
 	userCfg.Adapters[string(domain.AgentOpenCode)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatalf("write user config: %v", err)
 	}
 
@@ -165,7 +165,7 @@ func buildConventionalConfigWithMeta(t *testing.T, home, project string, meta do
 		Team:        domain.DefaultTeam(domain.MethodologyConventional),
 		MCP:         cli.DefaultMCPServers(),
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), projCfg); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), projCfg); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -658,7 +658,7 @@ func TestMultiStack_Global_PythonAPI(t *testing.T) {
 	// Build config pointing at the globalDir as project (simulating --global).
 	userCfg := domain.DefaultUserConfig()
 	userCfg.Adapters[string(domain.AgentOpenCode)] = domain.AdapterConfig{Enabled: true}
-	if err := config.WriteJSON(config.UserConfigPath(home), userCfg); err != nil {
+	if err := config.WriteJSON("", config.UserConfigPath(home), userCfg); err != nil {
 		t.Fatalf("write user config: %v", err)
 	}
 
@@ -675,7 +675,7 @@ func TestMultiStack_Global_PythonAPI(t *testing.T) {
 		Copilot: domain.CopilotConfig{InstructionsTemplate: "standard"},
 		MCP:     cli.DefaultMCPServers(),
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(globalDir), projCfg); err != nil {
+	if err := config.WriteJSON(globalDir, config.ProjectConfigPath(globalDir), projCfg); err != nil {
 		t.Fatalf("write project config to globalDir: %v", err)
 	}
 

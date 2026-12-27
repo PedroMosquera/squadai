@@ -4,12 +4,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
+	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/model"
 	"github.com/PedroMosquera/squadai/internal/planner"
 	"github.com/PedroMosquera/squadai/internal/state"
@@ -66,7 +69,8 @@ func collectPreviewEntries(
 	homeDir, projectDir string,
 ) ([]domain.PreviewEntry, error) {
 	var out []domain.PreviewEntry
-	for _, inst := range installers {
+	for _, id := range slices.Sorted(maps.Keys(installers)) {
+		inst := installers[id]
 		pv, ok := inst.(domain.Previewer)
 		if !ok {
 			continue
@@ -100,10 +104,14 @@ func reviewEntries(
 		component domain.ComponentID
 		target    string
 	}
-	planned := make(map[key]bool, len(actions))
+	planned, skipped := make(map[key]bool, len(actions)), make(map[key]bool)
 	for _, a := range actions {
-		if a.Action != domain.ActionSkip && a.Mode == "" {
-			planned[key{a.Component, a.TargetPath}] = true
+		switch k := (key{a.Component, a.TargetPath}); {
+		case a.Mode != "":
+		case a.Action == domain.ActionSkip:
+			skipped[k] = true
+		default:
+			planned[k] = true
 		}
 	}
 	var entries []domain.PreviewEntry
@@ -111,7 +119,7 @@ func reviewEntries(
 	listed := make(map[string]bool, len(previews))
 	for _, e := range previews {
 		k, text := key{e.Component, e.TargetPath}, fmt.Sprintf("%#v", e)
-		if planned[k] && !listed[text] {
+		if (planned[k] || skipped[k] && len(e.Conflicts) > 0) && !listed[text] {
 			listed[text] = true
 			entries = append(entries, e)
 			described[k] = true
@@ -200,14 +208,13 @@ func runDiff(args []string, stdout io.Writer, homeDir, projectDir string) error 
 	if err != nil {
 		return err
 	}
-	applyDefaultProfile(merged)
 
 	adapters := DetectAdapters(homeDir)
-	p := planner.New()
-	actions, err := p.Plan(merged, adapters, homeDir, projectDir)
+	form, err := plainForm(merged, adapters, homeDir, projectDir)
 	if err != nil {
-		return fmt.Errorf("plan: %w", err)
+		return err
 	}
+	p, actions := form.planner, form.actions
 
 	// Filter to only non-skip actions.
 	var nonSkip []domain.PlannedAction
@@ -217,6 +224,18 @@ func runDiff(args []string, stdout io.Writer, homeDir, projectDir string) error 
 		}
 	}
 
+	if note := leftOutNote(merged); note != "" {
+		notes := stdout
+		if jsonOut {
+			notes = os.Stderr
+		}
+		fmt.Fprintf(notes, "%s\n\n", note)
+	}
+	if !jsonOut {
+		for _, a := range managed.LeftAsIs(actions) {
+			fmt.Fprintf(stdout, "=== %s\n\n", a.Description)
+		}
+	}
 	if len(nonSkip) == 0 {
 		if jsonOut {
 			fmt.Fprintln(stdout, "[]")
@@ -263,6 +282,14 @@ func runDiff(args []string, stdout io.Writer, homeDir, projectDir string) error 
 		}
 		fmt.Fprintln(stdout, string(data))
 		return diffExitErr(exitCode, len(nonSkip))
+	}
+
+	applied, err := managed.ReadApplied(projectDir)
+	if err != nil {
+		return err
+	}
+	if applied != nil {
+		fmt.Fprintf(stdout, "The last apply used %s. A plain apply goes back to the normal setup:\n\n", describeLimits(applied.Profile, applied.MaxTokens))
 	}
 
 	// Human-readable output.

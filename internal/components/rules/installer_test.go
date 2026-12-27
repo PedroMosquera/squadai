@@ -58,6 +58,45 @@ func TestNew_FileContent(t *testing.T) {
 	}
 }
 
+func TestPlan_StandardsThatEndInANewlineAreUpToDateAfterApply(t *testing.T) {
+	for name, cfg := range map[string]domain.RulesConfig{"file": {TeamStandardsFile: "standards.md"}, "inline": {TeamStandards: "Ours.\n"}} {
+		t.Run(name, func(t *testing.T) {
+			home, project := t.TempDir(), t.TempDir()
+			if err := os.MkdirAll(filepath.Join(project, ".squadai"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(project, ".squadai", "standards.md"), []byte("Ours.\n\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			inst, err := New(cfg, project)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, adapter := range []domain.Adapter{opencode.New(), windsurf.New()} {
+				actions, err := inst.Plan(adapter, home, project)
+				if err != nil || len(actions) != 1 {
+					t.Fatal(actions, err)
+				}
+				if err := inst.Apply(actions[0]); err != nil {
+					t.Fatal(err)
+				}
+				if again, err := inst.Plan(adapter, home, project); err != nil || again[0].Action != domain.ActionSkip {
+					t.Errorf("%s: apply would write again: %v, %v", adapter.ID(), again, err)
+				}
+				results, err := inst.Verify(adapter, home, project)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, r := range results {
+					if !r.Passed {
+						t.Errorf("%s: verify fails: %s", adapter.ID(), r.Message)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestNew_InlineTakesPrecedenceOverFile(t *testing.T) {
 	project := t.TempDir()
 	amDir := filepath.Join(project, ".squadai")

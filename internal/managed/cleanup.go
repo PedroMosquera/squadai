@@ -1,12 +1,12 @@
 package managed
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/PedroMosquera/squadai/internal/codexconfig"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
@@ -27,11 +27,14 @@ type StaleContent struct {
 	Created bool
 	// Kept reports whether a section the caller asked to keep is still there.
 	Kept bool
-	// Unreadable reports whether SquadAI has entries in a JSON file that is not
-	// a plain JSON object, or in a TOML file that cannot be edited safely, so
-	// they cannot be taken out. Problem says more about a TOML file.
+	// Unreadable reports whether SquadAI has entries in a JSON file that cannot
+	// be written back without damage, or in a TOML file that cannot be edited
+	// safely, so they cannot be taken out. Problem says more about a TOML file.
 	Unreadable bool
 	Problem    error
+	// Left names what is on record in a JSON file and stays, because nothing
+	// proves that SquadAI wrote it.
+	Left []string
 }
 
 // Deletable reports whether the whole file may be removed. Creation alone is
@@ -45,8 +48,8 @@ func (s StaleContent) Deletable() bool {
 // InspectStale computes what removing SquadAI's content from the file at path
 // would leave. Marker blocks (HTML or hash comments) are stripped from any
 // file; for .json files the top-level keys recorded in the sidecar are
-// removed instead. A JSON file that does not parse as an object reports
-// Found=false, so callers keep it. exists is false when path is absent.
+// removed instead. A JSON file that cannot be written back reports Found=false,
+// so callers keep it. exists is false when path is absent.
 func InspectStale(projectRoot, path string) (stale StaleContent, exists bool, err error) {
 	return InspectStaleKeeping(projectRoot, path)
 }
@@ -65,7 +68,7 @@ func InspectStaleParts(projectRoot, path string, parts ...string) (stale StaleCo
 }
 
 func inspectStale(projectRoot, path string, only, keep []string) (stale StaleContent, exists bool, err error) {
-	data, err := os.ReadFile(path)
+	data, err := fileutil.ReadText(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return StaleContent{}, false, nil
@@ -90,11 +93,14 @@ func inspectStale(projectRoot, path string, only, keep []string) (stale StaleCon
 		entry := doc.ManagedFiles[rel]
 		if len(only) > 0 {
 			entry.ManagedKeys = slices.DeleteFunc(slices.Clone(entry.ManagedKeys), func(k string) bool { return !slices.Contains(only, k) })
+			entry.Settings = nil // the settings component still uses those
 		}
-		stale.Stripped, stale.Found, stale.OnlySquadAI = stripOwnedJSON(data, entry)
-		var obj map[string]any
-		err := json.Unmarshal(data, &obj)
-		stale.Unreadable = len(entry.ManagedKeys) > 0 && err != nil
+		stale.Stripped, stale.Found, stale.OnlySquadAI, stale.Left = stripOwnedJSON(projectRoot, data, entry)
+		obj, err := fileutil.DecodeJSONObject(data)
+		if err != nil {
+			stale.Unreadable = len(entry.ManagedKeys) > 0 && (stale.Found || obj == nil)
+			stale.Stripped, stale.Found, stale.OnlySquadAI, stale.Left = data, false, false, nil
+		}
 		if stale.Created && len(only) == 0 && err == nil && len(obj) == 0 {
 			stale.Found, stale.OnlySquadAI = true, true
 		}
@@ -121,11 +127,7 @@ func inspectStale(projectRoot, path string, only, keep []string) (stale StaleCon
 	stale.Stripped = []byte(stripped)
 	stale.Found = stripped != string(data)
 	stale.OnlySquadAI = strings.TrimSpace(stripped) == ""
-	for _, id := range keep {
-		if marker.HasSection(stripped, id) {
-			stale.Kept = true
-		}
-	}
+	stale.Kept = slices.ContainsFunc(marker.SectionIDs(stripped), func(id string) bool { return slices.Contains(keep, id) })
 	return stale, true, nil
 }
 
@@ -137,7 +139,7 @@ func ApplyStale(projectRoot, path string, stale StaleContent) error {
 		return nil
 	}
 	if stale.Deletable() {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		if err := fileutil.Remove(projectRoot, path); err != nil {
 			return fmt.Errorf("remove %s: %w", path, err)
 		}
 	} else {
@@ -145,7 +147,7 @@ func ApplyStale(projectRoot, path string, stale StaleContent) error {
 		if err != nil {
 			return fmt.Errorf("stat %s: %w", path, err)
 		}
-		if _, err := fileutil.WriteAtomic(path, stale.Stripped, info.Mode().Perm()); err != nil {
+		if _, err := fileutil.WriteAtomic(projectRoot, path, stale.Stripped, info.Mode().Perm()); err != nil {
 			return fmt.Errorf("strip %s: %w", path, err)
 		}
 	}
@@ -171,103 +173,72 @@ func RegisterLegacyOwnership(key, marker string, owned func(current any) [][]str
 	legacyOwned[key] = legacyRule{marker: marker, owned: owned}
 }
 
-var restorableKeys = map[string]bool{}
-
-// RegisterRestorable marks key as one whose recorded previous value in
-// restore_values may be written back on removal. A restore_values entry
-// for any other key is ignored, so a committed .squadai/managed.json cannot
-// restore a value SquadAI never wrote. Not safe for concurrent use: call it
-// from init.
-func RegisterRestorable(key string) {
-	restorableKeys[key] = true
-}
-
-// stripOwnedJSON removes SquadAI's content from a JSON object: the recorded
-// previous user value for keys registered as restorable (restore_values), the recorded
-// nested paths for keys SquadAI merged into (permissions), the named children
-// or string array elements for keys with per-entry ownership (MCP servers,
-// plugin packages), a string while it still is the recorded one, the legacy
-// ownership registered for a key recorded whole by an older binary, otherwise
-// the whole owned top-level key. This is the single place that interprets the
-// sidecar for removal. Output matches MergeAndWriteJSON's format and keeps the
-// key order of data.
-func stripOwnedJSON(data []byte, entry managedFileEntry) (out []byte, found, empty bool) {
-	var obj map[string]any
-	if err := json.Unmarshal(data, &obj); err != nil || obj == nil {
-		return data, false, false
+// stripOwnedJSON removes SquadAI's content from a JSON object: of what recorded
+// returns for a key, or of the whole key when it is on record alone, the parts that
+// are proven to be SquadAI's. left names the others. This is the single place that
+// interprets the sidecar for removal.
+// Output matches MergeAndWriteJSON's format and keeps the key order of data.
+func stripOwnedJSON(projectRoot string, data []byte, entry managedFileEntry) (out []byte, found, empty bool, left []string) {
+	obj, _ := fileutil.DecodeJSONObject(data)
+	if obj == nil {
+		return data, false, false, nil
 	}
-	for _, key := range entry.ManagedKeys {
+	setup := sync.OnceValue(func() ProjectSetup { return setupOf(projectRoot) })
+	keys := slices.Clone(entry.ManagedKeys)
+	for key, rule := range legacyOwned {
+		if slices.Contains(keys, rule.marker) && !slices.Contains(keys, key) {
+			keys = append(keys, key) // an older version dropped it with the user's values in it
+		}
+	}
+	for _, key := range keys {
 		val, ok := obj[key]
 		if !ok {
 			continue
 		}
-		if prev, restore := entry.RestoreValues[key]; restore && restorableKeys[key] {
-			obj[key] = prev
-			found = true
-			continue
-		}
-		paths, perPath := entry.ManagedPaths[key]
-		if rule, legacy := legacyOwned[key]; legacy && !perPath && slices.Contains(entry.ManagedKeys, rule.marker) {
-			paths, perPath = rule.owned(val), true
-		}
-		if perPath {
-			for _, p := range paths {
-				if removePath(obj, append([]string{key}, p...)) {
-					found = true
+		paths, narrowed := entry.recorded(key, val)
+		record, byPart := entry.Settings[key]
+		if !narrowed && !byPart {
+			rest, names := withoutProven(setup(), key, val)
+			left = append(left, names...)
+			if !same(rest, val) {
+				found = true
+				if obj[key] = rest; rest == nil {
+					delete(obj, key)
 				}
 			}
 			continue
 		}
-		names, perEntry := entry.ManagedEntries[key]
-		if !perEntry {
-			delete(obj, key)
+		paths, names := entry.proven(setup, key, val, paths)
+		left = append(left, names...)
+		if rest := without(key, val, record.Wrote); !same(rest, val) {
 			found = true
-			continue
+			if obj[key] = rest; rest == nil {
+				delete(obj, key)
+			}
 		}
-		switch children := val.(type) {
-		case map[string]any:
-			for _, name := range names {
-				if _, ok := children[name]; ok {
-					delete(children, name)
-					found = true
-				}
-			}
-			if len(children) == 0 {
-				delete(obj, key)
-			}
-		case []any:
-			kept := slices.DeleteFunc(slices.Clone(children), func(e any) bool {
-				s, ok := e.(string)
-				return ok && slices.Contains(names, s)
-			})
-			if len(kept) == len(children) {
-				continue
-			}
-			found = true
-			if len(kept) == 0 {
-				delete(obj, key)
-			} else {
-				obj[key] = kept
-			}
-		case string:
-			if slices.Contains(names, children) {
-				delete(obj, key)
+		for _, p := range paths {
+			if removePath(obj, append([]string{key}, p...)) {
 				found = true
 			}
 		}
+		_, perEntry := entry.ManagedEntries[key]
+		if children, isMap := obj[key].(map[string]any); perEntry && isMap && len(children) == 0 {
+			delete(obj, key)
+		}
 	}
 	if !found {
-		return data, false, false
+		return data, false, false, left
 	}
 	out, err := fileutil.ReadKeyOrder(data).Marshal(obj)
 	if err != nil {
-		return data, false, false
+		return data, false, false, nil
 	}
-	return out, true, len(obj) == 0
+	return out, true, len(obj) == 0, left
 }
 
 // removePath deletes the object child or string array element that path
-// names under node and reports whether it did. A container left empty by the
+// names under node, or the string child that still has the text path ends in,
+// and reports whether it did. A container left empty by the
 // deletion is deleted too, so nothing SquadAI added lingers as an empty shell.
 func removePath(node map[string]any, path []string) bool {
 	if len(path) == 0 {
@@ -304,12 +275,18 @@ func removePath(node map[string]any, path []string) bool {
 		case removed:
 			node[head] = kept
 		}
+	case string:
+		removed = len(path) == 2 && c == path[1]
+		if removed {
+			delete(node, head)
+		}
 	}
 	return removed
 }
 
 // ForgetKeys drops the sidecar records of the given top-level keys of the
-// JSON file at path.
+// JSON file at path. A key that the settings component wrote stays on record as
+// its own.
 func ForgetKeys(projectRoot, path string, keys ...string) error {
 	mu.Lock()
 	defer mu.Unlock()
@@ -322,17 +299,20 @@ func ForgetKeys(projectRoot, path string, keys ...string) error {
 	if !ok {
 		return nil
 	}
-	entry.ManagedKeys = slices.DeleteFunc(entry.ManagedKeys, func(k string) bool { return slices.Contains(keys, k) })
+	entry.ManagedKeys = slices.DeleteFunc(entry.ManagedKeys, func(k string) bool {
+		return slices.Contains(keys, k) && !entry.Settings[k].ours()
+	})
 	for _, k := range keys {
 		delete(entry.ManagedEntries, k)
+		delete(entry.EntryFields, k)
 		delete(entry.ManagedPaths, k)
 	}
-	if len(entry.ManagedKeys) == 0 {
+	if len(entry.ManagedKeys)+len(entry.Settings) == 0 {
 		delete(doc.ManagedFiles, rel)
 	} else {
 		doc.ManagedFiles[rel] = entry
 	}
-	return writeDoc(file, doc)
+	return writeDoc(projectRoot, file, doc)
 }
 
 // ForgetFile drops every record of this project for the file at path.
@@ -369,5 +349,5 @@ func ForgetFile(projectRoot, path string) error {
 	if !changed {
 		return nil
 	}
-	return writeDoc(file, doc)
+	return writeDoc(projectRoot, file, doc)
 }

@@ -27,7 +27,7 @@ func writeDiffTestProject(t *testing.T, components map[string]domain.ComponentCo
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 	return homeDir, projectDir

@@ -81,7 +81,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 
 	promptPath := memoryTargetPath(adapter, homeDir, projectDir)
 
-	existing, err := fileutil.ReadFileOrEmpty(promptPath)
+	existing, err := fileutil.ReadTarget(projectDir, promptPath)
 	if err != nil {
 		return nil, fmt.Errorf("read system prompt: %w", err)
 	}
@@ -156,7 +156,7 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 	content := i.ContentForAgentID(action.Agent, action.Mode)
 	updated := InjectContent(string(existing), action.Agent, content)
 
-	_, err = fileutil.WriteAtomic(action.TargetPath, []byte(updated), 0644)
+	_, err = fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, []byte(updated), 0644)
 	if err != nil {
 		return fmt.Errorf("write target: %w", err)
 	}
@@ -189,7 +189,7 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 	})
 
 	// Check marker section exists.
-	content, err := os.ReadFile(promptPath)
+	content, err := fileutil.ReadTarget(projectDir, promptPath)
 	if err != nil {
 		return nil, fmt.Errorf("read prompt: %w", err)
 	}
@@ -300,8 +300,6 @@ func InjectContent(document string, agentID domain.AgentID, content string) stri
 	if agentID == "" {
 		return marker.InjectSection(marker.StripScoped(document, SectionID), SectionID, content)
 	}
-	if marker.HasSection(document, SectionID) {
-		document = marker.InjectSection(document, SectionID, "")
-	}
+	document = marker.InjectSection(document, SectionID, "")
 	return marker.InjectSection(document, SectionIDForAgentID(agentID), content)
 }

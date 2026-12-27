@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 )
 
 const (
@@ -425,7 +426,7 @@ func TestPlanFor_AServerThatIsThereTwiceSaysNothingAboutTheOthers(t *testing.T) 
 }
 
 func TestAnyVersion(t *testing.T) {
-	version := func(start string) string { return strings.Join(anyVersion(strings.Fields(start)), " ") }
+	version := func(start string) string { return strings.Join(AnyVersion(strings.Fields(start)), " ") }
 	for a, b := range map[string]string{
 		"npx -y @a/b@1.2.3": "npx -y @a/b@latest", "npx a": "npx a@2.5", "/opt/bin/npx a@1": "/opt/bin/npx a@v1.2.3-rc.1", "uvx a@1.0.0+x tool": "uvx a@2 tool",
 		"docker run -i ghcr.io/a/b:v2.0.2 x": "docker run -i ghcr.io/a/b:3.1-alpine x", "docker run h:5000/a/b:1.2.3": "docker run h:5000/a/b:1.3.0",
@@ -472,7 +473,7 @@ func TestAnyVersion_OnlyThePackageItselfCanHaveAnotherVersion(t *testing.T) {
 				front := strings.Fields(strings.Join([]string{name, r.first, one, two, pkg}, " "))
 				seen := map[string]string{}
 				for _, other := range others {
-					got := strings.Join(anyVersion(append(slices.Clone(front), other)), " ")
+					got := strings.Join(AnyVersion(append(slices.Clone(front), other)), " ")
 					if seen[got] != "" {
 						t.Errorf("%v: %s and %s count as the same", front, seen[got], other)
 					}
@@ -489,7 +490,7 @@ func TestAnyVersion_KnowsEveryServerThatSquadAIOffers(t *testing.T) {
 		if len(start) < 2 || s.Name == "squadai" {
 			continue
 		}
-		if slices.Equal(anyVersion(start), start) {
+		if slices.Equal(AnyVersion(start), start) {
 			t.Errorf("%s: no version found in %v", s.Name, start)
 		}
 	}
@@ -599,6 +600,51 @@ func TestPlanFor_NamesTheApprovalThatTheUserLeftWithoutAServer(t *testing.T) {
 	}
 }
 
+func TestPlanFor_NamesTheValuesThatNoRecordExplains(t *testing.T) {
+	const api, headers = "[mcp_servers.api]\nurl = \"https://a\"", "\nhttp_headers = { X = \"1\", Y = \"2\" }"
+	const env, approval = "\nenv = { A = \"1\", B = \"2\" }", "\nstartup_timeout_sec = 20\ndefault_tools_approval_mode = \"approve\"\n\n[mcp_servers.context7.tools.q]\napproval_mode = \"approve\""
+	const table = "\n\n[mcp_servers.context7.env]\nA = \"1\"\nB = \"2\""
+	for name, c := range map[string]struct {
+		has, server, asked string
+		want               []string
+	}{
+		"env":                   {context7 + env, "context7", context7, []string{"env.A", "env.B"}},
+		"headers":               {api + headers, "api", api, []string{"http_headers.X", "http_headers.Y"}},
+		"one that is asked for": {context7 + env, "context7", context7 + "\nenv = { A = \"1\" }", []string{"env.B"}},
+		"asked for otherwise":   {context7 + env, "context7", context7 + "\nenv = { A = \"3\", B = \"2\" }", []string{"env.A"}},
+		"a header otherwise":    {api + headers, "api", api + "\nhttp_headers = { X = \"3\", Y = \"2\" }", []string{"http_headers.X"}},
+		"in a table, otherwise": {context7 + table, "context7", context7 + "\nenv = { A = \"1\", B = \"3\" }", []string{"env.B"}},
+		"in a table":            {context7 + table, "context7", context7, []string{"env.A", "env.B"}},
+		"headers in a table":    {api + "\n\n[mcp_servers.api.http_headers]\nX = \"1\"", "api", api, []string{"http_headers.X"}},
+		"in a table, asked for": {context7 + table, "context7", context7 + "\nenv = { A = \"1\", B = \"2\" }", nil},
+		"nothing more":          {context7, "context7", context7, nil},
+		"only approvals":        {context7 + approval, "context7", context7, nil},
+		"left out":              {context7 + env, "context7", ownContext, nil},
+		"no longer asked for":   {context7 + env + "\n\n" + api, "api", api, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := home(t, begin+c.has+"\n"+end)
+			dir := project(t)
+			p := apply(t, path, dir, one(c.server, c.asked))
+			if got := p.Unknown[c.server]; !slices.Equal(got, c.want) || len(p.Unknown) != min(1, len(c.want)) {
+				t.Errorf("unknown = %v, want %v:\n%s", p.Unknown, c.want, p.Next)
+			}
+			for _, setting := range c.want {
+				if _, key, _ := strings.Cut(setting, "."); !strings.Contains(p.Next, key+" = ") || strings.Contains(p.Next, "\"3\"") {
+					t.Errorf("%s is gone:\n%s", setting, p.Next)
+				}
+			}
+			if p := apply(t, path, dir, one(c.server, c.asked)); len(p.Unknown) != 0 {
+				t.Errorf("a second apply names %v again", p.Unknown)
+			}
+		})
+	}
+	path := home(t, begin+context7+env+"\n"+end+"\n"+strings.Replace(context7, "npx", "mine", 1)+"\n")
+	if p := apply(t, path, project(t), one("context7", context7)); len(p.Unknown) != 0 {
+		t.Errorf("the user's own server is there too, and it names %v", p.Unknown)
+	}
+}
+
 func TestPlanFor_SaysNothingAboutSettingsThatStay(t *testing.T) {
 	const mine = "\n[mcp_servers.github]\ncommand = \"mine\"\n\n[mcp_servers.github.tools.create_issue]\napproval_mode = \"approve\"\n"
 	const github = "[mcp_servers.github]\ncommand = \"g\""
@@ -617,6 +663,68 @@ func TestPlanFor_SaysNothingAboutSettingsThatStay(t *testing.T) {
 				t.Errorf("dropped = %v:\n%s", p.Dropped, p.Next)
 			}
 		})
+	}
+}
+
+func TestPlanFor_ANameTheUserAddedToAListStaysWithoutANote(t *testing.T) {
+	github := func(tag, env string) string {
+		start := slices.Clone(offer("github"))
+		last := len(start) - 1
+		start[last] = AnyVersion(start)[last] + ":" + tag
+		return fmt.Sprintf("[mcp_servers.github]\ncommand = %q\nargs = [\"%s\"]\nenv_vars = [%s\"GITHUB_PERSONAL_ACCESS_TOKEN\"]", start[0], strings.Join(start[1:], "\", \""), env)
+	}
+	start := offer("github")
+	_, tag, _ := strings.Cut(start[len(start)-1], ":")
+	offered := github(tag, "")
+	for name, c := range map[string]struct {
+		was, asked string
+		recorded   bool
+	}{
+		"update":              {github("v0.0.1", ""), offered, true},
+		"update, no record":   {github("v0.0.1", ""), offered, false},
+		"other values":        {offered, offered + "\nenv = { MODE = \"b\" }", true},
+		"the same, no record": {offered, offered, false},
+		"another command":     {offered, strings.Replace(offered, "docker", "podman", 1), true},
+		"another, half asked": {offered, strings.Replace(github(tag, "\"OTHER\", "), "docker", "podman", 1), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path, dir := home(t, begin+c.was+"\n"+end), project(t)
+			if c.recorded {
+				apply(t, path, dir, one("github", c.was))
+			}
+			doc, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, path, strings.Replace(string(doc), "env_vars = [", "env_vars = [\"MINE\", \"OTHER\", ", 1))
+			p := apply(t, path, dir, one("github", c.asked))
+			goes := strings.HasPrefix(name, "another")
+			if slices.Equal(p.Dropped["github"], []string{"env_vars"}) != goes || strings.Contains(p.Next, "MINE") == goes {
+				t.Errorf("dropped = %v:\n%s", p.Dropped, p.Next)
+			}
+		})
+	}
+}
+
+func TestPlanFor_ACommandWithoutArgumentsHasOneSpellingMore(t *testing.T) {
+	const tool = "[mcp_servers.tool]\ncommand = \"tool\""
+	path, dir := home(t, ""), project(t)
+	p := apply(t, path, dir, one("tool", tool))
+	writeFile(t, path, strings.Replace(p.Next, tool, tool+"\nargs = []\nenv = { KEY = \"SECRET\" }", 1))
+	if p := apply(t, path, dir, one("tool", tool)); len(p.Dropped)+len(p.Kept) != 0 || !strings.Contains(p.Next, "SECRET") || strings.Count(p.Next, "[mcp_servers.tool]") != 1 {
+		t.Errorf("dropped = %v, kept = %v:\n%s", p.Dropped, p.Kept, p.Next)
+	}
+}
+
+func TestPlanFor_ASetupThatSplitsAWordRunsSomethingElse(t *testing.T) {
+	const tool = "[mcp_servers.tool]\ncommand = \"tool\"\nargs = "
+	for _, c := range [][2]string{{`["a b"]`, `["a", "b"]`}, {`["a", "b"]`, `["a b"]`}} {
+		path, dir := home(t, ""), project(t)
+		p := apply(t, path, dir, one("tool", tool+c[0]))
+		writeFile(t, path, strings.Replace(p.Next, c[0], c[0]+"\nenv = { KEY = \"SECRET\" }", 1))
+		if p := apply(t, path, dir, one("tool", tool+c[1])); strings.Contains(p.Next, "SECRET") || !strings.Contains(p.Next, c[1]) || !slices.Equal(p.Dropped["tool"], []string{"env.KEY"}) {
+			t.Errorf("%s to %s: dropped = %v:\n%s", c[0], c[1], p.Dropped, p.Next)
+		}
 	}
 }
 
@@ -643,7 +751,7 @@ func TestPlanFor_SettingsStayOnlyWhenSquadAIItselfUpdatesItsServer(t *testing.T)
 			continue
 		}
 		older := slices.Clone(start)
-		for i, arg := range anyVersion(start) {
+		for i, arg := range AnyVersion(start) {
 			if arg != start[i] {
 				older[i] = arg + start[i][len(arg):len(arg)+1] + "0.0.1"
 			}
@@ -790,7 +898,8 @@ func TestPlanFor_ABlockWithoutARecord(t *testing.T) {
 		"nothing asked for":              {olderContext + "\n\n" + squadai + "\n\n" + oldGitHub, nil, nil, []string{"mcp_servers"}},
 		"newer version":                  {olderContext, one("context7", context7), []string{"4.3.0"}, []string{"4.2.0"}},
 		"new way to start":               {oldGitHub, one("github", newGitHub), []string{"docker"}, []string{"npx"}},
-		"old value in the setup's env":   {"[mcp_servers.api]\ncommand = \"a\"\nenv = { TOKEN = \"old\", KEY = \"s\" }", one("api", "[mcp_servers.api]\ncommand = \"a\"\nenv = { TOKEN = \"new\" }"), []string{"new"}, []string{"old", "KEY"}},
+		"old value in the setup's env":   {"[mcp_servers.api]\ncommand = \"a\"\nenv = { TOKEN = \"old\", KEY = \"s\" }", one("api", "[mcp_servers.api]\ncommand = \"a\"\nenv = { TOKEN = \"new\" }"), []string{"old", "KEY"}, []string{"new"}},
+		"another variable in the setup":  {"[mcp_servers.api]\ncommand = \"a\"\nenv = { TOKEN = \"old\", KEY = \"s\" }", one("api", "[mcp_servers.api]\ncommand = \"a\"\nenv = { TOKEN = \"old\", URL = \"new\" }"), []string{"old", "new"}, []string{"KEY"}},
 		"env that the user added":        {olderContext + "\nenv = { KEY = \"s\" }", one("context7", context7), []string{"4.3.0", `KEY = "s"`}, []string{"4.2.0"}},
 		"setting that the user added":    {olderContext + "\nstartup_timeout_sec = 20\nenv_vars = [\"MINE\"]", one("context7", context7), []string{"4.3.0", "startup_timeout_sec = 20", "MINE"}, []string{"4.2.0"}},
 		"list the setup has too":         {"[mcp_servers.api]\ncommand = \"a\"\nenv_vars = [\"MINE\", \"T\"]", one("api", "[mcp_servers.api]\ncommand = \"a\"\nenv_vars = [\"T\"]"), []string{"MINE", "T"}, nil},
@@ -954,5 +1063,27 @@ func TestRelease_LeavesWhatOtherProjectsNeed(t *testing.T) {
 	}
 	if p := apply(t, path, b, one("context7", context7)); !strings.Contains(p.Next, "context7") || strings.Contains(p.Next, "mcp_servers.squadai") {
 		t.Errorf("got:\n%s", p.Next)
+	}
+}
+
+func TestPlanFor_AFileWithWindowsLineEndingsIsUpToDateAfterAnApply(t *testing.T) {
+	path := home(t, "model = \"gpt-5\"\r\n\r\n[mcp_servers.mine]\r\ncommand = \"mine\"\r\n")
+	dir := project(t)
+	p, err := PlanFor(path, dir, one("context7", context7))
+	if err != nil || p.Problem != nil {
+		t.Fatal(err, p.Problem)
+	}
+	if _, err := fileutil.WriteAtomic("", path, []byte(p.Next), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Record(); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if text := string(data); strings.Count(text, "\n") != strings.Count(text, "\r\n") || !strings.Contains(text, "context7-mcp") {
+		t.Errorf("the file has both kinds of line endings, or no server:\n%q", text)
+	}
+	if again, err := PlanFor(path, dir, one("context7", context7)); err != nil || again.Problem != nil || again.Next != again.Now || !again.OnRecord() {
+		t.Errorf("a second apply changes something: %v, %v\n%q\n%q", err, again.Problem, again.Now, again.Next)
 	}
 }

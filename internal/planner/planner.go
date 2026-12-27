@@ -24,6 +24,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/components/workflows"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
+	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/marker"
 )
 
@@ -47,6 +48,7 @@ type Planner struct {
 	copilotManager       *copilot.Manager
 	copilotConfig        domain.CopilotConfig // of the last Plan
 	opts                 Options
+	whole                *wholeFiles // of the last Plan
 }
 
 // Options controls optional behavior passed to component installers.
@@ -55,6 +57,12 @@ type Options struct {
 	SetClaudeDefaultAgent bool
 	// OnlyAgents limits the removal of leftovers to these tools, when not empty.
 	OnlyAgents []string
+	// OverwriteUserFiles replaces roles, skills, commands and workflows that the
+	// user wrote or changed.
+	OverwriteUserFiles bool
+	// Servers and EverySkill are for the options of the same name in bundle.
+	Servers    map[string]domain.MCPServerDef
+	EverySkill bool
 }
 
 // New returns a Planner with default component installers.
@@ -101,13 +109,18 @@ func (p *Planner) Plan(cfg *domain.MergedConfig, adapters []domain.Adapter, home
 	if err != nil {
 		return nil, err
 	}
-	leftovers, err := p.planLeftovers(cfg, adapters, actions, homeDir, projectDir)
+	// A built-in role or skill of the same name would replace the user's.
+	actions = slices.DeleteFunc(actions, func(a domain.PlannedAction) bool { return isLeftOut(cfg, projectDir, a.TargetPath) })
+	p.whole = &wholeFiles{cfg: cfg, homeDir: homeDir, projectDir: projectDir}
+	leftovers, err := p.planLeftovers(cfg, adapters, actions, p.whole, homeDir, projectDir)
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(append(actions, leftovers...), func(a domain.PlannedAction) bool {
-		return a.Action == domain.ActionDelete && cleanup.LeadsOutside(projectDir, a.TargetPath)
-	}), nil
+	actions, err = p.whole.keepUserFiles(append(actions, leftovers...), p.opts.OverwriteUserFiles)
+	if err != nil {
+		return nil, err
+	}
+	return cleanup.LeaveLinks(projectDir, actions), nil
 }
 
 // build makes the full installer set via the shared bundle builder so the
@@ -115,6 +128,8 @@ func (p *Planner) Plan(cfg *domain.MergedConfig, adapters []domain.Adapter, home
 func (p *Planner) build(cfg *domain.MergedConfig, projectDir string) error {
 	set, err := bundle.Build(cfg, projectDir, bundle.Options{
 		SetClaudeDefaultAgent: p.opts.SetClaudeDefaultAgent,
+		Servers:               p.opts.Servers,
+		EverySkill:            p.opts.EverySkill,
 	})
 	if err != nil {
 		return err
@@ -152,12 +167,21 @@ func (p *Planner) planComponents(cfg *domain.MergedConfig, adapters []domain.Ada
 		}
 
 		// Settings component.
+		settled := make(map[string][]byte) // what a file holds once its settings are written
 		if settingsCfg, ok := cfg.Components[string(domain.ComponentSettings)]; ok && settingsCfg.Enabled {
 			settingsActions, err := p.settingsInstaller.Plan(adapter, homeDir, projectDir)
 			if err != nil {
 				return nil, fmt.Errorf("plan settings for %s: %w", adapter.ID(), err)
 			}
 			actions = append(actions, settingsActions...)
+			for _, a := range settingsActions {
+				if a.Action != domain.ActionUpdate || a.Stays() {
+					continue
+				}
+				if settled[a.TargetPath], err = p.settingsInstaller.RenderContent(a); err != nil {
+					return nil, fmt.Errorf("plan settings for %s: %w", adapter.ID(), err)
+				}
+			}
 		}
 
 		// Permissions component (runs after settings so the file exists first).
@@ -165,6 +189,11 @@ func (p *Planner) planComponents(cfg *domain.MergedConfig, adapters []domain.Ada
 			permActions, err := p.permissionsInstaller.Plan(adapter, homeDir, projectDir)
 			if err != nil {
 				return nil, fmt.Errorf("plan permissions for %s: %w", adapter.ID(), err)
+			}
+			for i, a := range permActions {
+				if content := settled[a.TargetPath]; content != nil {
+					permActions[i] = p.permissionsInstaller.After(a, content)
+				}
 			}
 			actions = append(actions, permActions...)
 		}
@@ -283,6 +312,7 @@ func (p *Planner) planComponents(cfg *domain.MergedConfig, adapters []domain.Ada
 		actions = append(actions, copilotAction)
 	}
 
+	managed.LeaveUnwritable(actions)
 	return dedupeSharedInstructions(actions, projectDir), nil
 }
 
@@ -380,7 +410,7 @@ func (p *Planner) CopilotManager() *copilot.Manager {
 // Must be called AFTER Plan() (which initializes the component installers).
 func (p *Planner) RenderAction(action domain.PlannedAction, homeDir, projectDir string) (oldContent, newContent []byte, err error) {
 	// Read existing file content (old state).
-	existing, readErr := fileutil.ReadFileOrEmpty(action.TargetPath)
+	existing, readErr := fileutil.ReadTarget(projectDir, action.TargetPath)
 	if readErr != nil {
 		return nil, nil, fmt.Errorf("read existing file: %w", readErr)
 	}

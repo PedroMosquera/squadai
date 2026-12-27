@@ -106,6 +106,14 @@ func TestPlan_OpenCode_UpToDate_ReturnsSkip(t *testing.T) {
 	}
 }
 
+// recordOwned puts context7 in the file at path on record as SquadAI's.
+func recordOwned(t *testing.T, project, path, rootKey string) {
+	t.Helper()
+	if err := managed.WriteManagedEntries(project, relToProject(project, path), rootKey, []string{"context7"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPlan_OpenCode_OutdatedMCP_ReturnsUpdate(t *testing.T) {
 	project := t.TempDir()
 	adapter := opencode.New()
@@ -121,6 +129,7 @@ func TestPlan_OpenCode_OutdatedMCP_ReturnsUpdate(t *testing.T) {
 			},
 		},
 	})
+	recordOwned(t, project, targetPath, "mcp")
 
 	actions, err := inst.Plan(adapter, t.TempDir(), project)
 	if err != nil {
@@ -218,6 +227,7 @@ func TestPlan_Claude_MCPConfigFile_Outdated_ReturnsUpdate(t *testing.T) {
 			},
 		},
 	})
+	recordOwned(t, project, targetPath, "mcpServers")
 
 	actions, _ := inst.Plan(adapter, home, project)
 	if actions[0].Action != domain.ActionUpdate {
@@ -608,6 +618,7 @@ func TestVerify_FailsWhenMCPOutdated(t *testing.T) {
 			},
 		},
 	})
+	recordOwned(t, project, targetPath, "mcp")
 
 	results, _ := inst.Verify(adapter, t.TempDir(), project)
 	foundCheck := false
@@ -967,6 +978,7 @@ func TestPlan_VSCode_MCPConfigFile_Outdated_ReturnsUpdate(t *testing.T) {
 			},
 		},
 	})
+	recordOwned(t, project, targetPath, "mcpServers")
 
 	actions, err := inst.Plan(adapter, t.TempDir(), project)
 	if err != nil {
@@ -1173,6 +1185,7 @@ func TestVerify_Windsurf_MCPConfigFile_FailsWhenOutdated(t *testing.T) {
 			},
 		},
 	})
+	recordOwned(t, project, targetPath, "mcpServers")
 
 	results, _ := inst.Verify(adapter, t.TempDir(), project)
 	foundCheck := false

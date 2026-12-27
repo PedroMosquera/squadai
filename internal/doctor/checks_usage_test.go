@@ -21,7 +21,7 @@ func writeUsageProject(t *testing.T, projectDir string, usage domain.UsageConfig
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := config.WriteJSON(filepath.Join(dir, "project.json"), proj); err != nil {
+	if err := config.WriteJSON("", filepath.Join(dir, "project.json"), proj); err != nil {
 		t.Fatal(err)
 	}
 }

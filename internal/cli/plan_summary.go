@@ -148,4 +148,5 @@ func formatPlannedActions(actions []domain.PlannedAction, verbose bool) string {
 // writePlannedActions writes the formatted summary to stdout.
 func writePlannedActions(stdout io.Writer, actions []domain.PlannedAction, verbose bool) {
 	fmt.Fprint(stdout, formatPlannedActions(actions, verbose))
+	writeLeftAlone(stdout, actions)
 }

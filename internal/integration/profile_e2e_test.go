@@ -52,7 +52,7 @@ func TestApplyProfileCheap_E2E(t *testing.T) {
 		"context7": {Type: "local", Command: []string{"npx", "-y", "@upstash/context7-mcp@latest"}, Enabled: true},
 		"github":   {Type: "local", Command: []string{"npx", "-y", "@modelcontextprotocol/server-github"}, Enabled: true},
 	}
-	if err := config.WriteJSON(config.ProjectConfigPath(project), proj); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), proj); err != nil {
 		t.Fatalf("write project.json: %v", err)
 	}
 
@@ -144,7 +144,7 @@ func TestApplyProfile_Unknown_E2E(t *testing.T) {
 		t.Fatalf("chdir: %v", err)
 	}
 
-	if err := config.WriteJSON(config.ProjectConfigPath(project), domain.DefaultProjectConfig()); err != nil {
+	if err := config.WriteJSON(project, config.ProjectConfigPath(project), domain.DefaultProjectConfig()); err != nil {
 		t.Fatalf("write project.json: %v", err)
 	}
 

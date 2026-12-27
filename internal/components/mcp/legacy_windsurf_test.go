@@ -64,6 +64,7 @@ func TestLegacyMigration_Windsurf_RemovesOnlyOwnedServers_C_1(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		owned    []string
+		started  map[string]any
 		servers  map[string]any
 		wantLeft []string
 	}{
@@ -71,7 +72,25 @@ func TestLegacyMigration_Windsurf_RemovesOnlyOwnedServers_C_1(t *testing.T) {
 			name:     "per server record",
 			owned:    []string{"context7", "dropped"},
 			servers:  map[string]any{"context7": oldContext7, "dropped": userPG, "my-db": userPG},
-			wantLeft: []string{"my-db"},
+			wantLeft: []string{"dropped", "my-db"},
+		},
+		{
+			name:     "per server record with what it started",
+			owned:    []string{"context7", "dropped", "changed"},
+			started:  map[string]any{"context7": oldContext7, "dropped": userPG, "changed": oldContext7},
+			servers:  map[string]any{"context7": oldContext7, "dropped": userPG, "changed": userPG, "my-db": userPG},
+			wantLeft: []string{"changed", "my-db"},
+		},
+		{
+			name:     "another server under a name on record",
+			owned:    []string{"context7"},
+			servers:  map[string]any{"context7": userPG},
+			wantLeft: []string{"context7"},
+		},
+		{
+			name:     "root key record only, another server under a configured name",
+			servers:  map[string]any{"context7": userPG},
+			wantLeft: []string{"context7"},
 		},
 		{
 			name:     "user server sharing a configured name",
@@ -88,6 +107,15 @@ func TestLegacyMigration_Windsurf_RemovesOnlyOwnedServers_C_1(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			project := t.TempDir()
 			path := seedLegacyWindsurf(t, project, tc.servers, tc.owned)
+			if tc.started != nil {
+				entries := map[string]managed.EntryFields{}
+				for name, server := range tc.started {
+					entries[name] = managed.EntryFields{}.With(server.(map[string]any), nil)
+				}
+				if err := managed.WriteEntryFields(project, legacyWindsurfRel, "mcpServers", entries); err != nil {
+					t.Fatal(err)
+				}
+			}
 			inst := newTestInstaller()
 
 			planAndApply(t, inst, windsurf.New(), project)
@@ -136,6 +164,9 @@ func TestLegacyMigration_Windsurf_EmptyProfileStillCleansOldFile_C_1(t *testing.
 	project := t.TempDir()
 	path := seedLegacyWindsurf(t, project,
 		map[string]any{"context7": oldContext7, "my-db": userPG}, []string{"context7"})
+	writeTestJSON(t, filepath.Join(project, ".squadai", "project.json"), map[string]any{
+		"mcp": map[string]any{"context7": map[string]any{"type": "remote", "url": oldContext7["serverUrl"], "enabled": true}},
+	})
 	inst := New(map[string]domain.MCPServerDef{}, Options{PruneWhenEmpty: true})
 
 	planAndApply(t, inst, windsurf.New(), project)
@@ -179,7 +210,7 @@ func TestLegacyMigration_Windsurf_UserCreatedFileLeftEmptyIsKept_C_1(t *testing.
 func TestLegacyMigration_Windsurf_AC_1_KeepsUserKeyOrder(t *testing.T) {
 	project := t.TempDir()
 	path := seedLegacyWindsurf(t, project, nil, []string{"context7"})
-	seed := `{"z":1,"mcpServers":{"pg":{"command":"pg","args":[]},"context7":{},"a-db":{"url":"u"}},"b":2}`
+	seed := `{"z":1,"mcpServers":{"pg":{"command":"pg","args":[]},"context7":{"serverUrl":"https://mcp.context7.com/mcp"},"a-db":{"url":"u"}},"b":2}`
 	if err := os.WriteFile(path, []byte(seed), 0o644); err != nil {
 		t.Fatal(err)
 	}

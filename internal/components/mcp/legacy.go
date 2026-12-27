@@ -2,10 +2,12 @@ package mcp
 
 import (
 	"fmt"
-	"os"
+	"maps"
 	"path/filepath"
 	"slices"
+	"strings"
 
+	"github.com/PedroMosquera/squadai/internal/codexconfig"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
@@ -51,25 +53,127 @@ func (i *Installer) legacyPending(agent domain.AgentID) (bool, error) {
 }
 
 func (i *Installer) planLegacyMigration(agent domain.AgentID) ([]domain.PlannedAction, error) {
+	cfg := i.agentConfigs[agent]
+	delete(i.leftOut, cfg.legacyPath)
 	pending, err := i.legacyPending(agent)
 	if err != nil || !pending {
 		return nil, err
 	}
-	cfg := i.agentConfigs[agent]
-	return []domain.PlannedAction{{
+	if blocked, err := i.newFileBlocked(agent); err != nil || blocked {
+		return nil, err
+	}
+	action := domain.PlannedAction{
 		ID:          fmt.Sprintf("%s-mcp-legacy", agent),
 		Agent:       agent,
 		Component:   domain.ComponentMCP,
 		Action:      domain.ActionUpdate,
 		TargetPath:  cfg.legacyPath,
 		Description: legacyPrefix + "move squadai MCP servers to " + relToProject(cfg.projectDir, cfg.configPath),
-	}}, nil
+	}
+	doc, err := fileutil.ReadJSONTarget(cfg.projectDir, cfg.legacyPath)
+	if managed.Unwritable(err) {
+		action.Action = domain.ActionSkip // nothing is missing from the old file
+	} else if err := i.noteWhatDoesNotMove(agent, doc); err != nil {
+		return nil, err
+	}
+	return []domain.PlannedAction{managed.LeaveAsIs(action, err)}, nil
+}
+
+// newFileBlocked reports whether a link keeps the servers out of the new file, so
+// the old one has to keep them.
+func (i *Installer) newFileBlocked(agent domain.AgentID) (bool, error) {
+	cfg := i.agentConfigs[agent]
+	link, _ := fileutil.LinkProblem(cfg.projectDir, cfg.configPath)
+	if link == "" {
+		link, _ = fileutil.ReadOnlyLink(cfg.configPath)
+	}
+	if link == "" || len(i.servers) == 0 {
+		return false, nil
+	}
+	current, err := i.serversCurrent(agent, cfg.configPath, cfg.projectDir)
+	return !current, err
+}
+
+// noteWhatDoesNotMove names what the servers of SquadAI in the legacy document
+// have and the setup does not.
+func (i *Installer) noteWhatDoesNotMove(agent domain.AgentID, doc map[string]any) error {
+	cfg := i.agentConfigs[agent]
+	desired, err := i.desiredServers(agent)
+	if err != nil {
+		return err
+	}
+	servers, _ := doc[cfg.legacyRootKey].(map[string]any)
+	goes, unproven, err := i.leavesLegacy(agent, servers, desired)
+	if err != nil {
+		return err
+	}
+	for _, name := range unproven {
+		i.leave(cfg.legacyPath, fmt.Sprintf("The %s server stays in %s: an older version did not record what it wrote there, so the server may be yours. SquadAI uses %s now. Take the server out yourself if it is not yours.",
+			name, cfg.legacyPath, cfg.configPath))
+	}
+	now, _ := fileutil.ReadJSONTarget(cfg.projectDir, cfg.configPath) // nothing moves when it cannot be read
+	there, _ := now[i.rootKeyForAgent(agent)].(map[string]any)
+	for _, name := range slices.Sorted(maps.Keys(servers)) {
+		have, _ := servers[name].(map[string]any)
+		want, _ := desired[name].(map[string]any)
+		inNew, _ := there[name].(map[string]any)
+		stay := cfg.added(have, managed.EntryFields{}.With(want, cfg.fields(want)).With(inNew, cfg.fields(inNew)))
+		switch {
+		case !goes[name] || len(stay) == 0:
+		case want == nil:
+			i.leave(cfg.legacyPath, wentNote(name, cfg.legacyPath, stay))
+		default:
+			i.leave(cfg.legacyPath, fmt.Sprintf("The %s server goes from %s, because %s is used now, without: %s. Add them there if it needs them. The backup that apply makes has them.",
+				name, cfg.legacyPath, cfg.configPath, strings.Join(stay, ", ")))
+		}
+	}
+	return nil
+}
+
+// leavesLegacy tells which servers of the legacy file go. unproven names those that
+// are on record without what they started, and that may be the user's.
+func (i *Installer) leavesLegacy(agent domain.AgentID, servers, desired map[string]any) (goes map[string]bool, unproven []string, err error) {
+	cfg := i.agentConfigs[agent]
+	owned, _, err := ownedServers(cfg.projectDir, cfg.legacyPath, cfg.legacyRootKey, desired)
+	if err != nil {
+		return nil, nil, err
+	}
+	fields, err := managed.ReadEntryFields(cfg.projectDir, i.legacyRelPath(agent), cfg.legacyRootKey)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read managed servers sidecar: %w", err)
+	}
+	goes = make(map[string]bool)
+	for _, name := range slices.Sorted(maps.Keys(servers)) {
+		if !owned[name] {
+			continue
+		}
+		have, _ := servers[name].(map[string]any)
+		want, _ := desired[name].(map[string]any)
+		record, known := fields[name]
+		switch {
+		case known:
+			goes[name] = record.Started(have)
+		case want != nil && (sameStart(have, want) || codexconfig.SameServer(name, have, want, i.offers(name, want))), managed.StartsAsSetUp(cfg.projectDir, name, have):
+			goes[name] = true
+		default:
+			unproven = append(unproven, name)
+		}
+	}
+	return goes, unproven, nil
 }
 
 func (i *Installer) verifyLegacyMigration(agent domain.AgentID) ([]domain.VerifyResult, error) {
 	pending, err := i.legacyPending(agent)
 	if err != nil || !pending {
 		return nil, err
+	}
+	for _, path := range []string{i.agentConfigs[agent].configPath, i.agentConfigs[agent].legacyPath} {
+		if link, _ := fileutil.LinkProblem(i.agentConfigs[agent].projectDir, path); link != "" {
+			return nil, nil
+		}
+		if _, err := fileutil.ReadJSONFile(path); managed.Unwritable(err) {
+			return nil, nil
+		}
 	}
 	return []domain.VerifyResult{{
 		Check:     "mcp-legacy-migrated",
@@ -86,7 +190,7 @@ func (i *Installer) verifyLegacyMigration(agent domain.AgentID) ([]domain.Verify
 // legacy file does not exist.
 func (i *Installer) legacyRemainder(agent domain.AgentID) (map[string]any, error) {
 	cfg := i.agentConfigs[agent]
-	doc, err := fileutil.ReadJSONFile(cfg.legacyPath)
+	doc, err := fileutil.ReadJSONTarget(cfg.projectDir, cfg.legacyPath)
 	if err != nil {
 		return nil, fmt.Errorf("read legacy MCP config: %w", err)
 	}
@@ -101,13 +205,13 @@ func (i *Installer) legacyRemainder(agent domain.AgentID) (map[string]any, error
 	if err != nil {
 		return nil, err
 	}
-	owned, _, _, err := ownedServers(cfg.projectDir, cfg.legacyPath, cfg.legacyRootKey, desired)
+	goes, _, err := i.leavesLegacy(agent, servers, desired)
 	if err != nil {
 		return nil, err
 	}
 	kept := make(map[string]any, len(servers))
 	for name, v := range servers {
-		if !owned[name] {
+		if !goes[name] {
 			kept[name] = v
 		}
 	}
@@ -161,7 +265,7 @@ func (i *Installer) applyLegacyMigration(action domain.PlannedAction) error {
 	}
 
 	if remove {
-		if err := os.Remove(action.TargetPath); err != nil && !os.IsNotExist(err) {
+		if err := fileutil.Remove(action.ProjectDir, action.TargetPath); err != nil {
 			return fmt.Errorf("remove legacy MCP config: %w", err)
 		}
 		if err := managed.UntrackCreatedFile(cfg.projectDir, rel); err != nil {
@@ -170,11 +274,11 @@ func (i *Installer) applyLegacyMigration(action domain.PlannedAction) error {
 		return managed.RemoveManagedFile(cfg.projectDir, rel)
 	}
 	if doc != nil {
-		data, err := fileutil.MarshalForFile(action.TargetPath, doc)
+		data, err := fileutil.MarshalForFile(action.ProjectDir, action.TargetPath, doc)
 		if err != nil {
 			return err
 		}
-		if _, err := fileutil.WriteAtomic(action.TargetPath, data, 0644); err != nil {
+		if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, data, 0644); err != nil {
 			return fmt.Errorf("write legacy MCP config: %w", err)
 		}
 	}

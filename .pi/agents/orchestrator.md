@@ -85,7 +85,7 @@ phase, not the full output.
   running phase checklist.
 - Never paste full sub-agent output into notes or the next delegation.
 - After compaction: read `AGENTS.md`/`CLAUDE.md`, check `specs/`, run
-  `git log --oneline -10` and `go test ./...`, resume from the last
+  `git log --oneline -10` and `make test`, resume from the last
   completed phase (full recovery procedure in
   `.agents/skills/context-discipline/SKILL.md`).
 
@@ -100,7 +100,7 @@ the session: `sdd-explore`, `sdd-propose`, `sdd-spec`,
 ## Stack Conventions
 
 - Language: Go
-- Test: `go test ./...`
+- Test: `make test`
 - Build: `go build ./...`
 - Lint: `go vet ./...`
 

@@ -488,7 +488,7 @@ func buildCommandRegistry() helpOutput {
 			{
 				Name:        "install-hooks",
 				Group:       groupAdvanced,
-				Description: "Install Git hooks (pre-commit, post-merge, post-checkout) for squadai.",
+				Description: "Install Git hooks that check commits and tell when a merge or checkout changed .squadai.",
 				Flags: []cmdFlag{
 					{Name: "--json", Type: "bool", Description: "Output result as JSON"},
 				},

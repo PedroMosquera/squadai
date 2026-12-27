@@ -91,7 +91,7 @@ func readHooks(t *testing.T, dir string) (map[string]any, map[string][]domain.Ho
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatal(err)
 	}
-	return doc, claude.DecodeHooksMap(doc["hooks"])
+	return doc, decodeHooks(t, doc["hooks"])
 }
 
 func applyDesired(t *testing.T, dir string, desired domain.HooksConfig) {
@@ -156,7 +156,20 @@ func TestApply_EnforcementChangeRewritesOnlyOwnedEntries(t *testing.T) {
 			t.Errorf("%s budget entry survived unsetting enforcement: %+v", ev, e)
 		}
 	}
-	if !claude.HasCommand(got["Stop"][0].Hooks, "./notify.sh") {
+	if !hasCommand(stopCommands(got), "./notify.sh") {
 		t.Errorf("user Stop hook removed: %+v", got["Stop"])
 	}
+}
+
+func decodeHooks(t *testing.T, raw any) map[string][]domain.HookMatcher {
+	t.Helper()
+	data, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string][]domain.HookMatcher
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
 }

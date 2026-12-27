@@ -89,3 +89,17 @@ func TestDoctorRun_ReportsMissingClaudePlugins_AC_3(t *testing.T) {
 		t.Errorf("results = %v (%v), want one warning", results, err)
 	}
 }
+
+func TestCheckClaudePlugins_LeavesALinkOutOfTheProjectAlone(t *testing.T) {
+	d := pluginDoctor(t, "", "", `[]`)
+	outside := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(outside, []byte(`{"enabledPlugins":{"private@market":true}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(d.projectDir, ".claude", "settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.checkClaudePlugins(); len(got) != 0 {
+		t.Errorf("results = %+v, want none", got)
+	}
+}

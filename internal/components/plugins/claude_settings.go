@@ -30,21 +30,45 @@ const (
 
 var claudeOwnedKeys = []string{keyEnabledPlugins, keyMarketplaces}
 
+func init() {
+	managed.RegisterOwnEntries(keyEnabledPlugins, func(setup managed.ProjectSetup, path []string, value any) bool {
+		return value == true && setup.HasPlugin(func(def domain.PluginDef) bool { return len(path) == 1 && def.PluginID == path[0] })
+	})
+	managed.RegisterOwnEntries(keyMarketplaces, func(setup managed.ProjectSetup, path []string, value any) bool {
+		return setup.HasPlugin(func(def domain.PluginDef) bool {
+			entry, err := marketplaceEntry(def)
+			return err == nil && entry != nil && len(path) == 1 && strings.HasSuffix(def.PluginID, "@"+path[0]) && reflect.DeepEqual(value, entry)
+		})
+	})
+}
+
+func marketplaceEntry(def domain.PluginDef) (any, error) {
+	if def.Marketplace == nil {
+		return nil, nil
+	}
+	src, err := toJSONValue(def.Marketplace)
+	return map[string]any{"source": src}, err
+}
+
 // AddedClaudePlugins returns the plugins Apply newly enabled in the project's
 // Claude settings, sorted.
 func (i *Installer) AddedClaudePlugins() []string {
 	return i.addedClaudePlugins
 }
 
+// ClaudeNote says what Apply takes out of the project's Claude settings, or is "".
+func (i *Installer) ClaudeNote() string { return i.claudeNote }
+
 type claudeMerge struct {
 	fileMerge
-	owned map[string][]string
+	owned  map[string][]string
+	pruned []string
 }
 
 // desiredClaude returns, per owned key, the entries the active claude_plugin
 // declarations call for. When two declarations name the same marketplace the
 // first by plugin name wins; the validator reports the clash.
-func (i *Installer) desiredClaude() (map[string]map[string]any, error) {
+func (i *Installer) desiredClaude() (_ map[string]map[string]any, err error) {
 	plugins := map[string]any{}
 	markets := map[string]any{}
 	for _, name := range sortedPluginNames(i.plugins) {
@@ -60,11 +84,9 @@ func (i *Installer) desiredClaude() (map[string]map[string]any, error) {
 		if _, dup := markets[market]; !ok || dup || def.Marketplace == nil {
 			continue
 		}
-		src, err := toJSONValue(def.Marketplace)
-		if err != nil {
+		if markets[market], err = marketplaceEntry(def); err != nil {
 			return nil, fmt.Errorf("plugin %s marketplace: %w", name, err)
 		}
-		markets[market] = map[string]any{"source": src}
 	}
 	return map[string]map[string]any{keyEnabledPlugins: plugins, keyMarketplaces: markets}, nil
 }
@@ -74,16 +96,16 @@ func (i *Installer) desiredClaude() (map[string]map[string]any, error) {
 // longer declares removed, and everything else left as found. It reads but
 // never writes.
 func (i *Installer) mergeClaude(path, projectDir string, policy domain.ApplyPolicy) (claudeMerge, error) {
-	existing, err := fileutil.ReadJSONFile(path)
-	if err != nil {
-		return claudeMerge{}, fmt.Errorf("read %s: %w", path, err)
+	existing, unwritable := fileutil.ReadJSONTarget(projectDir, path)
+	if unwritable != nil && !managed.Unwritable(unwritable) {
+		return claudeMerge{}, fmt.Errorf("read %s: %w", path, unwritable)
 	}
 	desired, err := i.desiredClaude()
 	if err != nil {
 		return claudeMerge{}, err
 	}
 
-	m := claudeMerge{fileMerge: fileMerge{existing: existing, doc: make(map[string]any, len(existing)+2)}, owned: map[string][]string{}}
+	m := claudeMerge{fileMerge: fileMerge{existing: existing, unwritable: unwritable, doc: make(map[string]any, len(existing)+2)}, owned: map[string][]string{}}
 	for k, v := range existing {
 		m.doc[k] = v
 	}
@@ -120,9 +142,14 @@ func (i *Installer) mergeClaude(path, projectDir string, policy domain.ApplyPoli
 		pruned := false
 		for _, n := range names {
 			if _, keep := want[n]; !keep {
-				if _, ok := merged[n]; ok {
+				// SquadAI only ever switches a plugin on.
+				if value, ok := merged[n]; ok && (key != keyEnabledPlugins || value == true) {
 					delete(merged, n)
 					pruned = true
+					if key == keyMarketplaces {
+						n = "the " + n + " marketplace"
+					}
+					m.pruned = append(m.pruned, n)
 				}
 			}
 		}
@@ -166,6 +193,10 @@ func (i *Installer) planClaudeSettings(adapter domain.Adapter, projectDir string
 		TargetPath:  path,
 		Description: claudeSettingsDescription,
 	}
+	if len(m.pruned) > 0 && m.unwritable == nil {
+		i.claudeNote = domain.OneLine(fmt.Sprintf("The setup does not have these plugins, and .squadai/managed.json says that SquadAI added them, so they go from %s: %s. If one was yours, the backup that apply makes has it.",
+			path, strings.Join(m.pruned, ", ")))
+	}
 	switch {
 	case unchanged:
 		action.Action = domain.ActionSkip
@@ -174,7 +205,23 @@ func (i *Installer) planClaudeSettings(adapter domain.Adapter, projectDir string
 	default:
 		action.Action = domain.ActionUpdate
 	}
-	return []domain.PlannedAction{action}, nil
+	if m.unwritable != nil {
+		for _, key := range claudeOwnedKeys {
+			current, _ := m.existing[key].(map[string]any)
+			for _, name := range slices.Sorted(maps.Keys(desired[key])) {
+				if !reflect.DeepEqual(current[name], desired[key][name]) {
+					action.Unmet = append(action.Unmet, key+" "+name)
+				}
+			}
+			after, _ := m.doc[key].(map[string]any)
+			for _, name := range slices.Sorted(maps.Keys(current)) {
+				if after[name] == nil && current[name] != nil {
+					action.Unmet = append(action.Unmet, key+" "+name+managed.NoLongerSetUp)
+				}
+			}
+		}
+	}
+	return []domain.PlannedAction{managed.LeaveAsIs(action, m.unwritable)}, nil
 }
 
 func (i *Installer) applyClaudeSettings(action domain.PlannedAction) error {
@@ -185,14 +232,14 @@ func (i *Installer) applyClaudeSettings(action domain.PlannedAction) error {
 	if len(m.conflicts) > 0 && !i.policy.KeepUserValues {
 		return &domain.ConflictError{TargetPath: action.TargetPath, Conflicts: conflictsToDomain(m.conflicts)}
 	}
-	data, err := fileutil.MarshalForFile(action.TargetPath, m.doc)
+	data, err := fileutil.MarshalForFile(action.ProjectDir, action.TargetPath, m.doc)
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(action.TargetPath), 0755); err != nil {
 		return fmt.Errorf("create settings dir: %w", err)
 	}
-	if _, err := fileutil.WriteAtomic(action.TargetPath, data, 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, data, 0644); err != nil {
 		return fmt.Errorf("write settings: %w", err)
 	}
 	before, _ := m.existing[keyEnabledPlugins].(map[string]any)
@@ -227,7 +274,10 @@ func (i *Installer) verifyClaudeSettings(adapter domain.Adapter, projectDir stri
 	if err != nil || path == "" {
 		return nil, err
 	}
-	doc, _ := fileutil.ReadJSONFile(path)
+	doc, err := fileutil.ReadJSONFile(path)
+	if managed.Unwritable(err) {
+		return nil, nil
+	}
 	enabled, _ := doc[keyEnabledPlugins].(map[string]any)
 	markets, _ := doc[keyMarketplaces].(map[string]any)
 

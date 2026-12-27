@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -502,6 +503,9 @@ func TestCodexConfig_RestoreBringsBackTheFileAndItsRecord(t *testing.T) {
 			return RunApply([]string{"--json"}, out)
 		},
 		"remove": func(out *bytes.Buffer) error { return RunRemove([]string{"--force", "--json"}, out) },
+		"remove one tool": func(out *bytes.Buffer) error {
+			return RunRemove([]string{"--force", "--json", "--agent=codex"}, out)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out bytes.Buffer
@@ -637,6 +641,36 @@ func TestCodexConfig_NamesTheSettingsThatDoNotGoToAnotherServer(t *testing.T) {
 	}
 }
 
+func TestCodexConfig_NamesTheSettingsThatGoWithTheServer(t *testing.T) {
+	path := codexProject(t, "")
+	runApplyOutput(t)
+	writeUserFile(t, path, strings.Replace(readFile(t, path), "[mcp_servers.context7]\n", "[mcp_servers.context7]\nenv = { TOKEN = \"SECRET\" }\n", 1))
+	for _, args := range [][]string{{"--profile=cheap", "--dry-run"}, {"--profile=cheap"}} {
+		out := runApplyOutput(t, args...)
+		if len(linesWith(out, "Note: ", "context7 server", path, ": env.TOKEN.")) != 1 || strings.Count(out, "together with") != 1 || strings.Contains(out, "SECRET") {
+			t.Errorf("%v: nobody hears that the key goes:\n%s", args, out)
+		}
+	}
+	if out := runApplyOutput(t); strings.Contains(out, "TOKEN") {
+		t.Errorf("a later apply names it again:\n%s", out)
+	}
+	if out := runApplyOutput(t, "--profile=cheap"); strings.Contains(readFile(t, path), "[mcp_servers.context7]") || strings.Contains(out, "together with") {
+		t.Errorf("a server with nothing of the user's needs no note:\n%s", out)
+	}
+}
+
+func TestCodexConfig_NamesTheValuesThatNoRecordExplains(t *testing.T) {
+	path := codexProject(t, "model = \"x\"\n\n# squadai:mcp:start\n[mcp_servers.context7]\ncommand = \"npx\"\nargs = [\"-y\", \"@upstash/context7-mcp@4.3.0\"]\nenv = { TOKEN = \"SECRET\" }\n# squadai:mcp:end\n")
+	for _, args := range [][]string{{"--dry-run"}, nil} {
+		if out := runApplyOutput(t, args...); len(linesWith(out, "Note: ", "context7", path, "env.TOKEN", "so they stay")) != 1 || strings.Contains(out, "SECRET") {
+			t.Errorf("%v: nobody hears about it:\n%s", args, out)
+		}
+	}
+	if out := runApplyOutput(t); strings.Contains(out, "env.TOKEN") || !strings.Contains(readFile(t, path), "SECRET") {
+		t.Errorf("the value is gone or named again:\n%s", out)
+	}
+}
+
 func TestCodexConfig_NamesTheApprovalsThatHaveNoServer(t *testing.T) {
 	path := codexProject(t, "model = \"x\"\n\n# squadai:mcp:start\n# squadai:mcp:end\n\n[mcp_servers.github.tools.create_issue]\napproval_mode = \"approve\"\n")
 	for _, args := range [][]string{{"--dry-run"}, nil} {
@@ -661,6 +695,41 @@ func TestCodexConfig_SaysWhenItChangesAServerOfAnOlderVersion(t *testing.T) {
 		if out := runApplyOutput(t, args...); !strings.Contains(out, "context7 server in ") {
 			t.Errorf("%v: nobody hears about it:\n%s", args, out)
 		}
+	}
+}
+
+func TestCodexConfig_AfterAnUpgradeTheReasonForLeavingSettingsOutIsTrue(t *testing.T) {
+	for name, c := range map[string]struct {
+		server map[string]any
+		says   string
+		not    string
+	}{
+		"other values":    {map[string]any{"enabled": true, "command": []string{"npx", "-y", "foo@1.0.0"}, "environment": map[string]string{"A": "1", "B": "2"}}, "other values", "something else"},
+		"another command": {map[string]any{"enabled": true, "command": []string{"npx", "-y", "foo@2.0.0"}, "environment": map[string]string{"A": "1"}}, "something else", "other values"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := codexProject(t, "model = \"x\"\n\n# squadai:mcp:start\n[mcp_servers.foo]\ncommand = \"npx\"\nargs = [\"-y\", \"foo@1.0.0\"]\nenv = { A = \"1\", KEY = \"SECRET\" }\n# squadai:mcp:end\n")
+			changeServers(t, map[string]any{"foo": c.server})
+			out := runApplyOutput(t)
+			if strings.Contains(readFile(t, path)+out, "SECRET") {
+				t.Fatalf("precondition: the key goes to a server that another setup changed:\n%s", readFile(t, path))
+			}
+			if lines := linesWith(out, "foo server", path, "env.KEY"); len(lines) != 1 || !strings.Contains(lines[0], c.says) || strings.Contains(lines[0], c.not) {
+				t.Errorf("the reason is not true: %q", lines)
+			}
+		})
+	}
+}
+
+func TestCodexConfig_AKeyThatTheUserFilledInSurvivesAnUpgrade(t *testing.T) {
+	path := codexProject(t, "model = \"x\"\n\n# squadai:mcp:start\n[mcp_servers.foo]\ncommand = \"npx\"\nargs = [\"-y\", \"foo@1.0.0\"]\nenv = { KEY = \"SECRET\", MODE = \"a\" }\n# squadai:mcp:end\n")
+	changeServers(t, map[string]any{"foo": map[string]any{"enabled": true, "command": []string{"npx", "-y", "foo@1.0.0"}, "environment": map[string]string{"KEY": "put-yours-here", "MODE": "a"}}})
+	if out := runApplyOutput(t); len(linesWith(out, "Note: ", "foo", path, "env.KEY")) != 1 || strings.Contains(out, "env.MODE") || strings.Contains(out, "SECRET") {
+		t.Errorf("nobody hears that the key differs from the setup:\n%s", out)
+	}
+	runApplyOutput(t)
+	if got, want := codexServers(t, path)["foo"]["env"], any(map[string]any{"KEY": "SECRET", "MODE": "a"}); !reflect.DeepEqual(got, want) {
+		t.Errorf("env = %v, want %v", got, want)
 	}
 }
 
@@ -701,5 +770,22 @@ func TestCodexConfig_RestoringSomethingElseLeavesTheRecord(t *testing.T) {
 
 	if readFile(t, record) != known {
 		t.Error("the record went back although the file did not")
+	}
+}
+
+func TestRemove_NamesWhatTheUserAddedToACodexServer(t *testing.T) {
+	path := codexProject(t, "model = \"gpt-6.2-sol\"\n")
+	mustRun(t, runApply, "--no-review")
+	config := readFile(t, path)
+	if _, _, found := strings.Cut(config, "[mcp_servers.context7]\n"); !found {
+		t.Fatalf("precondition: no context7 in\n%s", config)
+	}
+	changed := strings.Replace(config, "[mcp_servers.context7]\n", "[mcp_servers.context7]\nstartup_timeout_sec = 90\n\"bad\\nkept: x\\u001b[2J\" = 1\n", 1)
+	writeUserFile(t, path, changed+"\n[mcp_servers.context7.env]\nMINE = \"1\"\n\n[mcp_servers.context7.tools.search]\napproval_mode = \"approve\"\n")
+	for _, flag := range []string{"--dry-run", "--force"} {
+		out := mustRun(t, runRemove, flag)
+		if !strings.Contains(out, "config.toml: context7 (bad?kept: x?[2J, env.MINE, startup_timeout_sec)") {
+			t.Errorf("remove %s does not name what goes:\n%s", flag, out)
+		}
 	}
 }

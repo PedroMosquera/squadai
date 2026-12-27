@@ -31,7 +31,7 @@ func TestRunStatus_RefinementSection(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -69,7 +69,7 @@ func TestRunStatus_RefinementSection_JSON(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -107,7 +107,7 @@ func TestRunStatus_DailyIncludesControlPlaneFields(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 
@@ -152,7 +152,7 @@ func TestRunSquadInitStatus_NeverRefined(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(projectPath), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	if err := config.WriteJSON(projectPath, proj); err != nil {
+	if err := config.WriteJSON("", projectPath, proj); err != nil {
 		t.Fatalf("write project config: %v", err)
 	}
 

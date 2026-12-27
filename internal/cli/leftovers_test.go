@@ -715,7 +715,13 @@ func keepsLink(t *testing.T, own string, run func(t *testing.T, project string))
 func TestApply_C_3_KeepsFilesOfAToolWhoseSettingsCannotBeRead(t *testing.T) {
 	_, project := setUpTeam(t)
 	newMachine(t, ".claude")
-	writeUserFile(t, filepath.Join(project, ".cursor", "mcp.json"), "{ broken")
+	unreadable := filepath.Join(project, ".cursor", "mcp.json")
+	if err := os.Remove(unreadable); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(unreadable, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	before := projectFiles(t, project)
 	initAndApply(t, "--merge", "--methodology=tdd")
 	after := projectFiles(t, project)

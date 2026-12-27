@@ -35,7 +35,7 @@ func PiBudgetExtension(usage domain.UsageConfig) string {
 
 func (i *Installer) planPiBudget(projectDir string) ([]domain.PlannedAction, error) {
 	path := PiBudgetExtensionPath(projectDir)
-	existing, err := fileutil.ReadFileOrEmpty(path)
+	existing, err := fileutil.ReadTarget(projectDir, path)
 	if err != nil {
 		return nil, fmt.Errorf("read pi budget extension: %w", err)
 	}
@@ -62,7 +62,7 @@ func (i *Installer) planPiBudget(projectDir string) ([]domain.PlannedAction, err
 
 func (i *Installer) applyPiBudget(action domain.PlannedAction) error {
 	if action.Action == domain.ActionDelete {
-		if err := os.Remove(action.TargetPath); err != nil && !os.IsNotExist(err) {
+		if err := fileutil.Remove(action.ProjectDir, action.TargetPath); err != nil {
 			return fmt.Errorf("remove pi budget extension: %w", err)
 		}
 		return nil
@@ -70,7 +70,7 @@ func (i *Installer) applyPiBudget(action domain.PlannedAction) error {
 	if err := os.MkdirAll(filepath.Dir(action.TargetPath), 0o755); err != nil {
 		return fmt.Errorf("create pi extensions dir: %w", err)
 	}
-	if _, err := fileutil.WriteAtomic(action.TargetPath, []byte(PiBudgetExtension(i.usage)), 0o644); err != nil {
+	if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, []byte(PiBudgetExtension(i.usage)), 0o644); err != nil {
 		return fmt.Errorf("write pi budget extension: %w", err)
 	}
 	return nil
@@ -81,7 +81,7 @@ func (i *Installer) verifyPiBudget(projectDir string) []domain.VerifyResult {
 	if desired == "" {
 		return nil
 	}
-	existing, _ := fileutil.ReadFileOrEmpty(PiBudgetExtensionPath(projectDir))
+	existing, _ := fileutil.ReadTarget(projectDir, PiBudgetExtensionPath(projectDir))
 	r := domain.VerifyResult{Check: "pi-budget-extension", Passed: true, Severity: domain.SeverityInfo, Component: string(domain.ComponentHooks)}
 	if string(existing) != desired {
 		r.Passed, r.Severity = false, domain.SeverityError

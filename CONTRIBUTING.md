@@ -20,7 +20,7 @@ to know to make a productive change.
 git clone https://github.com/PedroMosquera/squadai.git
 cd squadai
 go build ./cmd/squadai
-go test ./...
+make test
 make check-fast   # detection, generated roles, drift, TUI and token ceilings, offline
 ```
 
@@ -55,7 +55,8 @@ Adapters and components import only `domain`.
   `<!-- agent-manager:SECTION -->` markers; user content outside markers must
   never be modified.
 - **Idempotent**: `apply` re-runs must produce no diff if state matches.
-- **Test command**: `go test -race ./...` must pass.
+- **Test command**: `make test-race` must pass. It runs the tests of `internal/cli`
+  in parallel parts, because they take longer than the 10 minutes `go test` allows.
 - **Lint**: `go vet ./...` and `golangci-lint run ./...` must produce zero
   findings.
 - **Tests**: table-driven where possible; use `t.Chdir` (Go 1.24+) instead of
@@ -67,7 +68,7 @@ Before opening a PR, run locally:
 
 ```sh
 go vet ./...
-go test -race ./...
+make test-race
 golangci-lint run ./...
 go build -o /tmp/squadai-build ./cmd/squadai
 bash scripts/smoke-test.sh

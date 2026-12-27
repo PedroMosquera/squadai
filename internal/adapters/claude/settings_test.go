@@ -2,8 +2,10 @@ package claude
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
@@ -81,10 +83,12 @@ func TestSetAgentTeamsEnv_DisableRemovesOnlyOurKey(t *testing.T) {
 	dir := t.TempDir()
 	writeSettings(t, dir, map[string]any{
 		"env": map[string]any{
-			"USER_VAR":       "keep-me",
-			AgentTeamsEnvVar: "1",
+			"USER_VAR": "keep-me",
 		},
 	})
+	if _, err := SetAgentTeamsEnv(dir, true); err != nil {
+		t.Fatal(err)
+	}
 
 	changed, err := SetAgentTeamsEnv(dir, false)
 	if err != nil {
@@ -106,11 +110,9 @@ func TestSetAgentTeamsEnv_DisableRemovesOnlyOurKey(t *testing.T) {
 
 func TestSetAgentTeamsEnv_DisableRemovesEmptyEnvMap(t *testing.T) {
 	dir := t.TempDir()
-	writeSettings(t, dir, map[string]any{
-		"env": map[string]any{
-			AgentTeamsEnvVar: "1",
-		},
-	})
+	if _, err := SetAgentTeamsEnv(dir, true); err != nil {
+		t.Fatal(err)
+	}
 
 	if _, err := SetAgentTeamsEnv(dir, false); err != nil {
 		t.Fatal(err)
@@ -151,6 +153,38 @@ func TestSetAgentTeamsEnv_RejectsMalformedJSON(t *testing.T) {
 
 	if _, err := SetAgentTeamsEnv(dir, true); err == nil {
 		t.Error("expected error on malformed JSON")
+	}
+}
+
+func TestSetAgentTeamsEnv_LeavesValueThatSquadAIDidNotSet(t *testing.T) {
+	dir := t.TempDir()
+	writeSettings(t, dir, map[string]any{"env": map[string]any{AgentTeamsEnvVar: "1"}})
+	if changed, err := SetAgentTeamsEnv(dir, true); err != nil || changed {
+		t.Fatalf("enable = %v, %v, want nothing to do", changed, err)
+	}
+	_, err := SetAgentTeamsEnv(dir, false)
+	var left *LeftAsIsError
+	if !errors.As(err, &left) || !strings.Contains(err.Error(), "settings.json") {
+		t.Errorf("disable = %v, want an error that says the file is left as it is", err)
+	}
+	if on, _ := AgentTeamsEnabled(dir); !on {
+		t.Error("the user's value is gone")
+	}
+}
+
+func TestSetAgentTeamsEnv_DisableKeepsValueTheUserChanged(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := SetAgentTeamsEnv(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	writeSettings(t, dir, map[string]any{"env": map[string]any{AgentTeamsEnvVar: "0"}})
+	for i, want := range []bool{true, false} {
+		if changed, err := SetAgentTeamsEnv(dir, false); err != nil || changed != want {
+			t.Errorf("disable #%d = %v, %v, want %v", i+1, changed, err, want)
+		}
+	}
+	if env, _ := readSettings(t, dir)["env"].(map[string]any); env[AgentTeamsEnvVar] != "0" {
+		t.Errorf("env = %v, want the user's 0", env)
 	}
 }
 

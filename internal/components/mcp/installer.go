@@ -2,10 +2,13 @@ package mcp
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
+	"github.com/PedroMosquera/squadai/internal/managed"
 )
 
 // agentMCPConfig caches adapter-declared MCP schema for use during Apply,
@@ -113,11 +116,50 @@ type Installer struct {
 
 	// notes are what the user should know after an apply.
 	notes []string
+	// leftOut has the notes about settings of the user, by file.
+	leftOut map[string][]string
+	// blocked is the file that cannot be changed because it cannot be read.
+	blocked []string
 }
 
 // Notes returns what the user should know about servers that the plan leaves as
 // they are or takes from another project.
-func (i *Installer) Notes() []string { return i.notes }
+func (i *Installer) Notes() []string {
+	notes := slices.Clone(i.notes)
+	for _, path := range slices.Sorted(maps.Keys(i.leftOut)) {
+		notes = append(notes, i.leftOut[path]...)
+	}
+	for n, note := range notes {
+		notes[n] = domain.OneLine(note)
+	}
+	return notes
+}
+
+func (i *Installer) leave(path, note string) {
+	if i.leftOut == nil {
+		i.leftOut = map[string][]string{}
+	}
+	i.leftOut[path] = append(i.leftOut[path], note)
+}
+
+func wentNote(name, path string, settings []string) string {
+	return fmt.Sprintf("The setup does not use the %s server now, so it goes from %s, together with: %s. The backup that apply makes has them.", name, path, strings.Join(settings, ", "))
+}
+
+func staysNote(name, path string, _ []string) string {
+	return fmt.Sprintf("The setup does not use the %s server now, but it stays in %s: an older version did not record what it wrote there, so the server may be yours. Take it out yourself if it is not.", name, path)
+}
+
+func replacedNote(name, path string, settings []string) string {
+	return fmt.Sprintf("The %s server in %s started something else than the setup says, and an older version did not record what it wrote there. SquadAI replaced it, so these are as the setup says or gone: %s. If one was yours, the backup that apply makes has it.", name, path, strings.Join(settings, ", "))
+}
+
+func leftOutNote(name, path string, settings []string) string {
+	return fmt.Sprintf("The %s server runs something else now, so your settings for the earlier one were left out of %s: %s. Add them again if the new one needs them.", name, path, strings.Join(settings, ", "))
+}
+
+// Blocked returns the files that the last plan could not change.
+func (i *Installer) Blocked() []string { return i.blocked }
 
 // Options controls optional MCP installer behavior.
 type Options struct {
@@ -185,9 +227,12 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 
 	// Strategy 1: MCPConfigFile — adapter declares a separate MCP config path.
 	if i.agentConfigs[adapter.ID()].isConfigFile {
-		actions, err := i.planMCPConfigFile(adapter, adapter.MCPConfigPath(projectDir))
+		actions, err := i.planServers(adapter, adapter.MCPConfigPath(projectDir), projectDir, "mcp:configfile:", "create MCP config with mcpServers")
 		if err != nil {
 			return nil, err
+		}
+		if slices.ContainsFunc(actions, func(a domain.PlannedAction) bool { return a.Mode == domain.ModeLeftAsIs }) {
+			return actions, nil // the servers have no other place to move to
 		}
 		// Order matters: the legacy action runs after the new file is written
 		// and refuses to run if it is not.
@@ -199,69 +244,7 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	}
 
 	// Strategy 2: MergeIntoSettings — adapter merges into its project config file.
-	return i.planMergedConfig(adapter, projectDir)
-}
-
-// planMergedConfig plans actions for the MergeIntoSettings strategy.
-// All servers are merged into the adapter's project config file under the "mcp" key.
-func (i *Installer) planMergedConfig(adapter domain.Adapter, projectDir string) ([]domain.PlannedAction, error) {
-	targetPath := adapter.ProjectConfigFile(projectDir)
-	if targetPath == "" {
-		return nil, nil
-	}
-
-	actionID := fmt.Sprintf("%s-mcp", adapter.ID())
-
-	existing, err := fileutil.ReadJSONFile(targetPath)
-	if err != nil {
-		return nil, fmt.Errorf("read config file: %w", err)
-	}
-
-	// Nothing to install and nothing on disk to prune.
-	if len(i.servers) == 0 && (existing == nil || existing[i.rootKeyForAgent(adapter.ID())] == nil) {
-		return nil, nil
-	}
-
-	if existing == nil {
-		return []domain.PlannedAction{
-			{
-				ID:          actionID,
-				Agent:       adapter.ID(),
-				Component:   domain.ComponentMCP,
-				Action:      domain.ActionCreate,
-				TargetPath:  targetPath,
-				Description: "create config file with MCP servers",
-			},
-		}, nil
-	}
-
-	current, err := i.serversCurrent(adapter.ID(), targetPath, projectDir)
-	if err != nil {
-		return nil, err
-	}
-	if current {
-		return []domain.PlannedAction{
-			{
-				ID:          actionID,
-				Agent:       adapter.ID(),
-				Component:   domain.ComponentMCP,
-				Action:      domain.ActionSkip,
-				TargetPath:  targetPath,
-				Description: "MCP server configuration already up to date",
-			},
-		}, nil
-	}
-
-	return []domain.PlannedAction{
-		{
-			ID:          actionID,
-			Agent:       adapter.ID(),
-			Component:   domain.ComponentMCP,
-			Action:      domain.ActionUpdate,
-			TargetPath:  targetPath,
-			Description: "update MCP server configuration",
-		},
-	}, nil
+	return i.planServers(adapter, adapter.ProjectConfigFile(projectDir), projectDir, "", "create config file with MCP servers")
 }
 
 // Apply executes a single planned action.
@@ -285,65 +268,31 @@ func (i *Installer) Apply(action domain.PlannedAction) error {
 	return i.applyServers(action)
 }
 
-// planMCPConfigFile plans actions for the MCPConfigFile strategy.
-// All servers are merged into a dedicated MCP config file under the adapter's root key.
-func (i *Installer) planMCPConfigFile(adapter domain.Adapter, targetPath string) ([]domain.PlannedAction, error) {
-	if targetPath == "" {
-		return nil, nil
-	}
+// CheckDiffers is the check for a server that is not as in the setup because
+// the user has it another way.
+const CheckDiffers = "mcp-server-differs"
 
-	actionID := fmt.Sprintf("%s-mcp", adapter.ID())
+// KeepsYours says that the file at path has something of the user's in place of
+// what the setup asks for, an entry of PlannedAction.Unmet.
+func KeepsYours(path, unmet string) string {
+	return fmt.Sprintf("%s keeps yours, so this is not as in the setup: %s", path, unmet)
+}
 
-	existing, err := fileutil.ReadJSONFile(targetPath)
-	if err != nil {
-		return nil, fmt.Errorf("read MCP config file: %w", err)
+// Differs tells the user about a server in the file at path that is not what the
+// setup asks for, which only verify --ci fails on.
+func Differs(path, unmet string) domain.VerifyResult {
+	return domain.VerifyResult{
+		Check: CheckDiffers, Passed: true, Severity: domain.SeverityWarning, Component: "mcp",
+		Message: KeepsYours(path, unmet),
 	}
+}
 
-	// Nothing to install and nothing on disk to prune.
-	if len(i.servers) == 0 && (existing == nil || existing[i.rootKeyForAgent(adapter.ID())] == nil) {
-		return nil, nil
+func differenceResults(path string, m serverMerge) []domain.VerifyResult {
+	var out []domain.VerifyResult
+	for _, server := range m.unmet() {
+		out = append(out, Differs(path, server))
 	}
-
-	if existing == nil {
-		return []domain.PlannedAction{
-			{
-				ID:          actionID,
-				Agent:       adapter.ID(),
-				Component:   domain.ComponentMCP,
-				Action:      domain.ActionCreate,
-				TargetPath:  targetPath,
-				Description: "mcp:configfile:create MCP config with mcpServers",
-			},
-		}, nil
-	}
-
-	current, err := i.serversCurrent(adapter.ID(), targetPath, i.agentConfigs[adapter.ID()].projectDir)
-	if err != nil {
-		return nil, err
-	}
-	if current {
-		return []domain.PlannedAction{
-			{
-				ID:          actionID,
-				Agent:       adapter.ID(),
-				Component:   domain.ComponentMCP,
-				Action:      domain.ActionSkip,
-				TargetPath:  targetPath,
-				Description: "mcp:configfile:MCP server configuration already up to date",
-			},
-		}, nil
-	}
-
-	return []domain.PlannedAction{
-		{
-			ID:          actionID,
-			Agent:       adapter.ID(),
-			Component:   domain.ComponentMCP,
-			Action:      domain.ActionUpdate,
-			TargetPath:  targetPath,
-			Description: "mcp:configfile:update MCP server configuration",
-		},
-	}, nil
+	return out
 }
 
 // conflictsToDomain adapts fileutil-level merge conflicts into the
@@ -369,7 +318,13 @@ func (i *Installer) verifyMCPConfigFile(adapter domain.Adapter, projectDir strin
 
 	var results []domain.VerifyResult
 
-	existing, err := fileutil.ReadJSONFile(targetPath)
+	existing, err := fileutil.ReadJSONTarget(projectDir, targetPath)
+	if err == nil {
+		err = fileutil.CheckObject(existing, i.rootKeyForAgent(adapter.ID()))
+	}
+	if managed.Unwritable(err) {
+		return nil, nil
+	}
 	// A pruned-to-empty profile with nothing on disk is a clean state.
 	if len(i.servers) == 0 && (err != nil || existing == nil || existing[i.rootKeyForAgent(adapter.ID())] == nil) {
 		return nil, nil
@@ -395,17 +350,18 @@ func (i *Installer) verifyMCPConfigFile(adapter domain.Adapter, projectDir strin
 		Component: "mcp",
 	})
 
-	current, err := i.serversCurrent(adapter.ID(), targetPath, projectDir)
+	m, err := i.mergeServers(adapter.ID(), targetPath, projectDir, nil)
 	if err != nil {
 		return nil, err
 	}
-	if current {
+	if !m.changed() {
 		results = append(results, domain.VerifyResult{
 			Check:     "mcp-configfile-servers-current",
 			Passed:    true,
 			Severity:  domain.SeverityInfo,
 			Component: "mcp",
 		})
+		results = append(results, differenceResults(targetPath, m)...)
 	} else {
 		results = append(results, domain.VerifyResult{
 			Check:     "mcp-configfile-servers-current",
@@ -461,7 +417,13 @@ func (i *Installer) verifyMergedConfig(adapter domain.Adapter, projectDir string
 
 	var results []domain.VerifyResult
 
-	existing, err := fileutil.ReadJSONFile(targetPath)
+	existing, err := fileutil.ReadJSONTarget(projectDir, targetPath)
+	if err == nil {
+		err = fileutil.CheckObject(existing, i.rootKeyForAgent(adapter.ID()))
+	}
+	if managed.Unwritable(err) {
+		return nil, nil
+	}
 	// A pruned-to-empty profile with nothing on disk is a clean state.
 	if len(i.servers) == 0 && (err != nil || existing == nil || existing[i.rootKeyForAgent(adapter.ID())] == nil) {
 		return nil, nil
@@ -483,15 +445,16 @@ func (i *Installer) verifyMergedConfig(adapter domain.Adapter, projectDir string
 		Passed: true,
 	})
 
-	current, err := i.serversCurrent(adapter.ID(), targetPath, projectDir)
+	m, err := i.mergeServers(adapter.ID(), targetPath, projectDir, nil)
 	if err != nil {
 		return nil, err
 	}
-	if current {
+	if !m.changed() {
 		results = append(results, domain.VerifyResult{
 			Check:  "mcp-servers-current",
 			Passed: true,
 		})
+		results = append(results, differenceResults(targetPath, m)...)
 	} else {
 		results = append(results, domain.VerifyResult{
 			Check:   "mcp-servers-current",
@@ -519,7 +482,7 @@ func (i *Installer) RenderContent(action domain.PlannedAction) ([]byte, error) {
 		if err != nil || remove {
 			return nil, err
 		}
-		return fileutil.MarshalForFile(action.TargetPath, doc)
+		return fileutil.MarshalForFile(action.ProjectDir, action.TargetPath, doc)
 	}
 	return i.renderServersContent(action)
 }

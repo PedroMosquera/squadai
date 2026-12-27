@@ -22,20 +22,12 @@ func ownedCommand(cmd string) bool {
 }
 
 // StripOwned removes the hook entries SquadAI owns from doc["hooks"] (the
-// Claude Code schema, shared by .codex/hooks.json), keeping every user entry,
+// Claude Code schema, shared by .codex/hooks.json), keeping everything else,
 // and drops "hooks" once nothing is left in it. It reports whether anything
 // was removed; doc is untouched when nothing was.
 func StripOwned(doc map[string]any) bool {
-	kept, changed := claudeadapter.ReconcileHooks(claudeadapter.DecodeHooksMap(doc["hooks"]), nil, ownedCommand)
-	if !changed {
-		return false
-	}
-	if len(kept) == 0 {
-		delete(doc, "hooks")
-	} else {
-		doc["hooks"] = claudeadapter.EncodeHooksMap(kept)
-	}
-	return true
+	changed, err := claudeadapter.ReconcileHooks(doc, nil, ownedCommand)
+	return err == nil && changed
 }
 
 // MentionsOwned reports whether data holds a hook command of SquadAI's, also

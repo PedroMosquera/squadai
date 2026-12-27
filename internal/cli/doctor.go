@@ -32,7 +32,7 @@ func RunDoctor(args []string, stdout io.Writer) error {
 func RunDoctorWithReader(args []string, stdout io.Writer, stdin io.Reader) error {
 	var opts doctor.Options
 	fixMode := false
-	for _, arg := range args {
+	for _, arg := range joinFlagValues(withoutEmpty(args), "--category", "--check") {
 		switch {
 		case arg == "--json":
 			opts.JSON = true
@@ -68,6 +68,8 @@ func RunDoctorWithReader(args []string, stdout io.Writer, stdin io.Reader) error
 			fmt.Fprintln(stdout, "  squadai doctor --category=mcp")
 			fmt.Fprintln(stdout, "  squadai doctor --check=mcp.github")
 			return nil
+		default:
+			return fmt.Errorf("unknown flag %q for doctor", arg)
 		}
 	}
 

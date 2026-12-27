@@ -3,8 +3,8 @@ package copilot
 import (
 	"bytes"
 	"fmt"
-	"os"
 	"path/filepath"
+	"strings"
 	"text/template"
 
 	"github.com/PedroMosquera/squadai/internal/assets"
@@ -38,7 +38,7 @@ func (m *Manager) Plan(projectDir string, cfg domain.CopilotConfig) (domain.Plan
 
 	content := TemplateContentWithContext(cfg, projectDir)
 
-	existing, err := fileutil.ReadFileOrEmpty(targetPath)
+	existing, err := fileutil.ReadTarget(projectDir, targetPath)
 	if err != nil {
 		return domain.PlannedAction{}, fmt.Errorf("read copilot instructions: %w", err)
 	}
@@ -91,7 +91,7 @@ func (m *Manager) Apply(projectDir string, cfg domain.CopilotConfig) error {
 
 	updated := m.Render(projectDir, cfg, string(existing))
 
-	_, err = fileutil.WriteAtomic(targetPath, []byte(updated), 0644)
+	_, err = fileutil.WriteAtomic(projectDir, targetPath, []byte(updated), 0644)
 	if err != nil {
 		return fmt.Errorf("write copilot instructions: %w", err)
 	}
@@ -104,7 +104,7 @@ func (m *Manager) Verify(projectDir string, cfg domain.CopilotConfig) []domain.V
 	targetPath := filepath.Join(projectDir, CopilotInstructionsPath)
 	var results []domain.VerifyResult
 
-	data, err := os.ReadFile(targetPath)
+	data, err := fileutil.ReadText(targetPath)
 	if err != nil {
 		results = append(results, domain.VerifyResult{
 			Check:   "copilot-file-exists",
@@ -169,6 +169,7 @@ func TemplateContentWithContext(cfg domain.CopilotConfig, projectDir string) str
 		// On resolution error, fall back to standard template.
 		return standardTemplate(cfg.Meta)
 	}
+	resolved = strings.TrimRight(resolved, "\n")
 	if resolved == "" {
 		return standardTemplate(cfg.Meta)
 	}

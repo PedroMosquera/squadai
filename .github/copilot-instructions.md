@@ -12,7 +12,7 @@
 - Every change should be reviewable: clear purpose, limited scope, easy to verify.
 
 ### Verification Commands
-- Tests: `go test ./...`
+- Tests: `make test`
 - Build: `go build ./...`
 - Lint: `go vet ./...`
 

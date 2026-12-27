@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -783,5 +784,56 @@ func fullConfig() *domain.MergedConfig {
 		Copilot: domain.CopilotConfig{
 			InstructionsTemplate: "standard",
 		},
+	}
+}
+
+// carelessInstaller writes without looking for links.
+type carelessInstaller struct{ domain.ComponentInstaller }
+
+func (carelessInstaller) Apply(action domain.PlannedAction) error {
+	if action.ProjectDir == "" {
+		return errors.New("fileutil cannot check a write without the project")
+	}
+	if err := os.MkdirAll(filepath.Dir(action.TargetPath), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(action.TargetPath, []byte("squadai"), 0o644)
+}
+
+func TestExecute_NoInstallerCanLeaveTheProject(t *testing.T) {
+	project, outside := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "file"), []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range map[string]string{"folder": outside, "file": filepath.Join(outside, "file")} {
+		if err := os.Symlink(target, filepath.Join(project, name)); err != nil {
+			t.Skipf("no symbolic links here: %v", err)
+		}
+	}
+	in := func(name string) string { return filepath.Join(project, filepath.FromSlash(name)) }
+	plan := []domain.PlannedAction{
+		{ID: "a", Component: domain.ComponentRules, Action: domain.ActionUpdate, TargetPath: in("file")},
+		{ID: "b", Component: domain.ComponentRules, Action: domain.ActionCreate, TargetPath: in("folder/new/x")},
+		{ID: "c", Component: domain.ComponentRules, Action: domain.ActionDelete, TargetPath: in("folder/file")},
+		{ID: "d", Component: domain.ComponentRules, Action: domain.ActionCreate, TargetPath: in("plain")},
+	}
+	installers := map[domain.ComponentID]domain.ComponentInstaller{domain.ComponentRules: carelessInstaller{}}
+	report, err := New(installers, nil, project, domain.CopilotConfig{}, backup.NewStore(t.TempDir())).Execute(plan)
+	if err != nil || !report.Success {
+		t.Fatalf("the rest must go on: %v %+v", err, report)
+	}
+	for _, step := range report.Steps[:3] {
+		if step.Action.Mode != domain.ModeLeftAlone || step.Action.Action != domain.ActionSkip {
+			t.Errorf("%s must be left alone, got %+v", step.Action.TargetPath, step.Action)
+		}
+	}
+	if body, _ := os.ReadFile(filepath.Join(outside, "file")); string(body) != "mine" {
+		t.Errorf("the file outside holds %q", body)
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 1 {
+		t.Errorf("the folder outside holds %v", entries)
+	}
+	if body, _ := os.ReadFile(in("plain")); string(body) != "squadai" {
+		t.Errorf("the plain file holds %q", body)
 	}
 }

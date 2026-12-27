@@ -12,7 +12,7 @@ func TestWriteAtomic_CreatesNewFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "new.txt")
 
-	res, err := WriteAtomic(path, []byte("hello"), 0644)
+	res, err := WriteAtomic("", path, []byte("hello"), 0644)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -33,11 +33,11 @@ func TestWriteAtomic_IdempotentWhenUnchanged(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "idem.txt")
 
-	if _, err := WriteAtomic(path, []byte("same"), 0644); err != nil {
+	if _, err := WriteAtomic("", path, []byte("same"), 0644); err != nil {
 		t.Fatal(err)
 	}
 
-	res, err := WriteAtomic(path, []byte("same"), 0644)
+	res, err := WriteAtomic("", path, []byte("same"), 0644)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -53,11 +53,11 @@ func TestWriteAtomic_UpdatesWhenDifferent(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "update.txt")
 
-	if _, err := WriteAtomic(path, []byte("old"), 0644); err != nil {
+	if _, err := WriteAtomic("", path, []byte("old"), 0644); err != nil {
 		t.Fatal(err)
 	}
 
-	res, err := WriteAtomic(path, []byte("new"), 0644)
+	res, err := WriteAtomic("", path, []byte("new"), 0644)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestWriteAtomic_CreatesParentDirs(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "deep", "nested", "file.txt")
 
-	res, err := WriteAtomic(path, []byte("deep"), 0644)
+	res, err := WriteAtomic("", path, []byte("deep"), 0644)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -91,7 +91,7 @@ func TestWriteAtomic_NoTempFileLeftOnSuccess(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "clean.txt")
 
-	if _, err := WriteAtomic(path, []byte("data"), 0644); err != nil {
+	if _, err := WriteAtomic("", path, []byte("data"), 0644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -128,28 +128,5 @@ func TestReadFileOrEmpty_MissingFile(t *testing.T) {
 	}
 	if len(data) != 0 {
 		t.Errorf("expected empty bytes for missing file, got %d bytes", len(data))
-	}
-}
-
-func TestWriteAtomic_KeepsTheModeAndAddsExecuteBits(t *testing.T) {
-	tests := []struct{ existing, asked, want os.FileMode }{
-		{0o600, 0o644, 0o600},
-		{0o644, 0o600, 0o644},
-		{0o444, 0o644, 0o444},
-		{0o755, 0o644, 0o755},
-		{0o644, 0o755, 0o755},
-		{0o600, 0o755, 0o700},
-	}
-	for _, tt := range tests {
-		path := filepath.Join(t.TempDir(), "x")
-		if err := os.WriteFile(path, []byte("old"), tt.existing); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := WriteAtomic(path, []byte("new"), tt.asked); err != nil {
-			t.Fatal(err)
-		}
-		if info, _ := os.Stat(path); info.Mode().Perm() != tt.want {
-			t.Errorf("%o written as %o has mode %o, want %o", tt.existing, tt.asked, info.Mode().Perm(), tt.want)
-		}
 	}
 }

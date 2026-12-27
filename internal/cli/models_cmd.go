@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -373,9 +372,9 @@ func RunModelsUpdate(args []string, stdout io.Writer, stdin io.Reader) error {
 		return nil
 	}
 
-	targetPath := modelcatalog.UserOverridePath(homeDir)
+	owner, targetPath := "", modelcatalog.UserOverridePath(homeDir)
 	if project {
-		targetPath = modelcatalog.ProjectOverridePath(projectDir)
+		owner, targetPath = projectDir, modelcatalog.ProjectOverridePath(projectDir)
 	}
 
 	fmt.Fprintf(stdout, "Local catalog:  updated %s\n", orDash(d.LocalUpdated))
@@ -394,10 +393,7 @@ func RunModelsUpdate(args []string, stdout io.Writer, stdin io.Reader) error {
 		}
 	}
 
-	if err := os.MkdirAll(filepath.Dir(targetPath), 0755); err != nil {
-		return fmt.Errorf("create override directory: %w", err)
-	}
-	if _, err := fileutil.WriteAtomic(targetPath, raw, 0644); err != nil {
+	if _, err := fileutil.WriteAtomic(owner, targetPath, raw, 0644); err != nil {
 		return fmt.Errorf("write %s: %w", targetPath, err)
 	}
 	fmt.Fprintf(stdout, "Wrote %s (updated %s).\n", targetPath, orDash(remote.Updated))

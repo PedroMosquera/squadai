@@ -114,8 +114,10 @@ func (s *Server) Serve(r io.Reader, w io.Writer) error {
 			continue
 		}
 
-		resp := s.handle(req)
-		_ = enc.Encode(resp)
+		if len(req.ID) == 0 {
+			continue // a notification, which must not be answered
+		}
+		_ = enc.Encode(s.handle(req))
 	}
 
 	return scanner.Err()
@@ -132,9 +134,8 @@ func (s *Server) handle(req request) response {
 			ServerInfo:      serverInfo{Name: "squadai", Version: s.version},
 		}
 
-	case "initialized":
-		// Notification — no response ID needed.
-		return response{JSONRPC: "2.0"}
+	case "ping":
+		base.Result = struct{}{}
 
 	case "tools/list":
 		base.Result = map[string]any{"tools": s.defs}
@@ -204,6 +205,9 @@ func flattenArgs(m map[string]json.RawMessage) []string {
 	}
 	args := make([]string, 0, len(m))
 	for k, v := range m {
+		if string(v) == "null" {
+			continue // some clients send every argument they do not set that way
+		}
 		var s string
 		if err := json.Unmarshal(v, &s); err == nil {
 			args = append(args, fmt.Sprintf("--%s=%s", k, s))
@@ -317,7 +321,7 @@ func buildToolDefs() []toolDef {
 		},
 		{
 			Name:        "install_hooks",
-			Description: "Install a Git pre-commit hook that runs 'squadai verify --strict'.",
+			Description: "Install Git hooks: pre-commit refuses a commit when managed project files are out of date, post-merge and post-checkout tell when .squadai changed.",
 			InputSchema: schema(nil, map[string]any{
 				"json": boolProp("Return result as JSON"),
 			}),

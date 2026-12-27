@@ -30,10 +30,10 @@ The `@librarian` agent can also be invoked by the orchestrator for richer lookup
 ### 3. Promote inbox items
 Periodically move raw notes to categorized directories:
 
-    squadai memory promote docs/memory/_inbox/<file>
+    squadai memory promote docs/memory/_inbox/<file> --category=decisions
     /memory-promote
 
-Categories: `decisions`, `learnings`, `incidents`.
+Categories: `decisions`, `learnings`, `incidents`, or the name of a folder of your own. Without `--category` the command asks for it. The note can be found by `squadai memory search` right away.
 
 ### 4. Reindex
 After bulk changes outside the CLI:

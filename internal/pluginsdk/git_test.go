@@ -349,3 +349,16 @@ func TestLoadManifest_InvalidJSON(t *testing.T) {
 		t.Fatal("expected error for invalid JSON, got nil")
 	}
 }
+
+func TestLoadManifest_LinkOutOfThePlugin_IsRefused(t *testing.T) {
+	plugin, outside := t.TempDir(), filepath.Join(t.TempDir(), "private.json")
+	if err := os.WriteFile(outside, []byte(`{"name":"TOP-SECRET"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(plugin, "plugin.json")); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	if m, err := LoadManifest(plugin); err == nil {
+		t.Errorf("the manifest was read from outside the plugin: %+v", m)
+	}
+}

@@ -75,7 +75,7 @@ func Save(path string, s *State) error {
 		return fmt.Errorf("encode state: %w", err)
 	}
 	data = append(data, '\n')
-	if _, err := fileutil.WriteAtomic(path, data, 0o644); err != nil {
+	if _, err := fileutil.WriteAtomic("", path, data, 0o644); err != nil {
 		return fmt.Errorf("write state file: %w", err)
 	}
 	return nil
