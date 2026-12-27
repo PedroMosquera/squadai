@@ -58,6 +58,9 @@ func (i *Installer) planLegacyMigration(agent domain.AgentID) ([]domain.PlannedA
 	if err != nil || !pending {
 		return nil, err
 	}
+	if blocked, err := i.newFileBlocked(agent); err != nil || blocked {
+		return nil, err
+	}
 	action := domain.PlannedAction{
 		ID:          fmt.Sprintf("%s-mcp-legacy", agent),
 		Agent:       agent,
@@ -66,13 +69,28 @@ func (i *Installer) planLegacyMigration(agent domain.AgentID) ([]domain.PlannedA
 		TargetPath:  cfg.legacyPath,
 		Description: legacyPrefix + "move squadai MCP servers to " + relToProject(cfg.projectDir, cfg.configPath),
 	}
-	doc, err := fileutil.ReadJSONFile(cfg.legacyPath)
+	doc, err := fileutil.ReadJSONTarget(cfg.projectDir, cfg.legacyPath)
 	if managed.Unwritable(err) {
 		action.Action = domain.ActionSkip // nothing is missing from the old file
 	} else if err := i.noteWhatDoesNotMove(agent, doc); err != nil {
 		return nil, err
 	}
 	return []domain.PlannedAction{managed.LeaveAsIs(action, err)}, nil
+}
+
+// newFileBlocked reports whether a link keeps the servers out of the new file, so
+// the old one has to keep them.
+func (i *Installer) newFileBlocked(agent domain.AgentID) (bool, error) {
+	cfg := i.agentConfigs[agent]
+	link, _ := fileutil.LinkProblem(cfg.projectDir, cfg.configPath)
+	if link == "" {
+		link, _ = fileutil.ReadOnlyLink(cfg.configPath)
+	}
+	if link == "" || len(i.servers) == 0 {
+		return false, nil
+	}
+	current, err := i.serversCurrent(agent, cfg.configPath, cfg.projectDir)
+	return !current, err
 }
 
 // noteWhatDoesNotMove names what the servers of SquadAI in the legacy document
@@ -88,7 +106,7 @@ func (i *Installer) noteWhatDoesNotMove(agent domain.AgentID, doc map[string]any
 		return err
 	}
 	servers, _ := doc[cfg.legacyRootKey].(map[string]any)
-	now, _ := fileutil.ReadJSONFile(cfg.configPath) // nothing moves when it cannot be read
+	now, _ := fileutil.ReadJSONTarget(cfg.projectDir, cfg.configPath) // nothing moves when it cannot be read
 	there, _ := now[i.rootKeyForAgent(agent)].(map[string]any)
 	for _, name := range slices.Sorted(maps.Keys(servers)) {
 		have, _ := servers[name].(map[string]any)
@@ -113,6 +131,9 @@ func (i *Installer) verifyLegacyMigration(agent domain.AgentID) ([]domain.Verify
 		return nil, err
 	}
 	for _, path := range []string{i.agentConfigs[agent].configPath, i.agentConfigs[agent].legacyPath} {
+		if link, _ := fileutil.LinkProblem(i.agentConfigs[agent].projectDir, path); link != "" {
+			return nil, nil
+		}
 		if _, err := fileutil.ReadJSONFile(path); managed.Unwritable(err) {
 			return nil, nil
 		}

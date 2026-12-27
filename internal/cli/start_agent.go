@@ -10,7 +10,7 @@ import (
 // ClaudeStartAgent returns the role that Claude Code starts with in projectDir,
 // or "" when its settings name none or cannot be read.
 func ClaudeStartAgent(projectDir string) string {
-	doc, err := fileutil.ReadJSONFile(filepath.Join(projectDir, ".claude", "settings.json"))
+	doc, err := fileutil.ReadJSONTarget(projectDir, filepath.Join(projectDir, ".claude", "settings.json"))
 	if err != nil && !managed.Unwritable(err) {
 		return ""
 	}

@@ -140,3 +140,17 @@ func TestStartAgent_OneTheUserChoseLaterIsNeverRemoved(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudeStartAgent_LeavesALinkOutOfTheProjectAlone(t *testing.T) {
+	project, outside := t.TempDir(), filepath.Join(t.TempDir(), "settings.json")
+	writeUserFile(t, outside, `{"agent":"private"}`)
+	if err := os.Mkdir(filepath.Join(project, ".claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(project, ".claude", "settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	if got := ClaudeStartAgent(project); got != "" {
+		t.Errorf("start agent = %q, want none", got)
+	}
+}

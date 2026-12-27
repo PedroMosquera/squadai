@@ -280,3 +280,59 @@ func TestApply_WithATokenBudgetGoesOnPastACircle(t *testing.T) {
 	}
 	readFile(t, filepath.Join(project, "AGENTS.md"))
 }
+
+func TestApply_ServersMoveNeitherFromNorToALinkOutOfTheProject(t *testing.T) {
+	for _, linked := range []string{".vscode/mcp.json", ".mcp.json"} {
+		t.Run(linked, func(t *testing.T) {
+			_, project := setUpTeam(t)
+			record := filepath.Join(project, ".squadai", "managed.json")
+			doc := jsonObject(t, record)
+			delete(object(doc, "managed_files"), ".mcp.json")
+			object(doc, "managed_files")[".vscode/mcp.json"] = map[string]any{"managed_keys": []string{"servers"}, "managed_entries": map[string]any{"servers": []string{"context7"}}}
+			writeJSONFile(t, record, doc)
+			server := object(jsonObject(t, filepath.Join(project, ".mcp.json")), "mcpServers", "context7")
+			server["env"] = map[string]any{"PRIVATE_NAME": "x"}
+			if err := os.Remove(filepath.Join(project, ".mcp.json")); err != nil {
+				t.Fatal(err)
+			}
+			writeJSONFile(t, filepath.Join(project, ".vscode", "mcp.json"), map[string]any{"servers": map[string]any{"context7": server}})
+			outside := filepath.Join(t.TempDir(), "mcp.json")
+			if linked == ".mcp.json" {
+				writeUserFile(t, outside, "{}\n")
+			} else if err := os.Rename(filepath.Join(project, linked), outside); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, filepath.Join(project, linked)); err != nil {
+				t.Fatal(err)
+			}
+			behind, old := readFile(t, outside), readFile(t, filepath.Join(project, ".vscode", "mcp.json"))
+			role := filepath.Join(project, ".claude", "agents", "verifier.md")
+			if err := os.Remove(role); err != nil {
+				t.Fatal(err)
+			}
+
+			if out := applyOutput(t); strings.Contains(out, "PRIVATE_NAME") {
+				t.Errorf("apply names something of a file that it leaves alone:\n%s", out)
+			}
+			if readFile(t, outside) != behind || readFile(t, filepath.Join(project, ".vscode", "mcp.json")) != old {
+				t.Error("a file that nothing moves out of or into has changed")
+			}
+			if _, err := os.Stat(role); err != nil {
+				t.Errorf("apply did not go on with the rest: %v", err)
+			}
+			out, _ := runVerifyText(t)
+			if len(linesWith(out, "links", linked)) == 0 || strings.Contains(out, "mcp-legacy-migrated") {
+				t.Errorf("verify has to name the link, not an apply that cannot help:\n%s", out)
+			}
+		})
+	}
+}
+
+func writeJSONFile(t *testing.T, path string, doc map[string]any) {
+	t.Helper()
+	data, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeUserFile(t, path, string(data))
+}
