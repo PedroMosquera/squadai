@@ -1,7 +1,6 @@
 package claude
 
 import (
-	"cmp"
 	"fmt"
 	"strconv"
 	"strings"
@@ -33,8 +32,7 @@ var roleColors = map[string]string{
 // Claude-specific changes:
 //   - name:     injected from role parameter (lowercase + hyphens)
 //   - mode:     stripped (Claude has no equivalent)
-//   - tools:    map {key: bool} → comma-separated capitalized list; omitted when all enabled.
-//     A list in one line is passed through
+//   - tools:    map {key: bool} → comma-separated capitalized list; omitted when all enabled
 //   - color:    injected based on role
 //   - model:    inject "inherit"
 //   - skills:   passed through as-is when present
@@ -64,7 +62,7 @@ func TranslateFrontmatter(content, role, memoryScope string) (string, error) {
 	}
 
 	// tools — omit if all 6 known tools are enabled (Claude inherits all by default)
-	if toolsList := cmp.Or(parsed.fields["tools"], buildToolsList(parsed.toolsEnabled, parsed.totalTools)); toolsList != "" {
+	if toolsList := buildToolsList(parsed.toolsEnabled, parsed.totalTools); toolsList != "" {
 		b.WriteString(fmt.Sprintf("tools: %s\n", toolsList))
 	}
 

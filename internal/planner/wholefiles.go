@@ -230,11 +230,6 @@ func (w *wholeFiles) texts(setup *domain.MergedConfig) map[string]bool {
 						own[w.digest(a.TargetPath, earlier)] = true
 					}
 				}
-				if def, custom := setup.Agents[agents.CustomName(a)]; custom && a.Component == domain.ComponentAgents {
-					if earlier, err := agents.EarlierCustomRole(a.Agent, agents.CustomName(a), def); err == nil {
-						own[w.digest(a.TargetPath, []byte(earlier))] = true
-					}
-				}
 			})
 		}
 	}
@@ -244,7 +239,8 @@ func (w *wholeFiles) texts(setup *domain.MergedConfig) map[string]bool {
 var methods = []domain.Methodology{domain.MethodologyTDD, domain.MethodologySDD, domain.MethodologyConventional}
 
 // render calls visit with every text that setup makes SquadAI write as a whole
-// file for a way of working, with every tool and part on.
+// file for a way of working, with every tool and part on, and with what earlier
+// versions made of the roles for OpenCode.
 func (w *wholeFiles) render(setup *domain.MergedConfig, method domain.Methodology, visit func(a domain.PlannedAction, text []byte)) {
 	every := *setup
 	if method != setup.Methodology {
@@ -271,6 +267,11 @@ func (w *wholeFiles) render(setup *domain.MergedConfig, method domain.Methodolog
 			if _, text, err := p.RenderAction(a, w.homeDir, w.projectDir); err == nil {
 				visit(a, text)
 			}
+			if a.Component == domain.ComponentAgents && a.Agent == domain.AgentOpenCode {
+				if text, err := p.agentsInstaller.RenderEarlier(a); err == nil {
+					visit(a, []byte(text))
+				}
+			}
 		}
 	}
 }
@@ -285,8 +286,5 @@ func (w *wholeFiles) digest(path string, data []byte) string {
 func (w *wholeFiles) plainText(path string, data []byte) string {
 	text := fileutil.PlainText(string(data))
 	text = string(cleanup.SquadAIText(cleanup.WholeFileComponent(w.projectDir, path), []byte(text)))
-	if filepath.Dir(path) == filepath.Join(w.projectDir, ".opencode", "agents") {
-		text = agents.WithoutToolsOn(text)
-	}
 	return strings.TrimRight(earlierPhrases.Replace(text), "\n")
 }

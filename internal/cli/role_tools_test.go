@@ -52,11 +52,15 @@ func TestOpenCodeRoles_NeverSwitchAToolOn(t *testing.T) {
 				if slices.ContainsFunc(lines, func(line string) bool { return strings.HasSuffix(line, ": true") }) {
 					t.Errorf("%s switches a tool on: %q", role, lines)
 				}
-				if at := slices.Index(lines, "tools:"); at >= 0 && (at+1 == len(lines) || !strings.HasPrefix(lines[at+1], "  ")) {
+				at, off := slices.Index(lines, "tools:"), slices.Index(lines, "  edit: false")
+				if at >= 0 && (at+1 == len(lines) || !strings.HasPrefix(lines[at+1], "  ")) {
 					t.Errorf("%s has an empty list of tools: %q", role, lines)
 				}
-				if slices.Contains(lines, "  edit: false") {
+				if off >= 0 {
 					limited++
+					if at < 0 || off < at {
+						t.Errorf("%s switches editing off outside its tools: %q", role, lines)
+					}
 				}
 			}
 			if limited == 0 {
@@ -80,6 +84,8 @@ func TestApply_KeepsAToolThatTheUserSwitchedInARoleOfAnOlderVersion(t *testing.T
 		"no limit on edit": {"  edit: false\n", ""},
 		"another tool":     {"  bash: true\n", "  bash: true\n  webfetch: true\n"},
 		"no commands":      {"  bash: true\n", "  bash: false\n"},
+		"one line less":    {"  bash: true\n", ""},
+		"on beside off":    {"  edit: false\n", "  edit: false\n  edit: true\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			project := projectFrom(t, "0.10.0-tdd")
@@ -100,63 +106,26 @@ func TestApply_KeepsAToolThatTheUserSwitchedInARoleOfAnOlderVersion(t *testing.T
 	}
 }
 
-// customRole declares a role that may only read and search.
-func customRole(cfg map[string]any) {
-	maps.Copy(object(cfg, "agents", "helper"), map[string]any{
-		"description": "Finds things", "mode": "subagent", "prompt": "Search.", "tools": []any{"Read", "Grep", "WebFetch", "Agent"},
-	})
-}
-
-func TestCustomRole_MayUseOnlyTheToolsThatTheSetupLists(t *testing.T) {
-	const head = "description: Finds things\nmode: subagent\n"
-	older := map[string]string{ // what versions up to 0.11.0 wrote
-		".claude/agents/helper.md":   "---\nname: helper\ndescription: Finds things\ncolor: blue\nmodel: inherit\nmemory: project\n---\n\nSearch.\n",
-		".cursor/agents/helper.md":   "---\n" + strings.TrimSuffix(head, "\n") + "---\n\nSearch.\n",
-		".opencode/agents/helper.md": "---\n" + strings.TrimSuffix(head, "\n") + "---\n\nSearch.\n",
-		".pi/agents/helper.md":       "---\n" + strings.TrimSuffix(head, "\n") + "---\n\nSearch.\n",
-	}
+// Closing the front matter for OpenCode would make version 1 read its permission, which
+// counts over a deny of the user for all roles.
+func TestDeclaredRole_IsWrittenAsInEarlierVersions(t *testing.T) {
+	open := "---\ndescription: Finds things\nmode: subagent\npermission:\n  bash: allow---\n\nSearch.\n"
 	want := map[string]string{
-		".claude/agents/helper.md":   "---\nname: helper\ndescription: Finds things\ntools: Read, Grep, WebFetch, Agent\ncolor: blue\nmodel: inherit\nmemory: project\n---\n\nSearch.\n",
-		".cursor/agents/helper.md":   "---\n" + head + "---\n\nSearch.\n",
-		".opencode/agents/helper.md": "---\n" + head + "permission:\n  bash: deny\n  edit: deny\n  glob: deny\n  list: deny\n  lsp: deny\n  question: deny\n  skill: deny\n  todowrite: deny\n  websearch: deny\n---\n\nSearch.\n",
-		".pi/agents/helper.md":       "---\n" + head + "---\n\nSearch.\n",
+		".claude/agents/helper.md":   "---\nname: helper\ndescription: Finds things\ncolor: blue\nmodel: inherit\nmaxTurns: 5\nmemory: project\n---\n\nSearch.\n",
+		".cursor/agents/helper.md":   open,
+		".opencode/agents/helper.md": open,
+		".pi/agents/helper.md":       open,
 	}
-	for _, upgrade := range []bool{false, true} {
-		t.Run(map[bool]string{false: "new", true: "upgrade"}[upgrade], func(t *testing.T) {
-			project := projectFrom(t, "0.10.0-tdd")
-			newMachineWithEveryTool(t)
-			t.Chdir(project)
-			editProject(t, project, customRole)
-			if upgrade {
-				for file, text := range older {
-					writeUserFile(t, filepath.Join(project, filepath.FromSlash(file)), text)
-				}
-			}
-			if out := applyOutput(t); strings.Contains(out, "keep ") {
-				t.Errorf("apply kept files that hold nothing of the user's:\n%s", out)
-			}
-			holds(t, project, want)
-			passesVerify(t)
-		})
-	}
-}
-
-func TestCustomRole_ADeclaredPermissionStandsAgainstTheListOfTools(t *testing.T) {
 	project := projectFrom(t, "0.10.0-tdd")
 	newMachineWithEveryTool(t)
 	t.Chdir(project)
 	editProject(t, project, func(cfg map[string]any) {
-		customRole(cfg)
-		helper := object(cfg, "agents", "helper")
-		helper["tools"] = []any{"Read", "Write"}
-		helper["permission"] = map[string]any{"bash": "ask"}
+		maps.Copy(object(cfg, "agents", "helper"), map[string]any{
+			"description": "Finds things", "mode": "subagent", "prompt": "Search.",
+			"tools": []any{"Read", "Grep"}, "max_turns": 5, "permission": map[string]any{"bash": "allow"},
+		})
 	})
 	applyOutput(t)
-	lines := frontLines(t, filepath.Join(project, ".opencode", "agents", "helper.md"))
-	if !slices.Contains(lines, "  bash: ask") || slices.Contains(lines, "  bash: deny") {
-		t.Errorf("the declared permission is gone: %q", lines)
-	}
-	if slices.Contains(lines, "  edit: deny") {
-		t.Errorf("a role that may write cannot, because OpenCode has one permission for both: %q", lines)
-	}
+	holds(t, project, want)
+	passesVerify(t)
 }
