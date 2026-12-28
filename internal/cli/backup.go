@@ -12,6 +12,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
+	"github.com/PedroMosquera/squadai/internal/pipeline"
 	"github.com/PedroMosquera/squadai/internal/planner"
 )
 
@@ -230,7 +231,7 @@ func RunBackupCreate(args []string, stdout io.Writer) error {
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "Create a manual snapshot of all files that SquadAI manages. The backup")
 			fmt.Fprintln(stdout, "includes every file that would be written by apply, even those that are already")
-			fmt.Fprintln(stdout, "up to date. Backups are stored under ~/.squadai/backups by default.")
+			fmt.Fprintln(stdout, "up to date, and the setup. Backups are stored under ~/.squadai/backups by default.")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "Flags:")
 			fmt.Fprintln(stdout, "  --json  Output the backup manifest as JSON (includes ID, timestamp, and file list).")
@@ -276,7 +277,7 @@ func RunBackupCreate(args []string, stdout io.Writer) error {
 
 	backupDir := backup.ResolveBackupDir(merged.Paths.BackupDir, homeDir)
 	store := backup.NewStore(backupDir)
-	manifest, err := store.SnapshotFiles(projectDir, paths, "manual")
+	manifest, err := store.SnapshotFiles(projectDir, pipeline.BackupPaths(projectDir, paths), "manual")
 	if err != nil {
 		return fmt.Errorf("create backup: %w", err)
 	}
@@ -377,6 +378,17 @@ func backupStore(homeDir string) *backup.Store {
 	return backup.NewStore(backup.ResolveBackupDir(dir, homeDir))
 }
 
+// gone returns the files that were there when backup m was made and are not now.
+func gone(m *backup.Manifest) []string {
+	var paths []string
+	for _, f := range m.AffectedFiles {
+		if _, err := os.Lstat(f.Path); f.ExistedBefore && os.IsNotExist(err) {
+			paths = append(paths, f.Path)
+		}
+	}
+	return paths
+}
+
 // RunRestore restores files from a backup.
 func RunRestore(args []string, stdout io.Writer) error {
 	jsonOut := false
@@ -392,11 +404,12 @@ func RunRestore(args []string, stdout io.Writer) error {
 		case "-h", "--help":
 			fmt.Fprintln(stdout, "Usage: squadai restore <backup-id> [--dry-run] [--json]")
 			fmt.Fprintln(stdout)
-			fmt.Fprintln(stdout, "Restore managed files from a backup snapshot. Files that existed before the backup")
-			fmt.Fprintln(stdout, "are written back to their original content; files that did not exist before are")
-			fmt.Fprintln(stdout, "removed. The backup ID is printed after every apply and can be listed with")
-			fmt.Fprintln(stdout, "'squadai backup list'. The current files are backed up first, and the output says")
-			fmt.Fprintln(stdout, "how to undo the restore.")
+			fmt.Fprintln(stdout, "Bring a project back to the moment of a backup. Files that existed then get their")
+			fmt.Fprintln(stdout, "content back; files that did not exist are removed. That includes the setup and what")
+			fmt.Fprintln(stdout, "SquadAI changed in the project after the backup. Files that no backup from then on")
+			fmt.Fprintln(stdout, "has stay as they are. The backup ID is printed after every apply and can be listed")
+			fmt.Fprintln(stdout, "with 'squadai backup list'. The current files are backed up first, and the output")
+			fmt.Fprintln(stdout, "says how to undo the restore.")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "Flags:")
 			fmt.Fprintln(stdout, "  --dry-run  Show which files would be restored or removed without changing anything.")
@@ -439,6 +452,17 @@ func RunRestore(args []string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "This backup is of another project: %s\n", domain.OneLine(project))
 	}
 
+	all, err := store.List()
+	if err != nil {
+		return fmt.Errorf("list backups: %w", err)
+	}
+	later := backup.Since(*manifest, backup.Of(all, manifest.ProjectDir()))
+	*manifest = store.AsOf(*manifest, later)
+	since := ""
+	if len(later) > 0 {
+		since = fmt.Sprintf("What SquadAI changed in this project since then goes back too (later backups: %d).\n", len(later))
+	}
+
 	if dryRun {
 		if jsonOut {
 			data, err := json.MarshalIndent(manifest, "", "  ")
@@ -448,7 +472,7 @@ func RunRestore(args []string, stdout io.Writer) error {
 			fmt.Fprintln(stdout, string(data))
 			return nil
 		}
-		fmt.Fprintf(stdout, "Dry run: would restore %d file(s) from backup %s\n", len(manifest.AffectedFiles), backupID)
+		fmt.Fprintf(stdout, "Dry run: would restore %d file(s) from backup %s\n%s", len(manifest.AffectedFiles), backupID, since)
 		for _, f := range manifest.AffectedFiles {
 			if f.Link != "" {
 				fmt.Fprintf(stdout, "  restore %s, a link to %s in the backup\n", f.Path, f.Link)
@@ -461,15 +485,19 @@ func RunRestore(args []string, stdout io.Writer) error {
 		return nil
 	}
 
-	undo, err := store.SnapshotCurrent(backupID, "restore")
+	undo, err := store.SnapshotCurrent(*manifest, "restore")
 	if err != nil {
 		return fmt.Errorf("nothing was restored, because the current files cannot be backed up first: %w", err)
 	}
 	status := "restored"
-	failed := store.Restore(backupID)
+	failed := store.Restore(*manifest)
 	if failed != nil {
 		status = "failed"
 		failed = fmt.Errorf("restore: %w (to undo what is done already, run: squadai restore %s)", failed, undo.ID)
+	}
+
+	if project := manifest.ProjectDir(); project != "" {
+		removeEmptyManagedDirs(project, gone(undo))
 	}
 
 	if jsonOut {
@@ -491,7 +519,7 @@ func RunRestore(args []string, stdout io.Writer) error {
 		return failed
 	}
 
-	fmt.Fprintf(stdout, "Restored %d file(s) from backup %s.\n", len(manifest.AffectedFiles), backupID)
+	fmt.Fprintf(stdout, "Restored %d file(s) from backup %s.\n%s", len(manifest.AffectedFiles), backupID, since)
 	for _, f := range manifest.AffectedFiles {
 		if target, err := os.Readlink(f.Path); err == nil {
 			fmt.Fprintf(stdout, "  restored %s, a link to %s\n", f.Path, target)

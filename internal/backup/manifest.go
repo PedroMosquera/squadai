@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 )
 
 // Manifest records a backup snapshot for rollback/restore.
@@ -36,6 +38,29 @@ type FileSnapshot struct {
 	Target string `json:"target,omitempty"`
 	// Link is what Path said when it was a link. Versions up to 0.11.1 ignore it.
 	Link string `json:"link,omitempty"`
+}
+
+// file returns where the content of snap was, links followed.
+func (snap FileSnapshot) file(project string) string {
+	path := snap.Target
+	if path == "" {
+		folder := snap.Folder
+		if folder == "" {
+			folder = filepath.Dir(snap.Path)
+			if now, err := fileutil.Follow(project, folder); err == nil {
+				folder = now
+			}
+		}
+		path = filepath.Join(folder, filepath.Base(snap.Path))
+	}
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(project, path)
+	}
+	return path
+}
+
+func (snap *FileSnapshot) setContent(of FileSnapshot) {
+	snap.ExistedBefore, snap.ChecksumBefore, snap.BackupFile, snap.Mode = of.ExistedBefore, of.ChecksumBefore, of.BackupFile, of.Mode
 }
 
 // ProjectDir returns the project whose files are in the backup, or "" when nobody can

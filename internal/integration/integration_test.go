@@ -580,7 +580,7 @@ func TestBackup_SuccessfulApplyKeepsBackup(t *testing.T) {
 	}
 
 	// Now restore from the backup — files should revert to pre-apply state.
-	if err = store.Restore(report.BackupID); err != nil {
+	if err = store.Restore(*manifest); err != nil {
 		t.Fatalf("restore: %v", err)
 	}
 

@@ -410,6 +410,9 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		store,
 	)
 	exec.WithPolicy(applyPolicy)
+	if plan.fit != nil {
+		exec.WithAlsoWritten(budget.Path(projectDir))
+	}
 
 	// Determine the effective event sink.
 	// --verbose takes precedence and creates its own channel sink.

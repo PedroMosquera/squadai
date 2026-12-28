@@ -75,7 +75,7 @@ func loadHomeState(homeDir string) homeState {
 	}
 	s.pending, s.kept, s.blocked = shown(plan.Pending), shown(plan.Kept), shown(plan.Blocked)
 	s.tools = cli.ComputeSelection(homeDir, s.config, nil)
-	if backups, err := projectBackups(homeDir, projectDir); err == nil {
+	if _, backups, err := projectBackups(homeDir, projectDir); err == nil {
 		for _, b := range backups {
 			if b.Command == "apply" && b.Status == "complete" {
 				s.lastApply = b.Timestamp

@@ -147,31 +147,37 @@ func (s *Store) closeOldBackups() {
 
 // Rollback restores all files from a backup and marks the manifest as "rolled_back".
 func (s *Store) Rollback(id string) error {
-	manifest, err := s.restoreFiles(id)
-	if err != nil {
-		return err
-	}
-	manifest.Status = "rolled_back"
-	return s.writeManifest(id, manifest)
-}
-
-// Restore restores all files from a backup and marks the manifest as "restored".
-func (s *Store) Restore(id string) error {
-	manifest, err := s.restoreFiles(id)
-	if err != nil {
-		return err
-	}
-	manifest.Status = "restored"
-	return s.writeManifest(id, manifest)
-}
-
-// SnapshotCurrent backs up the files that restoring a backup would change, as they
-// are now.
-func (s *Store) SnapshotCurrent(id, command string) (*Manifest, error) {
 	manifest, err := s.Get(id)
 	if err != nil {
-		return nil, err
+		return err
 	}
+	if err := s.restoreFiles(*manifest); err != nil {
+		return err
+	}
+	return s.setStatus(id, "rolled_back")
+}
+
+// Restore restores all files of m, which can come from AsOf, and marks its manifest as
+// "restored".
+func (s *Store) Restore(m Manifest) error {
+	if err := s.restoreFiles(m); err != nil {
+		return err
+	}
+	return s.setStatus(m.ID, "restored")
+}
+
+func (s *Store) setStatus(id, status string) error {
+	manifest, err := s.Get(id)
+	if err != nil {
+		return err
+	}
+	manifest.Status = status
+	return s.writeManifest(id, manifest)
+}
+
+// SnapshotCurrent backs up the files that Restore of manifest would change, as they
+// are now.
+func (s *Store) SnapshotCurrent(manifest Manifest, command string) (*Manifest, error) {
 	project := manifest.ProjectDir()
 	paths := make([]string, 0, len(manifest.AffectedFiles))
 	add := func(snap FileSnapshot) {
@@ -267,6 +273,55 @@ func Of(manifests []Manifest, project string) []Manifest {
 	return out
 }
 
+// Since returns those of ofProject that were made after m, oldest first. ofProject has
+// the order of List.
+func Since(m Manifest, ofProject []Manifest) []Manifest {
+	var later []Manifest
+	for _, b := range slices.Backward(ofProject) {
+		if b.ID != m.ID && !b.Timestamp.Before(m.Timestamp) {
+			later = append(later, b)
+		}
+	}
+	return later
+}
+
+// AsOf returns m with every file that brings the project back to the moment of m: what
+// m has, and what only the later backups of the project have, each from the oldest one.
+// A run backs up a file before it changes it, so that is how the file was until then.
+func (s *Store) AsOf(m Manifest, later []Manifest) Manifest {
+	project := m.ProjectDir()
+	var files []FileSnapshot
+	listed, oldest := map[string]bool{}, map[string]FileSnapshot{}
+	for _, b := range append([]Manifest{m}, later...) {
+		for _, snap := range b.AffectedFiles {
+			if b.ID != m.ID {
+				snap.BackupFile = "../" + b.ID + "/" + snap.BackupFile
+				if rel, err := filepath.Rel(b.ProjectDir(), snap.Path); err == nil && filepath.IsLocal(rel) {
+					snap.Path = filepath.Join(project, rel)
+				}
+			}
+			file := snap.file(project)
+			if first, ok := oldest[file]; ok {
+				snap.setContent(first)
+			} else {
+				oldest[file] = snap
+				if listed[snap.Path] && snap.Target != "" {
+					// The path is a link since, and SquadAI changed the file behind it.
+					behind := FileSnapshot{Path: file}
+					behind.setContent(snap)
+					snap = behind
+				}
+			}
+			if !listed[snap.Path] {
+				listed[snap.Path] = true
+				files = append(files, snap)
+			}
+		}
+	}
+	m.AffectedFiles = files
+	return m
+}
+
 // Prune removes all but the most recent `keep` backups of project.
 // Returns the number of deleted backups.
 // Returns an error if keep < 1.
@@ -302,14 +357,10 @@ func (s *Store) Delete(id string) error {
 }
 
 // restoreFiles is the shared implementation for Rollback and Restore.
-// It restores all files from the backup to their original locations. A file
+// It restores all files of manifest to their original locations. A file
 // that cannot be restored does not stop the others.
-func (s *Store) restoreFiles(id string) (*Manifest, error) {
-	manifest, err := s.Get(id)
-	if err != nil {
-		return nil, err
-	}
-	dir, project := filepath.Join(s.baseDir, id), manifest.ProjectDir()
+func (s *Store) restoreFiles(manifest Manifest) error {
+	dir, project := filepath.Join(s.baseDir, manifest.ID), manifest.ProjectDir()
 	var files, links []FileSnapshot
 	for _, snap := range manifest.AffectedFiles {
 		if snap.Link == "" {
@@ -333,7 +384,7 @@ func (s *Store) restoreFiles(id string) (*Manifest, error) {
 		links = slices.DeleteFunc(links, func(snap FileSnapshot) bool { return restoreLink(dir, project, snap) })
 	}
 	restore(links)
-	return manifest, errors.Join(failed...)
+	return errors.Join(failed...)
 }
 
 // whyLeftAlone returns why a restore must not touch the file of snap, or nil.

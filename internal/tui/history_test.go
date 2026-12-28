@@ -50,6 +50,26 @@ func TestHistory_AC_5_RestoresTheBackupOfThisProject(t *testing.T) {
 	}
 }
 
+func TestHistory_AC_5_ShowsWhatARestoreTakesBackSinceThen(t *testing.T) {
+	a := newAppliedApp(t)
+	store := backup.NewStore(filepath.Join(a.home, ".squadai", "backups"))
+	path := filepath.Join(a.project, "docs", "later.md")
+	if _, err := store.SnapshotFiles(a.project, []string{path}, "apply"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.openHistory()
+	a.press("down")
+	a.press("enter")
+	a.press("pgdown", "pgdown", "pgdown", "pgdown", "pgdown")
+	a.shows("- " + filepath.Join("docs", "later.md"))
+}
+
 func TestHistory_EmptyAndUnreadable(t *testing.T) {
 	a := newSetUpApp(t)
 	a.press("5")

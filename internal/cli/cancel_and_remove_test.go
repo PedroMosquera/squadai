@@ -52,7 +52,7 @@ func TestRunRemove_BackupHoldsTheSetupItDeletes(t *testing.T) {
 	if err != nil || len(backups) == 0 {
 		t.Fatalf("no backup after remove: %v", err)
 	}
-	if err := store.Restore(backups[0].ID); err != nil {
+	if err := store.Restore(backups[0]); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(setup)

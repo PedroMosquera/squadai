@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,24 +20,40 @@ type historyMsg struct {
 	eventsErr  error
 }
 
-// projectBackups lists the backups that hold files of a project, newest first.
-// All projects share one backup folder.
-func projectBackups(homeDir, projectDir string) ([]backup.Manifest, error) {
+// projectBackups lists the backups of a project, newest first, and those that name no
+// project but hold files of this one. All projects share one backup folder.
+func projectBackups(homeDir, projectDir string) (*backup.Store, []backup.Manifest, error) {
 	dir := "~/.squadai/backups"
 	if cfg, err := cli.LoadAndMerge(homeDir, projectDir); err == nil && cfg.Paths.BackupDir != "" {
 		dir = cfg.Paths.BackupDir
 	}
-	all, err := backup.NewStore(backup.ResolveBackupDir(dir, homeDir)).List()
+	store := backup.NewStore(backup.ResolveBackupDir(dir, homeDir))
+	all, err := store.List()
+	if err != nil {
+		return nil, nil, err
+	}
+	return store, slices.DeleteFunc(all, func(b backup.Manifest) bool {
+		if b.ProjectDir() != "" {
+			return len(backup.Of([]backup.Manifest{b}, projectDir)) == 0
+		}
+		return !slices.ContainsFunc(b.AffectedFiles, func(f backup.FileSnapshot) bool {
+			_, ok := within(f.Path, projectDir)
+			return ok
+		})
+	}), nil
+}
+
+// restorable is projectBackups with all files that a restore of each one changes.
+func restorable(homeDir, projectDir string) ([]backup.Manifest, error) {
+	store, backups, err := projectBackups(homeDir, projectDir)
 	if err != nil {
 		return nil, err
 	}
-	var out []backup.Manifest
-	for _, b := range all {
-		for _, f := range b.AffectedFiles {
-			if _, ok := within(f.Path, projectDir); ok {
-				out = append(out, b)
-				break
-			}
+	ofProject := backup.Of(backups, projectDir)
+	out := make([]backup.Manifest, len(backups))
+	for i, b := range backups {
+		if out[i] = b; b.ProjectDir() != "" {
+			out[i] = store.AsOf(b, backup.Since(b, ofProject))
 		}
 	}
 	return out, nil
@@ -54,7 +71,7 @@ func (m Model) loadHistory() tea.Cmd {
 	return func() tea.Msg {
 		var h historyMsg
 		dir := workingDir()
-		h.backups, h.backupsErr = projectBackups(homeDir, dir)
+		h.backups, h.backupsErr = restorable(homeDir, dir)
 		h.events, h.eventsErr = governance.OpenAuditLog(dir).Read(0, "")
 		return h
 	}

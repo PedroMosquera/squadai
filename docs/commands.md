@@ -63,7 +63,7 @@ With `--plugins=<csv>`:
 With `--force`:
 - Overwrites existing template and skill files
 - Overwrites `project.json` if it already exists
-- Backs up what it replaces first, and says how to undo it. With `--json` the backup is `backup_id`
+- Backs up what it replaces first, and says how to undo it. With `--json` the backup is `backup_id`. In a project that has backups, `init` does this without `--force` too, so that a restore of an older one knows what came later
 
 Existing files are never overwritten without `--force`. The command reports `exists` for files that are already present.
 
@@ -456,7 +456,7 @@ Manually snapshot all managed files.
 squadai backup create [--json]
 ```
 
-Creates a backup of every file that the planner identifies as managed, including files in `skip` state. Each backup gets a unique ID and timestamp.
+Creates a backup of every file that the planner identifies as managed, including files in `skip` state, with the setup in `.squadai/project.json` and the record of what SquadAI wrote. Each backup gets a unique ID and timestamp. `squadai restore` brings the project back to that moment.
 
 **Example:**
 
@@ -547,7 +547,7 @@ Pruned 5 backups (kept 3 most recent).
 
 ## `squadai restore`
 
-Restore files from a backup snapshot.
+Bring a project back to the moment of a backup.
 
 ```sh
 squadai restore <backup-id> [--dry-run] [--json]
@@ -555,8 +555,9 @@ squadai restore <backup-id> [--dry-run] [--json]
 
 Behavior:
 - The files as they are now are backed up first, and the last line of the output says how to undo the restore. With `--json` it is `undo_id`. When that backup cannot be made, nothing is restored. A restore that fails halfway has the status `failed` and no `restored` count, and the error names the files that stay as they are
-- Files that existed before the backup are restored to their original content
-- Files that were created during the backed-up operation are removed
+- The files in the backup get their content back, and so do the files that SquadAI changed in later runs, with the setup and the record of what SquadAI wrote. Files that did not exist at that moment are removed. `apply` goes on from there
+- Files that no backup of the project from that moment on has stay as they are, and so do `docs/memory`, the Git hooks and the files of other projects
+- `--dry-run` names every file. A backup of an older version that does not name its project restores only its own files
 - A link you made or changed since the backup goes too, because the backup is of the file that was there before. The file behind the link stays as it is, and undoing the restore brings the link back
 - When a folder has become a link since the backup, or leads elsewhere, the files in it stay as they are. The same goes for a folder in the place of a file. The command names them and exits with 1
 
@@ -565,6 +566,7 @@ Behavior:
 ```sh
 $ squadai restore a1b2c3d4 --dry-run
 Dry run: would restore 2 file(s) from backup a1b2c3d4
+What SquadAI changed in this project since then goes back too (later backups: 1).
   restore ~/.opencode/memory/protocol.md
   restore .github/copilot-instructions.md
 ```

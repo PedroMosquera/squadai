@@ -11,6 +11,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/cleanup"
 	"github.com/PedroMosquera/squadai/internal/codexconfig"
 	"github.com/PedroMosquera/squadai/internal/components/copilot"
+	"github.com/PedroMosquera/squadai/internal/config"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
@@ -25,6 +26,7 @@ type Executor struct {
 	backupStore    *backup.Store // nil = no backup/rollback
 	sink           EventSink     // progress event sink; defaults to NopSink
 	policy         domain.ApplyPolicy
+	alsoWritten    []string
 	ctx            context.Context
 }
 
@@ -64,6 +66,13 @@ func (e *Executor) WithSink(s EventSink) *Executor {
 // the merge layer. Returns e to allow method chaining.
 func (e *Executor) WithPolicy(p domain.ApplyPolicy) *Executor {
 	e.policy = p
+	return e
+}
+
+// WithAlsoWritten names files that the caller writes after Execute, so that they are in
+// its backup too. Returns e to allow method chaining.
+func (e *Executor) WithAlsoWritten(paths ...string) *Executor {
+	e.alsoWritten = paths
 	return e
 }
 
@@ -309,34 +318,40 @@ func (e *Executor) executeOne(action domain.PlannedAction) domain.StepResult {
 	}
 }
 
-// collectTargetPaths extracts unique target paths from non-skip actions and
-// appends the records of what SquadAI wrote. Including them ensures rollback
-// restores a file and its record as a single unit: otherwise a partial-failure
-// rollback would leave a record of keys the restored file no longer contains.
+// collectTargetPaths returns what Execute can change: the targets of the actions that
+// are no skip, and what BackupPaths adds. Rollback needs a file and its record together:
+// a partial failure would leave a record of keys the restored file no longer contains.
 func (e *Executor) collectTargetPaths(plan []domain.PlannedAction) []string {
-	seen := make(map[string]bool)
 	var paths []string
 	for _, action := range plan {
-		if action.Action == domain.ActionSkip {
-			continue
-		}
-		if action.TargetPath != "" && !seen[action.TargetPath] {
-			seen[action.TargetPath] = true
+		if action.Action != domain.ActionSkip && action.TargetPath != "" {
 			paths = append(paths, action.TargetPath)
-			if record, err := managed.RecordPath(e.projectDir, action.TargetPath); err == nil && e.projectDir != "" && !seen[record] {
-				seen[record] = true
-				paths = append(paths, record)
-			}
 		}
 	}
-	if e.projectDir != "" {
-		sidecar := managed.SidecarPath(e.projectDir)
-		if !seen[sidecar] {
-			paths = append(paths, sidecar)
+	return BackupPaths(e.projectDir, append(paths, e.alsoWritten...))
+}
+
+// BackupPaths returns targets with what a backup of them needs to bring the project back
+// to its moment: its setup, and the records of what SquadAI wrote.
+func BackupPaths(projectDir string, targets []string) []string {
+	var paths []string
+	add := func(path string) {
+		if !slices.Contains(paths, path) {
+			paths = append(paths, path)
 		}
+	}
+	for _, target := range targets {
+		add(target)
+		if record, err := managed.RecordPath(projectDir, target); err == nil && projectDir != "" {
+			add(record)
+		}
+	}
+	if projectDir != "" {
+		add(managed.SidecarPath(projectDir))
+		add(config.ProjectConfigPath(projectDir))
 	}
 	if record, err := codexconfig.RecordPath(); err == nil && slices.ContainsFunc(paths, codexconfig.IsConfig) {
-		paths = append(paths, record)
+		add(record)
 	}
 	return paths
 }

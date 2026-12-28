@@ -430,7 +430,7 @@ func TestApplyAndRemove_C_6_TheBackupBringsEverythingBack(t *testing.T) {
 			if err != nil || len(backups) == 0 {
 				t.Fatalf("no backup: %v", err)
 			}
-			if err := store.Restore(backups[0].ID); err != nil {
+			if err := store.Restore(backups[0]); err != nil {
 				t.Fatal(err)
 			}
 			sameFiles(t, projectFiles(t, project), before)
