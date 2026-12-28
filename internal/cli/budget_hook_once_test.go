@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -51,6 +52,20 @@ func TestBudgetHook_AC_5_WarnsOncePerSession(t *testing.T) {
 	}
 	if got := says(t, "claude", with(t, payload, "session_id", "another"), "Stop"); got[0] == "" {
 		t.Error("another session does not hear of it")
+	}
+}
+
+func TestBudgetHook_AC_5_ASessionOpenForDaysHearsOfTheDailyBudgetEachDay(t *testing.T) {
+	seedHookProject(t, map[string]any{"daily_token_budget": 1000}, 0)
+	today := time.Date(2026, 12, 28, 9, 0, 0, 0, time.Local)
+	for kind, again := range map[string]bool{"daily": true, "session": false} {
+		var got []bool
+		for _, now := range []time.Time{today, today.Add(8 * time.Hour), today.AddDate(0, 0, 1), today.AddDate(0, 0, 1)} {
+			got = append(got, firstWarning("claude", budgetHookInput{SessionID: "s1"}, budgetFinding{Kind: kind, Limit: 1000}, now))
+		}
+		if want := []bool{true, false, again, false}; !slices.Equal(got, want) {
+			t.Errorf("%s budget: warned %v on one day and the next, want %v", kind, got, want)
+		}
 	}
 }
 

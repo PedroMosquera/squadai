@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
@@ -31,7 +32,7 @@ type budgetHookInput struct {
 //
 //   - within budget, or enforcement unset or off: exit 0, no output (allow)
 //   - over budget under warn: exit 0 with a JSON systemMessage, once per session
-//     for each budget; PreToolUse stays silent
+//     for each budget, the daily one again each day; PreToolUse stays silent
 //   - over budget on Stop under any other enforcement: exit 0 with a systemMessage
 //   - over budget under ask, on PreToolUse: exit 0 with permissionDecision "ask"
 //   - over budget under block, on PreToolUse or UserPromptSubmit: an
@@ -112,7 +113,7 @@ func RunBudgetHook(args []string, stdin io.Reader, stdout io.Writer) error {
 			return nil
 		}
 		report.Findings = slices.DeleteFunc(report.Findings, func(f budgetFinding) bool {
-			return f.Over && !firstWarning(harness, in, f)
+			return f.Over && !firstWarning(harness, in, f, time.Now())
 		})
 	}
 	reason := overBudgetReason(report)

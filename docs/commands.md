@@ -702,7 +702,7 @@ The table below is for Claude Code. Codex and Pi differences follow it.
 |---------------|-------------|-------------|
 | `block` | `PreToolUse`, `UserPromptSubmit`, `Stop` | Tool calls and prompts are refused (exit 2) with the exceeded budget as the reason. Entries carry `onFailure: "block"`, so a hook that cannot start or times out also refuses (Claude Code 2.1.295 or later). |
 | `ask` | `PreToolUse`, `UserPromptSubmit`, `Stop` | Claude Code asks before each tool call. Prompts get a warning. |
-| `warn` | `UserPromptSubmit`, `Stop` | A warning is shown once per session for each budget, on the prompt or at the end of the turn where it is passed first. Nothing is refused. |
+| `warn` | `UserPromptSubmit`, `Stop` | A warning is shown once per session for each budget, on the prompt or at the end of the turn where it is passed first. In a session that stays open for days, the daily budget warns once each day. Nothing is refused. |
 
 `Stop` never blocks: in Claude Code a blocking `Stop` hook keeps Claude working, the opposite of what a budget wants. It only warns.
 
@@ -745,7 +745,7 @@ Each entry runs `squadai budget-hook --event <name>`, an internal command that r
 
 - Under `block`, a hook that cannot run refuses, like `onFailure: "block"`.
 - Under `ask`, Pi asks for confirmation before each tool call, and refuses when there is no UI to ask with (print and JSON modes).
-- Under `warn`, the extension skips tool calls and warns once per session for each budget, on a prompt or at the end of a run. In print and JSON modes, warnings and reasons go to stderr.
+- Under `warn`, the extension skips tool calls and warns once per session for each budget (for the daily one once each day), on a prompt or at the end of a run. In print and JSON modes, warnings and reasons go to stderr.
 - Pi loads project extensions only for a trusted project (`/trust`, or `--approve` for one run).
 - Usage comes from Pi's own session files. The daily budget counts this project's Pi usage in the last 24 hours, from the directory holding the current session file, so a custom `--session-dir` works. The session budget counts the current session file.
 - The file is rewritten when `enforcement` changes and deleted when it is unset. Do not edit it.

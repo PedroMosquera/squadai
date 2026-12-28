@@ -129,13 +129,17 @@ func warnNoUsageSource(stdout io.Writer, harness, sessionID string, onlyWarns bo
 }
 
 // firstWarning reports whether the session has not heard yet that it passed this
-// limit. Pi sends no session id, but each session has a file of its own.
-func firstWarning(harness string, in budgetHookInput, f budgetFinding) bool {
+// limit, today for the daily one. Pi sends no session id, only the session's file.
+func firstWarning(harness string, in budgetHookInput, f budgetFinding, now time.Time) bool {
 	id := in.SessionID
 	if id == "" && in.TranscriptPath != "" {
 		id = strings.TrimSuffix(filepath.Base(in.TranscriptPath), ".jsonl")
 	}
-	return id == "" || firstTime(fmt.Sprintf("%s-%s-%s-%d", harness, markerName(id), f.Kind, f.Limit))
+	name := fmt.Sprintf("%s-%s-%s-%d", harness, markerName(id), f.Kind, f.Limit)
+	if f.Kind == "daily" {
+		name += now.Format("-" + time.DateOnly)
+	}
+	return id == "" || firstTime(name)
 }
 
 func markerName(sessionID string) string {
