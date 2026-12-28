@@ -27,7 +27,7 @@ func init() {
 	managed.RegisterOwnEntries("files.readonlyInclude", func(_ managed.ProjectSetup, path []string, value any) bool {
 		return len(path) == 1 && value == true && slices.Contains(denyPaths, path[0])
 	})
-	openCode, _ := overlayForAgent(domain.AgentOpenCode)["permission"].(map[string]any)
+	openCode := openCodeRules()
 	managed.RegisterOwnEntries("permission", func(_ managed.ProjectSetup, path []string, effect any) bool {
 		section := path[0]
 		if section == "shell" {
@@ -41,12 +41,25 @@ func init() {
 	})
 }
 
-// denyPaths lists file patterns that should be denied for reading.
+// denyPaths lists file patterns that should be denied for reading, as Claude Code and VS Code
+// read them.
 var denyPaths = []string{
 	"./.env*",
 	"**/secrets/**",
 	"**/.aws/credentials",
 	"**/.ssh/id_*",
+}
+
+// retired are the rules for OpenCode that only earlier versions wrote.
+var retired = [][]string{{"read", "./.env*"}}
+
+// openCodeRules returns the rules that some version of SquadAI writes for OpenCode.
+func openCodeRules() map[string]any {
+	rules, _ := overlayForAgent(domain.AgentOpenCode)["permission"].(map[string]any)
+	for _, path := range retired {
+		setRule(rules, path, "deny")
+	}
+	return rules
 }
 
 // confirmCommands lists Bash patterns that require user confirmation before
@@ -66,6 +79,9 @@ var confirmCommands = []string{
 func init() {
 	for _, agent := range []domain.AgentID{domain.AgentClaudeCode, domain.AgentOpenCode, domain.AgentVSCodeCopilot} {
 		for key, overlay := range overlayForAgent(agent) {
+			if agent == domain.AgentOpenCode {
+				overlay = openCodeRules()
+			}
 			managed.RegisterLegacyOwnership(key, metaKey, func(current any) [][]string {
 				if _, isMap := overlay.(map[string]any); !isMap && reflect.DeepEqual(overlay, current) {
 					return [][]string{{}}
@@ -531,9 +547,13 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 		if len(missing) > 0 {
 			present.Message += ": " + strings.Join(missing, ", ")
 		}
-	} else if len(against) > 0 {
-		present.Passed, present.Severity = false, domain.SeverityWarning
-		present.Message = fmt.Sprintf("%s has rules of SquadAI's that the next apply takes out: %s", targetPath, strings.Join(against, ", "))
+	}
+	if len(against) > 0 {
+		goes := fmt.Sprintf("%s has rules of SquadAI's that the next apply takes out: %s", targetPath, strings.Join(against, ", "))
+		if present.Message != "" {
+			goes = present.Message + "; " + goes
+		}
+		present.Passed, present.Severity, present.Message = false, domain.SeverityWarning, goes
 	}
 	return append([]domain.VerifyResult{present}, SetByUser(projectDir, targetPath, adapter.ID())...), nil
 }
@@ -672,15 +692,21 @@ func (i *Installer) withOverlay(projectDir, path string, doc map[string]any, ord
 			tools := toolSwitches{switches(doc["tools"]), order.Child("tools").Keys()}
 			asked, _ := i.declared[string(agent)].Settings[k].(map[string]any)
 			current, _ := doc[k].(map[string]any)
-			var own [][]string
+			own, err := managed.OwnPaths(projectDir, path, k, doc[k])
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("read which rules are SquadAI's: %w", err)
+			}
+			own = slices.DeleteFunc(own, func(path []string) bool {
+				return len(path) == 2 && reflect.DeepEqual(valueIn(asked, path), valueIn(current, path))
+			})
+			gone = slices.DeleteFunc(slices.Clone(own), func(path []string) bool { return !isAmong(retired, path[0], path[1]) })
+			if len(gone) > 0 {
+				rest, places := withoutRules(current, order.Child(k), gone)
+				existing[k], *order.Child(k) = rest, *places
+			}
 			if len(tools.words) > 0 {
-				if own, err = managed.OwnPaths(projectDir, path, k, doc[k]); err != nil {
-					return nil, nil, nil, fmt.Errorf("read which rules are SquadAI's: %w", err)
-				}
-				own = slices.DeleteFunc(own, func(path []string) bool {
-					return len(path) == 2 && reflect.DeepEqual(valueIn(asked, path), valueIn(current, path))
-				})
-				if existing[k], gone = tools.without(existing[k], order.Child(k), own); existing[k] == nil {
+				left, more := tools.without(existing[k], order.Child(k), own)
+				if existing[k], gone = left, append(more, gone...); left == nil {
 					delete(existing, k)
 				}
 			}
@@ -815,7 +841,9 @@ func overlayForAgent(id domain.AgentID) map[string]interface{} {
 		}
 		read := make(map[string]interface{}, len(denyPaths))
 		for _, p := range denyPaths {
-			read[p] = "deny"
+			// OpenCode compares with the path from the project on, and "**/" needs a folder in it.
+			name := strings.TrimPrefix(strings.TrimPrefix(p, "./"), "**/")
+			read[name], read["**/"+name] = "deny", "deny"
 		}
 		return map[string]interface{}{
 			"permission": map[string]interface{}{

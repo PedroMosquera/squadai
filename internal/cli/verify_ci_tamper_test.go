@@ -168,11 +168,11 @@ func TestVerify_NamesARuleThatIsWeakerThanSquadAIs(t *testing.T) {
 		value                        any
 		warns                        bool
 	}{
-		"deny to allow":        {openCode, "permission", "read", "./.env*", "allow", true},
-		"deny to ask":          {openCode, "permission", "read", "./.env*", "ask", true},
+		"deny to allow":        {openCode, "permission", "read", ".env*", "allow", true},
+		"deny to ask":          {openCode, "permission", "read", ".env*", "ask", true},
 		"ask to allow":         {openCode, "permission", "bash", "sudo rm*", "allow", true},
 		"ask to deny":          {openCode, "permission", "bash", "sudo rm*", "deny", false},
-		"no rule":              {openCode, "permission", "read", "./.env*", nil, true},
+		"no rule":              {openCode, "permission", "read", ".env*", nil, true},
 		"no longer read-only":  {code, "files.readonlyInclude", "", "./.env*", false, true},
 		"not known to be":      {code, "files.readonlyInclude", "", "./.env*", nil, true},
 		"only a word":          {code, "files.readonlyInclude", "", "./.env*", "false", true},
@@ -239,17 +239,17 @@ func TestVerify_NamesARuleThatTakesTheEffectOfSquadAIs(t *testing.T) {
 		"every file":    {behind("read", "*", "allow"), []string{`permission.read "*"`, `"allow"`, ` more`}},
 		"every command": {behind("bash", "*", "allow"), []string{`permission.bash "*"`, `"allow"`}},
 		"one command":   {behind("bash", "sudo*", "allow"), []string{`permission.bash "sudo*"`, `"sudo rm*"`}},
-		"one file":      {behind("read", "./.env", "allow"), []string{`permission.read "./.env"`, `"./.env*"`}},
-		"an ask":        {behind("read", "./.env", "ask"), []string{`permission.read "./.env"`, `"./.env*"`}},
+		"one file":      {behind("read", ".env", "allow"), []string{`permission.read ".env"`, `".env*"`}},
+		"an ask":        {behind("read", ".env", "ask"), []string{`permission.read ".env"`, `".env*"`}},
 		"every tool":    {behind("", "*", "allow"), []string{`permission.* "*"`, `"allow"`}},
-		"by the end":    {behind("read", "*.env", "allow"), []string{`permission.read "*.env"`, `"./.env*"`}},
-		"some of them":  {behind("read", "./docs/secrets/*", "allow"), []string{`permission.read "./docs/secrets/*"`, `"**/secrets/**"`}},
+		"by the end":    {behind("read", "*.env", "allow"), []string{`permission.read "*.env"`, `/.env*"`, ` 1 more`}},
+		"some of them":  {behind("read", "docs/secrets/*", "allow"), []string{`permission.read "docs/secrets/*"`, `"**/secrets/**"`}},
 		"rules for all": {behind("", "*", map[string]any{"*": "allow"}), []string{`permission.* "*"`, `"allow"`}},
 		"ahead of them": {func(order *fileutil.KeyOrder, rules map[string]any) {
 			object(rules, "read")["*"] = "allow"
 			order.Child("read").Insert(0, "*")
 		}, nil},
-		"another file":   {behind("read", "./docs/*", "allow"), nil},
+		"another file":   {behind("read", "docs/*", "allow"), nil},
 		"another tool":   {behind("", "webfetch", "allow"), nil},
 		"just as strict": {behind("bash", "sudo*", "ask"), nil},
 	} {

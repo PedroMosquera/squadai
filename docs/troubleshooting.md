@@ -411,7 +411,8 @@ OpenCode 2 calls `bash` `shell` and reads both names. OpenCode 1 reads only `bas
 Your order can still switch SquadAI's rules off, or the other way round:
 
 - A `"*": "allow"` further down than SquadAI's rules overrides them. This happens when `"*"` sits directly under `permission`, after `bash` or `read`, or when one of these rules was already in your file above it. Write it first.
-- Put an exception such as `"./.env.example": "allow"` inside `read`. Under a top-level `"*"` that comes before `read`, SquadAI's `deny` for `./.env*` applies later and wins.
+- Put an exception such as `".env.example": "allow"` inside `read`. Under a top-level `"*"` that comes before `read`, SquadAI's `deny` for `.env*` applies later and wins.
+- OpenCode compares a rule under `read` with the path from the project folder on, such as `.env.example` or `api/.env.example`. A rule that starts with `./` matches no file, and `**/` needs a folder in front. That is why SquadAI has each of its rules twice: `.env*` and `**/.env*`, `secrets/**` and `**/secrets/**`, `.aws/credentials` and `**/.aws/credentials`, `.ssh/id_*` and `**/.ssh/id_*`. An exception for every folder is `"*.env.example": "allow"`. Write it without `./`, also when an older SquadAI release had `./.env*` there: `apply` replaces that rule, and leaves rules of yours that start with `./` as they are.
 - With both `bash` and `shell` in the file, put your exceptions in the one that comes last. OpenCode 2 reads SquadAI's rules there after everything in the first one.
 - OpenCode reads your global `opencode.json` before the project's. If a `deny` for commands like `rm` or `sudo` is only in the global file, SquadAI's `ask` in the project file comes later and wins. Repeat the `deny` in the project file.
 
