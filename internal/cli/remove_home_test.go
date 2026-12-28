@@ -2,11 +2,16 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
+	"io"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/PedroMosquera/squadai/internal/config"
 )
 
 func TestRemove_InTheHomeFolder_KeepsWhatIsNotOfTheProject(t *testing.T) {
@@ -105,5 +110,224 @@ func TestRemove_KeepsTheBackupsInTheProject(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(project, ".squadai", "project.json")); !os.IsNotExist(err) {
 		t.Errorf("project.json is still there (%v)", err)
+	}
+}
+
+func TestRemove_AC_5_ItsBackupSurvivesInTheFolderItDeletes(t *testing.T) {
+	for name, folder := range map[string]string{
+		"below":                  "PROJECT/.squadai/backups",
+		"itself":                 "PROJECT/.squadai",
+		"relative":               ".squadai/backups",
+		"deeper":                 ".squadai/a/b",
+		"in the templates":       ".squadai/templates/backups",
+		"in other letters":       "PROJECT/.SquadAI/backups",
+		"through a link outside": "OUTSIDE/link/backups",
+		"through a link deeper":  "OUTSIDE/deeper/backups",
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, project := setUpTeam(t)
+			if _, err := os.Stat(filepath.Join(project, ".SquadAI")); err != nil && name == "in other letters" {
+				t.Skip("this disk tells upper from lower case")
+			}
+			outside := t.TempDir()
+			link(t, filepath.Join(project, ".squadai"), filepath.Join(outside, "link"))
+			writeUserFile(t, filepath.Join(project, ".squadai", "templates", "more", "x"), "mine\n")
+			link(t, filepath.Join(project, ".squadai", "templates", "more"), filepath.Join(outside, "deeper"))
+			folder = strings.NewReplacer("PROJECT", project, "OUTSIDE", outside).Replace(folder)
+			writeUserFile(t, filepath.Join(home, ".squadai", "config.json"), `{"version":1,"paths":{"backup_dir":"`+folder+`"}}`)
+			writeUserFile(t, filepath.Join(project, ".squadai", "templates", "team-standards.md"), "a day of work\n")
+			before := files(t, project)
+			var done removeResult
+			if err := json.Unmarshal([]byte(removeOutput(t, "--force", "--json")), &done); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(config.ProjectConfigPath(project)); !os.IsNotExist(err) {
+				t.Fatalf("precondition: remove deletes the setup (%v)", err)
+			}
+			if err := RunRestore([]string{done.BackupID}, io.Discard); err != nil {
+				t.Fatalf("the backup that remove made: %v", err)
+			}
+			after := files(t, project)
+			for path, was := range before {
+				if after[path] != was {
+					t.Errorf("%s is not as it was", path)
+				}
+			}
+		})
+	}
+}
+
+func TestRemove_AC_5_NamesALinkThatLeadsToTheBackups(t *testing.T) {
+	home, project := setUpTeam(t)
+	links := map[string]string{"home": home, "global": filepath.Join(home, ".squadai")}
+	for name, target := range links {
+		link(t, target, filepath.Join(project, ".squadai", name))
+	}
+	var done removeResult
+	if err := json.Unmarshal([]byte(removeOutput(t, "--force", "--json")), &done); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range links {
+		path := filepath.Join(project, ".squadai", name)
+		if got, err := os.Readlink(path); err != nil || got != target {
+			t.Errorf("the link %s is gone: %q %v", path, got, err)
+		}
+		if !slices.Contains(done.Kept, path) {
+			t.Errorf("kept lacks %s: %v", path, done.Kept)
+		}
+	}
+}
+
+func TestRemove_AC_5_KeepsALinkOnTheWayToItsBackup(t *testing.T) {
+	for name, links := range map[string]map[string]string{
+		"one link":                {"templates": "../tpl"},
+		"a link to a link":        {"templates": "skills", "skills": "plugins", "plugins": "../tpl"},
+		"through a link to setup": {"templates": "../.squadai/skills", "skills": "../tpl"},
+		"up from behind a link":   {"templates": "skills/../tpl", "skills": "../x/y"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, project := setUpTeam(t)
+			setup, folder := filepath.Join(project, ".squadai"), ".squadai/templates/b"
+			if name == "through a link to setup" {
+				elsewhere := filepath.Join(t.TempDir(), "setup")
+				link(t, setup, elsewhere)
+				folder = elsewhere + "/templates/b"
+			}
+			if err := os.Rename(filepath.Join(setup, "templates"), filepath.Join(project, "tpl")); err != nil {
+				t.Fatal(err)
+			}
+			for from, to := range links {
+				if err := os.RemoveAll(filepath.Join(setup, from)); err != nil {
+					t.Fatal(err)
+				}
+				link(t, to, filepath.Join(setup, from))
+			}
+			writeUserFile(t, filepath.Join(home, ".squadai", "config.json"), `{"version":1,"paths":{"backup_dir":"`+folder+`"}}`)
+			if name == "up from behind a link" {
+				if err := os.MkdirAll(filepath.Join(project, "x", "y"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(filepath.Join(project, "tpl"), filepath.Join(project, "x", "tpl")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mine := filepath.Join(setup, "mine.txt")
+			writeUserFile(t, mine, "a day of work\n")
+			var done removeResult
+			if err := json.Unmarshal([]byte(removeOutput(t, "--force", "--json")), &done); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(mine); !os.IsNotExist(err) {
+				t.Fatalf("precondition: remove deletes the rest of the setup (%v)", err)
+			}
+			for from := range links {
+				if !slices.Contains(done.Kept, filepath.Join(setup, from)) {
+					t.Errorf("kept lacks %s: %v", from, done.Kept)
+				}
+			}
+			if err := RunRestore([]string{done.BackupID}, io.Discard); err != nil {
+				t.Fatalf("the backup that remove made: %v", err)
+			}
+			if got := readFile(t, mine); got != "a day of work\n" {
+				t.Errorf("mine.txt holds %q", got)
+			}
+		})
+	}
+}
+
+func TestRemove_AC_5_ALinkToTheBackupsDoesNotStopIt(t *testing.T) {
+	for _, place := range []string{"in a project", "in the home folder"} {
+		t.Run(place, func(t *testing.T) {
+			home, project := setUpTeam(t)
+			if place == "in the home folder" {
+				home = newMachineWithEveryTool(t)
+				project = home
+				t.Chdir(home)
+				if err := RunInit([]string{"--methodology=tdd"}, io.Discard); err != nil {
+					t.Fatal(err)
+				}
+				if err := RunApply([]string{"--no-review"}, io.Discard); err != nil {
+					t.Fatal(err)
+				}
+			}
+			plugins := filepath.Join(project, ".squadai", "plugins")
+			link(t, filepath.Join(home, ".squadai"), plugins)
+			link(t, home, filepath.Join(project, ".squadai", "own"))
+			var done removeResult
+			if err := json.Unmarshal([]byte(removeOutput(t, "--force", "--json")), &done); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(plugins); !os.IsNotExist(err) {
+				t.Errorf("the link of the setup is still there (%v)", err)
+			}
+			if err := RunRestore([]string{done.BackupID}, io.Discard); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+// The system decides: a path leads through an entry when it is gone once the entry is
+// moved away.
+func TestLeadsThrough_AC_5_SaysWhatTheSystemDoes(t *testing.T) {
+	rnd := rand.New(rand.NewPCG(1, 2))
+	through, not := 0, 0
+	for range 300 {
+		root := t.TempDir()
+		var entries []string
+		for _, name := range []string{"a", "b", "a/c", "b/d", "a/c/e"} {
+			if err := os.MkdirAll(filepath.Join(root, name), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			entries = append(entries, filepath.Join(root, name))
+		}
+		words := []string{"a", "b", "c", "d", "e", "l0", "l1", "l2", "l3", "..", "..", "."}
+		for i := range 6 {
+			names := make([]string, 1+rnd.IntN(4))
+			for j := range names {
+				names[j] = words[rnd.IntN(len(words))]
+			}
+			target := strings.Join(names, "/")
+			if rnd.IntN(4) == 0 {
+				target = root + "/" + target
+			}
+			at := filepath.Join(entries[rnd.IntN(len(entries))], fmt.Sprintf("l%d", i%4))
+			if rnd.IntN(2) == 0 {
+				at = filepath.Join(root, filepath.Base(at))
+			}
+			if err := os.Symlink(target, at); err == nil {
+				entries = append(entries, at)
+			}
+		}
+		for _, start := range entries {
+			path := filepath.Join(start, words[rnd.IntN(9)])
+			if _, err := os.Stat(path); err != nil {
+				continue
+			}
+			for _, entry := range entries {
+				got := leadsThrough(path, entry)
+				if err := os.Rename(entry, entry+".away"); err != nil {
+					t.Fatal(err)
+				}
+				_, err := os.Stat(path)
+				if err := os.Rename(entry+".away", entry); err != nil {
+					t.Fatal(err)
+				}
+				if want := err != nil; got != want {
+					t.Errorf("%s leads through %s: %v, want %v, with %v", path, entry, got, want, files(t, root))
+				}
+				if err != nil {
+					through++
+				} else {
+					not++
+				}
+			}
+		}
+		if t.Failed() {
+			break
+		}
+	}
+	if through < 200 || not < 200 {
+		t.Errorf("too few cases of each kind: %d and %d", through, not)
 	}
 }

@@ -150,7 +150,7 @@ type removeResult struct {
 	Stripped []string `json:"stripped"`
 	// Kept files hold something from SquadAI, but the user changed them, SquadAI
 	// cannot tell its part from the user's, or a link leads out of the project. The
-	// links that the user put into .squadai are here too.
+	// links that the user put into .squadai are here too, and what holds the backups there.
 	Kept []string `json:"kept"`
 	// Instructions are the files whose project instructions go too.
 	Instructions []string `json:"instructions"`
@@ -297,15 +297,15 @@ func RunRemove(args []string, stdout io.Writer) error {
 	result, stay := summarize(removals)
 
 	backupDir := backup.ResolveBackupDir(mergedCfg.Paths.BackupDir, homeDir)
-	setup, links, setupStays, err := setupToRemove(homeDir, projectDir, backupDir)
+	setup, kept, setupStays, err := setupToRemove(homeDir, projectDir, backupDir)
 	if err != nil {
 		return err
 	}
 	if len(setup) > 0 && slices.ContainsFunc(removals, func(r removal) bool { return r.link != "" }) {
-		setup, links, setupStays = nil, nil, []string{filepath.Join(projectDir, ".squadai") + " (it says what is left: replace the link, then run 'squadai remove --force' again)"}
+		setup, kept, setupStays = nil, nil, []string{filepath.Join(projectDir, ".squadai") + " (it says what is left: replace the link, then run 'squadai remove --force' again)"}
 	}
 	stay = append(stay, setupStays...)
-	result.Kept = append(result.Kept, links...)
+	result.Kept = append(result.Kept, kept...)
 	if dryRun {
 		result.DryRun = true
 		deleted := slices.Clone(result.Deleted)
@@ -350,6 +350,11 @@ func RunRemove(args []string, stdout io.Writer) error {
 			return fmt.Errorf("create backup: %w", err)
 		}
 		backupID = manifest.ID
+	}
+	for _, path := range setup {
+		if leadsThrough(filepath.Join(backupDir, backupID), path) {
+			return fmt.Errorf("nothing was removed: the way to the backup %s leads through %s, which goes with the setup. Set paths.backup_dir to a folder outside of it", backupID, path)
+		}
 	}
 
 	if err := applyRemovals(projectDir, removals); err != nil {
@@ -427,9 +432,9 @@ var setupOfProject = []string{
 }
 
 // setupToRemove returns what remove deletes of .squadai: all of it, unless it
-// holds the backups or the user's own files. links are the user's and stay, and
-// stays says why something stays.
-func setupToRemove(homeDir, projectDir, backupDir string) (paths, links, stays []string, err error) {
+// holds the backups or the user's own files. kept are links of the user's and what
+// the way to the backups leads through. stays says why something stays.
+func setupToRemove(homeDir, projectDir, backupDir string) (paths, kept, stays []string, err error) {
 	dir := filepath.Join(projectDir, ".squadai")
 	if _, err := os.Lstat(dir); os.IsNotExist(err) {
 		return nil, nil, nil, nil
@@ -447,11 +452,13 @@ func setupToRemove(homeDir, projectDir, backupDir string) (paths, links, stays [
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("list .squadai directory: %w", err)
 	}
-	whole := !atHome
 	for _, entry := range entries {
 		path, ours := filepath.Join(dir, entry.Name()), slices.Contains(setupOfProject, entry.Name())
-		if atHome && !ours || insideDir(realPath(path), realPath(backupDir)) {
-			whole = false
+		if atHome && !ours {
+			continue
+		}
+		if leadsThrough(backupDir, path) {
+			kept, stays = append(kept, path), append(stays, path+" (the backups are in it)")
 			continue
 		}
 		if ours && isLink(path) {
@@ -468,19 +475,19 @@ func setupToRemove(homeDir, projectDir, backupDir string) (paths, links, stays [
 			}
 			continue
 		}
-		deleted, inside, err := withoutLinks(path)
+		deleted, links, err := withoutLinks(path)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("list .squadai directory: %w", err)
 		}
-		paths, links = append(paths, deleted...), append(links, inside...)
+		paths, kept = append(paths, deleted...), append(kept, links...)
+		for _, link := range links {
+			stays = append(stays, link+" (it is a link of yours)")
+		}
 	}
-	for _, link := range links {
-		stays = append(stays, link+" (it is a link of yours)")
-	}
-	if whole && len(links) == 0 {
+	if !atHome && len(kept) == 0 && !leadsThrough(backupDir, dir) {
 		paths = []string{dir}
 	}
-	return paths, links, stays, nil
+	return paths, kept, stays, nil
 }
 
 // withoutLinks returns what to delete of path so that the links in it stay, with the
@@ -513,19 +520,46 @@ func withoutLinks(path string) (deleted, links []string, err error) {
 	return deleted, links, nil
 }
 
-// realPath follows the links in the part of path that exists.
-func realPath(path string) string {
-	abs, err := filepath.Abs(path)
+// leadsThrough reports whether path is gone once entry is deleted: entry is path, a folder
+// above it or a link on the way to it. path need not exist.
+func leadsThrough(path, entry string) bool {
+	info, err := os.Lstat(entry)
 	if err != nil {
-		return path
+		return false
 	}
-	if real, err := filepath.EvalSymlinks(abs); err == nil {
-		return real
+	if path, err = filepath.Abs(path); err != nil {
+		return false
 	}
-	if parent := filepath.Dir(abs); parent != abs {
-		return filepath.Join(realPath(parent), filepath.Base(abs))
+	split := func(path string) []string { return strings.Split(filepath.ToSlash(path), "/") }
+	// Name by name, as the system goes: ".." after a link leads out of what it leads to.
+	volume := filepath.VolumeName(path)
+	at, names := volume+string(filepath.Separator), split(path[len(volume):])
+	for links := 0; len(names) > 0; {
+		name := names[0]
+		names = names[1:]
+		if name == ".." {
+			at = filepath.Dir(at)
+			continue
+		}
+		next := filepath.Join(at, name)
+		if step, err := os.Lstat(next); err == nil && os.SameFile(step, info) {
+			return true
+		}
+		target, err := os.Readlink(next)
+		if err != nil {
+			at = next
+			continue
+		}
+		if links++; links > 255 {
+			return false // a loop
+		}
+		if filepath.IsAbs(target) {
+			volume = filepath.VolumeName(target)
+			at, target = volume+string(filepath.Separator), target[len(volume):]
+		}
+		names = append(split(target), names...)
 	}
-	return abs
+	return false
 }
 
 // nameUnrecorded notes what stays in the files that lose only a part.
