@@ -508,7 +508,8 @@ func isOffer(name, table string, orOther bool) bool {
 		if orOther {
 			is, start = AnyVersion(is), AnyVersion(start)
 		}
-		return !extra && slices.Equal(is, start) && slices.Equal(forward, s.RequiredEnvVars)
+		same := slices.Equal(forward, s.RequiredEnvVars) || orOther && slices.Equal(forward, s.FormerEnvVars)
+		return !extra && slices.Equal(is, start) && same
 	}
 	return false
 }

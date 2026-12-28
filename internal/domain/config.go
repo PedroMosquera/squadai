@@ -568,6 +568,9 @@ type CuratedMCPServer struct {
 	// Doctor metadata — used by `squadai doctor` to report server health.
 	// RequiredEnvVars lists env vars that must be set for the server to authenticate.
 	RequiredEnvVars []string // e.g. ["GITHUB_PERSONAL_ACCESS_TOKEN"]
+	// FormerEnvVars is what earlier versions wrote for RequiredEnvVars, where the
+	// server never read it. A project.json that still has it gets RequiredEnvVars.
+	FormerEnvVars []string
 	// MinNodeVersion is the minimum Node.js major version required (e.g. "20").
 	MinNodeVersion string // e.g. "20"
 }
@@ -623,10 +626,11 @@ func DefaultMCPCatalog() []CuratedMCPServer {
 			Command:         "npx",
 			Args:            []string{"-y", "@sentry/mcp-server@0.42.0"},
 			RequiresAuth:    true,
-			AuthEnvVars:     []string{"SENTRY_AUTH_TOKEN"},
-			RequiredEnvVars: []string{"SENTRY_AUTH_TOKEN"},
+			AuthEnvVars:     []string{"SENTRY_ACCESS_TOKEN"},
+			RequiredEnvVars: []string{"SENTRY_ACCESS_TOKEN"},
+			FormerEnvVars:   []string{"SENTRY_AUTH_TOKEN"},
 			SetupURL:        "https://sentry.io/settings/account/api/auth-tokens/",
-			SetupHint:       "Create an auth token with project:read scope",
+			SetupHint:       "Create an auth token with the scopes org:read, project:read and event:read",
 		},
 		{
 			Name:        "sequential-thinking",
