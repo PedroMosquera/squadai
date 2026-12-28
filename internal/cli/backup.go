@@ -354,7 +354,8 @@ func RunRestore(args []string, stdout io.Writer) error {
 			fmt.Fprintln(stdout, "Restore managed files from a backup snapshot. Files that existed before the backup")
 			fmt.Fprintln(stdout, "are written back to their original content; files that did not exist before are")
 			fmt.Fprintln(stdout, "removed. The backup ID is printed after every apply and can be listed with")
-			fmt.Fprintln(stdout, "'squadai backup list'.")
+			fmt.Fprintln(stdout, "'squadai backup list'. The current files are backed up first, and the output says")
+			fmt.Fprintln(stdout, "how to undo the restore.")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "Flags:")
 			fmt.Fprintln(stdout, "  --dry-run  Show which files would be restored or removed without changing anything.")
@@ -408,7 +409,9 @@ func RunRestore(args []string, stdout io.Writer) error {
 		}
 		fmt.Fprintf(stdout, "Dry run: would restore %d file(s) from backup %s\n", len(manifest.AffectedFiles), backupID)
 		for _, f := range manifest.AffectedFiles {
-			if f.ExistedBefore {
+			if f.Link != "" {
+				fmt.Fprintf(stdout, "  restore %s, a link to %s in the backup\n", f.Path, f.Link)
+			} else if f.ExistedBefore {
 				fmt.Fprintf(stdout, "  restore %s\n", f.Path)
 			} else {
 				fmt.Fprintf(stdout, "  remove  %s\n", f.Path)
@@ -417,31 +420,44 @@ func RunRestore(args []string, stdout io.Writer) error {
 		return nil
 	}
 
-	if err := store.Restore(backupID); err != nil {
-		return fmt.Errorf("restore: %w", err)
+	undo, err := store.SnapshotCurrent(backupID, "restore")
+	if err != nil {
+		return fmt.Errorf("nothing was restored, because the current files cannot be backed up first: %w", err)
+	}
+	status := "restored"
+	failed := store.Restore(backupID)
+	if failed != nil {
+		status = "failed"
+		failed = fmt.Errorf("restore: %w (to undo what is done already, run: squadai restore %s)", failed, undo.ID)
 	}
 
 	if jsonOut {
 		result := map[string]interface{}{
 			"backup_id": backupID,
+			"undo_id":   undo.ID,
 			"restored":  len(manifest.AffectedFiles),
-			"status":    "restored",
+			"status":    status,
 		}
 		data, err := json.MarshalIndent(result, "", "  ")
 		if err != nil {
 			return fmt.Errorf("marshal restore result: %w", err)
 		}
 		fmt.Fprintln(stdout, string(data))
-		return nil
+	}
+	if jsonOut || failed != nil {
+		return failed
 	}
 
 	fmt.Fprintf(stdout, "Restored %d file(s) from backup %s.\n", len(manifest.AffectedFiles), backupID)
 	for _, f := range manifest.AffectedFiles {
-		if f.ExistedBefore {
+		if target, err := os.Readlink(f.Path); err == nil {
+			fmt.Fprintf(stdout, "  restored %s, a link to %s\n", f.Path, target)
+		} else if f.ExistedBefore {
 			fmt.Fprintf(stdout, "  restored %s\n", f.Path)
 		} else {
 			fmt.Fprintf(stdout, "  removed  %s\n", f.Path)
 		}
 	}
+	fmt.Fprintf(stdout, "To undo: squadai restore %s\n", undo.ID)
 	return nil
 }

@@ -201,7 +201,7 @@ func (m Model) restorePage() page {
 		[2]string{"Backup", visible(b.ID)},
 	)...)
 	p.add("")
-	p.add(styled(warnStyle, wrap("! This replaces the current files, and no backup of them is made first.", width))...)
+	p.add(styled(warnStyle, wrap("! This replaces the current files. A backup of them is made first.", width))...)
 	if outside > 0 {
 		p.add(styled(warnStyle, wrap("! "+count(outside, "file is", "files are")+" outside this project.", width))...)
 	}

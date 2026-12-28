@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"syscall"
 	"time"
 
 	"github.com/PedroMosquera/squadai/internal/fileutil"
@@ -34,6 +36,11 @@ func NewStore(baseDir string) *Store {
 // to know they should be removed). Duplicate paths are deduplicated. Files that
 // a link forbids to change in projectDir are left out.
 func (s *Store) SnapshotFiles(projectDir string, paths []string, command string) (*Manifest, error) {
+	return s.snapshot(projectDir, paths, command, false)
+}
+
+// snapshot also records links that lead into a missing folder when nowhere is set.
+func (s *Store) snapshot(projectDir string, paths []string, command string, nowhere bool) (*Manifest, error) {
 	// Deduplicate paths while preserving order.
 	seen := make(map[string]bool)
 	unique := make([]string, 0, len(paths))
@@ -67,7 +74,7 @@ func (s *Store) SnapshotFiles(projectDir string, paths []string, command string)
 	}
 
 	for i, path := range unique {
-		if link, _ := fileutil.LinkProblem(projectDir, path); link != "" {
+		if link, _ := fileutil.LinkProblem(projectDir, path); link != "" && !(nowhere && fileutil.LeadsNowhere(projectDir, path)) {
 			continue
 		}
 		snap := FileSnapshot{
@@ -75,7 +82,9 @@ func (s *Store) SnapshotFiles(projectDir string, paths []string, command string)
 			BackupFile: fmt.Sprintf("files/%d", i),
 		}
 		if snap.Folder, err = fileutil.Follow(projectDir, filepath.Dir(path)); err == nil && isLink(path) {
-			snap.Target, err = fileutil.Follow(projectDir, path)
+			if snap.Target, err = fileutil.Follow(projectDir, path); err == nil {
+				snap.Link, err = os.Readlink(path)
+			}
 		}
 		if err != nil {
 			os.RemoveAll(backupDir)
@@ -84,7 +93,7 @@ func (s *Store) SnapshotFiles(projectDir string, paths []string, command string)
 
 		data, err := os.ReadFile(path)
 		if err != nil {
-			if os.IsNotExist(err) {
+			if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
 				snap.ExistedBefore = false
 				manifest.AffectedFiles = append(manifest.AffectedFiles, snap)
 				continue
@@ -153,6 +162,34 @@ func (s *Store) Restore(id string) error {
 	}
 	manifest.Status = "restored"
 	return s.writeManifest(id, manifest)
+}
+
+// SnapshotCurrent backs up the files that restoring a backup would change, as they
+// are now.
+func (s *Store) SnapshotCurrent(id, command string) (*Manifest, error) {
+	manifest, err := s.Get(id)
+	if err != nil {
+		return nil, err
+	}
+	project := manifest.project()
+	paths := make([]string, 0, len(manifest.AffectedFiles))
+	add := func(snap FileSnapshot) {
+		// Nothing can be at a path whose folder is a file.
+		if _, err := os.Lstat(snap.Path); !errors.Is(err, syscall.ENOTDIR) && whyLeftAlone(project, snap) == nil {
+			paths = append(paths, snap.Path)
+		}
+	}
+	for _, snap := range manifest.AffectedFiles {
+		add(snap)
+		if current, _ := os.Readlink(snap.Path); snap.Link != "" && current != snap.Link {
+			behind := snap.Target
+			if !filepath.IsAbs(behind) {
+				behind = filepath.Join(project, behind)
+			}
+			add(FileSnapshot{Path: behind})
+		}
+	}
+	return s.snapshot(project, paths, command, true)
 }
 
 // Get loads a manifest by ID.
@@ -243,17 +280,35 @@ func (s *Store) restoreFiles(id string) (*Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
-	project := manifest.project()
-	var failed []error
+	dir, project := filepath.Join(s.baseDir, id), manifest.project()
+	var files, links []FileSnapshot
 	for _, snap := range manifest.AffectedFiles {
-		if err := restoreFile(filepath.Join(s.baseDir, id), project, snap); err != nil {
-			failed = append(failed, fmt.Errorf("restore %s: %w", snap.Path, err))
+		if snap.Link == "" {
+			files = append(files, snap)
+		} else {
+			links = append(links, snap)
 		}
 	}
+	var failed []error
+	restore := func(files []FileSnapshot) {
+		for _, snap := range files {
+			if err := restoreFile(dir, project, snap); err != nil {
+				failed = append(failed, fmt.Errorf("restore %s: %w", snap.Path, err))
+			}
+		}
+	}
+	restore(files)
+	// A link may lead through another one, which has to be back first.
+	for left := -1; left != len(links); {
+		left = len(links)
+		links = slices.DeleteFunc(links, func(snap FileSnapshot) bool { return restoreLink(dir, project, snap) })
+	}
+	restore(links)
 	return manifest, errors.Join(failed...)
 }
 
-func restoreFile(backupDir, project string, snap FileSnapshot) error {
+// whyLeftAlone returns why a restore must not touch the file of snap, or nil.
+func whyLeftAlone(project string, snap FileSnapshot) error {
 	if project == "" {
 		if link := fileutil.AnyLink(snap.Path); link != "" {
 			return fmt.Errorf("%s stays as it is: it is a link, and this backup does not say which project it is from", link)
@@ -266,38 +321,89 @@ func restoreFile(backupDir, project string, snap FileSnapshot) error {
 	if snap.Folder != "" && folder != snap.Folder {
 		return fmt.Errorf("it stays as it is: its folder is %s now and was %s when the backup was made", folder, snap.Folder)
 	}
-	var data []byte
-	if snap.ExistedBefore {
-		if data, err = os.ReadFile(filepath.Join(backupDir, snap.BackupFile)); err != nil {
-			return fmt.Errorf("read backup: %w", err)
-		}
+	if info, err := os.Lstat(snap.Path); err == nil && info.IsDir() {
+		return errors.New("it stays as it is: it is a folder now")
 	}
 	if isLink(snap.Path) {
-		if _, err := fileutil.Target(project, snap.Path); err != nil {
+		// The folder may come back with the other files of the backup.
+		if _, err := fileutil.Target(project, snap.Path); err != nil && !fileutil.LeadsNowhere(project, snap.Path) {
 			return err
 		}
+		_, err = fileutil.Follow(project, snap.Path)
+	}
+	return err
+}
+
+func restoreFile(backupDir, project string, snap FileSnapshot) error {
+	if err := whyLeftAlone(project, snap); err != nil {
+		return err
+	}
+	data, err := content(backupDir, snap)
+	if err != nil {
+		return err
+	}
+	if isLink(snap.Path) {
 		target, err := fileutil.Follow(project, snap.Path)
 		if err != nil {
 			return err
 		}
-		// The file behind a newer link is not the one in the backup.
+		// The file that the link leads to now is not the one in the backup.
 		if target != snap.Target {
 			if err := os.Remove(snap.Path); err != nil {
 				return err
 			}
 		}
 	}
+	return restoreContent(project, snap.Path, snap, data)
+}
+
+func content(backupDir string, snap FileSnapshot) ([]byte, error) {
 	if !snap.ExistedBefore {
-		return fileutil.Remove(project, snap.Path)
+		return nil, nil
+	}
+	data, err := os.ReadFile(filepath.Join(backupDir, snap.BackupFile))
+	if err != nil {
+		return nil, fmt.Errorf("read backup: %w", err)
+	}
+	return data, nil
+}
+
+// restoreContent brings back what was at path, or that nothing was there.
+func restoreContent(project, path string, snap FileSnapshot, data []byte) error {
+	if !snap.ExistedBefore {
+		return fileutil.Remove(project, path)
 	}
 	mode := snap.Mode
 	if mode == 0 {
 		mode = 0o644
-		if info, err := os.Stat(snap.Path); err == nil {
+		if info, err := os.Stat(path); err == nil {
 			mode = info.Mode().Perm()
 		}
 	}
-	return fileutil.RestoreFile(project, snap.Path, data, mode)
+	return fileutil.RestoreFile(project, path, data, mode)
+}
+
+// restoreLink brings back the link of snap and the file behind it. It reports
+// false, with the file at the path of snap untouched, when it cannot, for example
+// because the link would lead to another file now.
+func restoreLink(backupDir, project string, snap FileSnapshot) bool {
+	data, err := content(backupDir, snap)
+	if err != nil || whyLeftAlone(project, snap) != nil {
+		return false
+	}
+	id, err := GenerateID()
+	if err != nil || os.MkdirAll(filepath.Dir(snap.Path), 0o755) != nil {
+		return false
+	}
+	link := filepath.Join(filepath.Dir(snap.Path), ".squadai-"+id+".tmp")
+	if err := os.Symlink(snap.Link, link); err != nil {
+		return false
+	}
+	defer os.Remove(link)
+	if target, err := fileutil.Follow(project, link); err != nil || target != snap.Target {
+		return false
+	}
+	return restoreContent(project, link, snap, data) == nil && os.Rename(link, snap.Path) == nil
 }
 
 func isLink(path string) bool {

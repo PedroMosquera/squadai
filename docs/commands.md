@@ -552,10 +552,11 @@ squadai restore <backup-id> [--dry-run] [--json]
 ```
 
 Behavior:
+- The files as they are now are backed up first, and the last line of the output says how to undo the restore. With `--json` it is `undo_id`. When that backup cannot be made, nothing is restored
 - Files that existed before the backup are restored to their original content
 - Files that were created during the backed-up operation are removed
-- A link you made or changed since the backup goes too, because the backup is of the file that was there before. The file behind the link stays as it is
-- When a folder has become a link since the backup, or leads elsewhere, the files in it stay as they are. The command names them and exits with 1
+- A link you made or changed since the backup goes too, because the backup is of the file that was there before. The file behind the link stays as it is, and undoing the restore brings the link back
+- When a folder has become a link since the backup, or leads elsewhere, the files in it stay as they are. The same goes for a folder in the place of a file. The command names them and exits with 1
 
 **Dry run:**
 
@@ -637,7 +638,7 @@ Run it in the root folder after you changed the file on purpose. From then on th
 - `apply` no longer updates it, also when the setup changes, and `remove` leaves it
 - The file is listed under `kept` in `.squadai/managed.json`. Commit that file together with your change, so a reviewer sees both
 - To go back, delete the file and run `squadai apply`. `apply --overwrite-unmanaged` replaces it too
-- `squadai restore` with a backup from before your change replaces the file or deletes it, and keeps no copy of yours. Commit it first
+- `squadai restore` with a backup from before your change replaces the file or deletes it. The output names the backup that has yours
 - Everybody who runs `apply` in the project, CI included, needs a version of SquadAI with this command. v0.11.0 does not know the list and replaces the file
 
 The command refuses a file without a change of yours and every other kind of file, and then records nothing. For MCP servers, settings and permission rules, put your change into `.squadai/project.json`. The same role of two tools is two files, so name both.

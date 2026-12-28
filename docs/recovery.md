@@ -104,12 +104,17 @@ $ squadai restore a1b2c3d4
 Restored 2 file(s) from backup a1b2c3d4.
   restored ~/.opencode/memory/protocol.md
   restored .github/copilot-instructions.md
+To undo: squadai restore e5f6a7b8
 ```
 
 ### Restore Behavior
 
 - Files that **existed before** the backup are restored to their original content
 - Files that **did not exist** before (created during the operation) are removed
+- A **link** comes back as a link, and the file behind it gets its original content. When the link would lead to another place now, for example because its folder is gone, the original content comes back as a file instead
+- The files as they are now go into a backup of their own first. The last line of the output has its ID, so you can undo the restore
+- A file that cannot be changed is named and left as it is, the others are restored, and the command exits non-zero
+- When the current files cannot be backed up, nothing is restored
 - The backup manifest is updated to status `restored`
 
 ## Backup Storage
@@ -167,4 +172,4 @@ Check that `~/.squadai/backups/` exists and is writable. The directory is create
 
 **Files changed between backup and restore**
 
-The restore always writes the backed-up content, regardless of what's currently in the file. If you've made manual edits since the backup, those edits will be overwritten.
+The restore always writes the backed-up content, regardless of what's currently in the file. If you've made manual edits since the backup, those edits will be overwritten. The backup that the restore makes first has them: run the `squadai restore` command from the last line of its output.
