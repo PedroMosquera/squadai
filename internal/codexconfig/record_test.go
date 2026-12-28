@@ -1331,6 +1331,44 @@ func TestPlanFor_AC_3_TakesOutTheServerOfAnotherProjectThatStopsCodex(t *testing
 	}
 }
 
+func TestPlanFor_AC_3_LooksWhereCodexReadsInARepository(t *testing.T) {
+	for name, c := range map[string]struct {
+		folder  string // of the clashing file, below the folder that holds the repository
+		gitdir  string // what git writes for a worktree
+		home    string
+		leftOut bool
+	}{
+		"a subfolder":                       {folder: "repo/web", leftOut: true},
+		"a subfolder of a subfolder":        {folder: "repo/packages/web [old]", leftOut: true},
+		"a hidden folder":                   {folder: "repo/.cache/web"},
+		"a worktree":                        {folder: "wt", gitdir: "%s/wt/.git\n", leftOut: true},
+		"a worktree by relative path":       {folder: "wt", gitdir: "../../../../wt/.git\n", leftOut: true},
+		"a folder that is no worktree":      {folder: "wt"},
+		"the home folder is the repository": {folder: "repo/web", home: "repo"},
+		"the home folder is inside":         {folder: "repo/web", home: "repo/users/me"},
+		"the home folder has a like name":   {folder: "repo/web", home: "repo-home", leftOut: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			top := realDir(t.TempDir())
+			repo := filepath.Join(top, "repo")
+			writeFile(t, filepath.Join(repo, ".git", "HEAD"), "ref: refs/heads/main\n")
+			if c.gitdir != "" {
+				writeFile(t, filepath.Join(repo, ".git", "worktrees", "wt", "gitdir"), strings.ReplaceAll(c.gitdir, "%s", top))
+			}
+			path := home(t, trust(repo, "trusted"))
+			if c.home != "" {
+				path = ownConfig(t, filepath.Join(top, c.home), trust(repo, "trusted"))
+				t.Setenv("HOME", filepath.Join(top, c.home))
+			}
+			file := ownConfig(t, filepath.Join(top, c.folder), remoteContext)
+			p := apply(t, path, project(t), both())
+			if left := serversIn(t, p.Next)["context7"] == nil; left != c.leftOut || left && p.Clashes["context7"] != file {
+				t.Errorf("left out: want %v because of %s, got %v because of %v", c.leftOut, file, left, p.Clashes)
+			}
+		})
+	}
+}
+
 func TestPlanFor_AC_3_TheHomeFolderAsAProjectDoesNotClashWithItself(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)

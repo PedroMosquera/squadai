@@ -3,13 +3,17 @@ package codexconfig
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/fileutil"
 )
+
+const configFile = ".codex/config.toml"
 
 // clashes returns those of servers that Codex would refuse to combine with one of
 // the same name in the config file of a project, each with that file. Codex reads
@@ -17,8 +21,7 @@ import (
 func (p *Plan) clashes(servers map[string]map[string]any) map[string]string {
 	out := map[string]string{}
 	home, err := os.Stat(p.Path)
-	for _, dir := range p.trustedProjects() {
-		path := filepath.Join(dir, ".codex", "config.toml")
+	for _, path := range p.projectConfigs() {
 		info, statErr := os.Stat(path)
 		if statErr != nil || !info.Mode().IsRegular() || err == nil && os.SameFile(info, home) {
 			continue
@@ -73,6 +76,40 @@ func Check(path, project string) (found bool, err error) {
 		return true, errors.New(Clash(name, clashes[name]))
 	}
 	return true, nil
+}
+
+// projectConfigs returns the places of config files that Codex reads beside this
+// one: in a project it trusts, in its git worktrees and in two levels of subfolders.
+func (p *Plan) projectConfigs() []string {
+	home, sep := realDir(filepath.Dir(filepath.Dir(p.Path))), string(filepath.Separator)
+	var paths []string
+	for _, dir := range p.trustedProjects() {
+		paths = append(paths, filepath.Join(dir, configFile))
+		root := os.DirFS(dir)
+		links, _ := fs.Glob(root, ".git/worktrees/*/gitdir")
+		for _, link := range links {
+			data, err := fs.ReadFile(root, link)
+			if err != nil {
+				continue
+			}
+			git := strings.TrimSpace(string(data))
+			if !filepath.IsAbs(git) {
+				git = filepath.Join(dir, filepath.Dir(link), git)
+			}
+			paths = append(paths, filepath.Join(filepath.Dir(git), configFile))
+		}
+		// macOS asks the user before a program lists some folders of their home.
+		if _, err := fs.Stat(root, ".git"); err != nil || strings.HasPrefix(home+sep, strings.TrimSuffix(realDir(dir), sep)+sep) {
+			continue
+		}
+		for _, level := range []string{"[^.]*/", "[^.]*/[^.]*/"} {
+			found, _ := fs.Glob(root, level+configFile)
+			for _, name := range found {
+				paths = append(paths, filepath.Join(dir, name))
+			}
+		}
+	}
+	return paths
 }
 
 func (p *Plan) trustedProjects() []string {
