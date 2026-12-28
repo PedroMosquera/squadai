@@ -164,6 +164,8 @@ type PlannedAction struct {
 	// Unmet is what the setup asks for and the file will not have, because of
 	// something of the user's in it.
 	Unmet []string `json:"-"`
+	// Replaces says why the file that the action writes over counts as the user's.
+	Replaces string `json:"replaces,omitempty"`
 	// Digest limits the deletion of a file whose content is not on record to
 	// the content that the plan saw.
 	Digest string `json:"-"`

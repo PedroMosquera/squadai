@@ -333,7 +333,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			}
 		}
 		writeLeftAlone(stdout, actions)
-		for _, note := range []string{sessionModelNote(p.ModelsTakenOut(actions), projectDir, ""), earlierValuesNote(p), leftOutNote(merged)} {
+		for _, note := range []string{replacedNote(actions, ""), sessionModelNote(p.ModelsTakenOut(actions), projectDir, ""), earlierValuesNote(p), leftOutNote(merged)} {
 			if note != "" {
 				fmt.Fprintln(stdout, note)
 			}
@@ -528,7 +528,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			return fmt.Errorf("marshal apply report: %w", err)
 		}
 		fmt.Fprintln(stdout, string(data))
-		for _, note := range append([]string{sessionModelNote(modelsTakenOut, projectDir, report.BackupID), earlierValuesNote(p), leftOutNote(merged)}, hookNotes...) {
+		for _, note := range append([]string{replacedNote(actions, report.BackupID), sessionModelNote(modelsTakenOut, projectDir, report.BackupID), earlierValuesNote(p), leftOutNote(merged)}, hookNotes...) {
 			if note != "" && report.Success {
 				fmt.Fprintln(warnings, note)
 			}
@@ -582,8 +582,10 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 
 	fmt.Fprintln(stdout, "\nApply complete. Use 'squadai verify' to check.")
 	writeLeftAlone(stdout, actions)
-	if note := keptNote(report); note != "" {
-		fmt.Fprintln(stdout, note)
+	for _, note := range []string{replacedNote(actions, report.BackupID), keptNote(report)} {
+		if note != "" {
+			fmt.Fprintln(stdout, note)
+		}
 	}
 	for _, a := range managed.LeftAsIs(actions) {
 		fmt.Fprintln(stdout, "Note: "+a.Description+".")
@@ -662,6 +664,24 @@ func writeGoneNotes(w io.Writer, projectDir string, actions []domain.PlannedActi
 		}
 	}
 	return nil
+}
+
+// replacedNote names the files of the user that actions write over, or returns "".
+// Without a backupID they are only planned.
+func replacedNote(actions []domain.PlannedAction, backupID string) string {
+	var files []string
+	for _, a := range actions {
+		if line := fmt.Sprintf("\n  %s (%s)", a.TargetPath, a.Replaces); a.Replaces != "" && !slices.Contains(files, line) {
+			files = append(files, line)
+		}
+	}
+	switch {
+	case len(files) == 0:
+		return ""
+	case backupID == "":
+		return "Note: --overwrite-unmanaged would replace these files of yours. The backup that apply makes has them:" + strings.Join(files, "")
+	}
+	return "Note: --overwrite-unmanaged replaced these files of yours. To get them back: squadai restore " + backupID + strings.Join(files, "")
 }
 
 // keptNote names the files that apply left to the user and why, or returns "".

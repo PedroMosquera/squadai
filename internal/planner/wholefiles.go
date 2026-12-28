@@ -125,9 +125,13 @@ func (w *wholeFiles) keepUserFiles(actions []domain.PlannedAction, overwrite boo
 			out = append(out, a)
 			continue
 		}
-		why, err := w.whyKeep(a.TargetPath, a.Action == domain.ActionDelete, overwrite)
+		toDelete := a.Action == domain.ActionDelete
+		why, err := w.whyKeep(a.TargetPath, toDelete, toDelete && overwrite)
 		if err != nil {
 			return nil, err
+		}
+		if overwrite && !toDelete {
+			a.Replaces, why = why, ""
 		}
 		if why == "" {
 			out = append(out, a)
@@ -172,9 +176,6 @@ func writesWholeFile(a domain.PlannedAction) bool {
 // whyKeep returns why SquadAI must not write the file at path, or not delete
 // it, or "".
 func (w *wholeFiles) whyKeep(path string, toDelete, overwrite bool) (string, error) {
-	if overwrite && !toDelete {
-		return "", nil
-	}
 	data, err := fileutil.ReadText(path)
 	if os.IsNotExist(err) {
 		return "", nil

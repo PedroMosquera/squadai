@@ -26,12 +26,13 @@ type initResult struct {
 	MCPServers    []string        `json:"mcp_servers"`
 	Plugins       []string        `json:"plugins"`
 	PolicyCreated bool            `json:"policy_created"`
+	BackupID      string          `json:"backup_id,omitempty"` // of what --force replaced
 }
 
 // RunInit creates .squadai/project.json and optionally .squadai/policy.json
 // in the current working directory. It detects adapters, selects language-specific
 // standards, and writes starter skill files.
-func RunInit(args []string, stdout io.Writer) error {
+func RunInit(args []string, stdout io.Writer) (err error) {
 	withPolicy := false
 	withMemory := true     // memory scaffold is opt-out
 	memoryScaffold := true // --no-memory-scaffold: keep memory enabled but skip the docs/memory scaffold
@@ -158,8 +159,9 @@ func RunInit(args []string, stdout io.Writer) error {
 			fmt.Fprintln(stdout, "  --no-memory-scaffold  Keep project memory enabled but do not scaffold docs/memory/.")
 			fmt.Fprintln(stdout, "  --set-claude-default-agent  Let Claude Code start with the orchestrator role. A start agent of your own stays.")
 			fmt.Fprintln(stdout, "  --force        Overwrite existing template and skill files (project.json is")
-			fmt.Fprintln(stdout, "                 always overwritten when it already exists with --force). Name the MCP")
-			fmt.Fprintln(stdout, "                 servers and plugins to keep with --mcp and --plugins.")
+			fmt.Fprintln(stdout, "                 always overwritten when it already exists with --force). What it")
+			fmt.Fprintln(stdout, "                 replaces goes to a backup first. Name the MCP servers and plugins to")
+			fmt.Fprintln(stdout, "                 keep with --mcp and --plugins.")
 			fmt.Fprintln(stdout, "  --merge        Re-run init, merging new config on top of existing (preserves user customizations).")
 			fmt.Fprintln(stdout, "  --json         Output the init result as JSON instead of human-readable text.")
 			fmt.Fprintln(stdout)
@@ -293,6 +295,21 @@ func RunInit(args []string, stdout io.Writer) error {
 		}
 	}
 
+	keepReplaced := func() (string, error) { return "", nil }
+	if force && homeDir != "" {
+		if keepReplaced, err = backupSetup(homeDir, projectDir); err != nil {
+			return fmt.Errorf("nothing was changed, because the current setup cannot be backed up first: %w", err)
+		}
+		defer func() {
+			if err == nil {
+				return
+			}
+			if id, _ := keepReplaced(); id != "" {
+				err = fmt.Errorf("%w (to undo what is done already, run: squadai restore %s)", err, id)
+			}
+		}()
+	}
+
 	var proj *domain.ProjectConfig
 	if !force && !merge && !os.IsNotExist(statErr) {
 		info, err := os.Stat(projectPath)
@@ -375,20 +392,11 @@ func RunInit(args []string, stdout io.Writer) error {
 	writeInitFile(humanOut, projectDir, standardsPath, standardsContent, force)
 
 	// Write starter skill files.
-	skillFiles := []struct {
-		name string
-		path string
-	}{
-		{"skills/shared/code-review/SKILL.md", filepath.Join(projectDir, config.ProjectConfigDir, "skills", "code-review.md")},
-		{"skills/shared/testing/SKILL.md", filepath.Join(projectDir, config.ProjectConfigDir, "skills", "testing.md")},
-		{"skills/shared/pr-description/SKILL.md", filepath.Join(projectDir, config.ProjectConfigDir, "skills", "pr-description.md")},
-		{"skills/shared/find-skills/SKILL.md", filepath.Join(projectDir, config.ProjectConfigDir, "skills", "find-skills.md")},
-	}
-	skillNames := make([]string, 0, len(skillFiles))
-	for _, sf := range skillFiles {
-		content := assets.MustRead(sf.name)
-		writeInitFile(humanOut, projectDir, sf.path, content, force)
-		skillNames = append(skillNames, sf.name)
+	skillNames := make([]string, 0, len(starterSkills))
+	for _, skill := range starterSkills {
+		asset := "skills/shared/" + skill + "/SKILL.md"
+		writeInitFile(humanOut, projectDir, filepath.Join(projectDir, config.ProjectConfigDir, "skills", skill+".md"), assets.MustRead(asset), force)
+		skillNames = append(skillNames, asset)
 	}
 
 	// Write .gitignore suggestion file.
@@ -414,6 +422,15 @@ func RunInit(args []string, stdout io.Writer) error {
 # .github/copilot-instructions.md (VS Code Copilot instructions)
 `
 	writeInitFile(humanOut, projectDir, filepath.Join(agentManagerDir, ".gitignore-suggestion"), gitignoreSuggestion, force)
+
+	backupID, err := keepReplaced()
+	if err != nil {
+		return err
+	}
+	keepReplaced = func() (string, error) { return backupID, nil }
+	if backupID != "" {
+		fmt.Fprintf(humanOut, "  The files as they were are in a backup. To undo: squadai restore %s\n", backupID)
+	}
 
 	// Create memory scaffold unless --without-memory or --no-memory-scaffold was passed.
 	if withMemory && memoryScaffold {
@@ -456,6 +473,7 @@ func RunInit(args []string, stdout io.Writer) error {
 			MCPServers:    mcpIDs,
 			Plugins:       pluginIDs,
 			PolicyCreated: policyCreated,
+			BackupID:      backupID,
 		}
 		data, err := json.MarshalIndent(result, "", "  ")
 		if err != nil {

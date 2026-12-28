@@ -34,6 +34,8 @@ type FileSnapshot struct {
 	// led when it was a link. Backups of older versions have neither.
 	Folder string `json:"folder,omitempty"`
 	Target string `json:"target,omitempty"`
+	// Link is what Path said when it was a link. Versions up to 0.11.1 ignore it.
+	Link string `json:"link,omitempty"`
 }
 
 // project returns the project whose files are in the backup. Older versions did

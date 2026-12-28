@@ -15,7 +15,9 @@ import (
 type GCResult struct {
 	Archived  []string `json:"archived"`
 	Remaining int      `json:"remaining"`
-	DryRun    bool     `json:"dry_run"`
+	// Renamed has the new path of each note whose name was taken in the archive.
+	Renamed map[string]string `json:"renamed,omitempty"`
+	DryRun  bool              `json:"dry_run"`
 }
 
 // GC archives unreferenced notes older than the given duration to
@@ -92,6 +94,13 @@ func GC(projectDir string, olderThan time.Duration, dryRun bool) (*GCResult, err
 		if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
 			return nil, fmt.Errorf("create archive dir: %w", err)
 		}
+		if free := freeName(dest); free != dest {
+			dest = free
+			if result.Renamed == nil {
+				result.Renamed = map[string]string{}
+			}
+			result.Renamed[rel] = filepath.Join(filepath.Dir(filepath.Join("docs", "memory", ".archive", subRel)), filepath.Base(dest))
+		}
 		if err := os.Rename(src, dest); err != nil {
 			return nil, fmt.Errorf("move file to archive: %w", err)
 		}
@@ -108,6 +117,17 @@ func GC(projectDir string, olderThan time.Duration, dryRun bool) (*GCResult, err
 
 	result.Remaining = countLiveNotes(memoryDir)
 	return result, nil
+}
+
+// freeName returns path, or path with the first number that is not taken.
+func freeName(path string) string {
+	free, ext := path, filepath.Ext(path)
+	for n := 2; ; n++ {
+		if _, err := os.Lstat(free); err != nil {
+			return free
+		}
+		free = fmt.Sprintf("%s-%d%s", strings.TrimSuffix(path, ext), n, ext)
+	}
 }
 
 // decisionsContents returns the full text of every file in

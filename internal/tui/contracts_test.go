@@ -77,7 +77,7 @@ func TestRestore_C_2_RunsOnlyAfterYOnAScreenThatListsItsEffect(t *testing.T) {
 	a.press("y")
 	a.sameFiles(before)
 	a.press("enter")
-	a.shows("Restore a backup", "no backup of them is made first", "Deleted, because the backup was made before they existed", "AGENTS.md")
+	a.shows("Restore a backup", "A backup of them is made first", "Deleted, because the backup was made before they existed", "AGENTS.md")
 	for _, key := range []string{"enter", "r", "n"} {
 		a.press(key)
 	}

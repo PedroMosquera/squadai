@@ -233,6 +233,7 @@ func RunMemoryGC(args []string) error {
 			fmt.Fprintln(os.Stdout)
 			fmt.Fprintln(os.Stdout, "Archive stale unreferenced memory notes to docs/memory/.archive/")
 			fmt.Fprintln(os.Stdout, "Notes referenced in decisions/ ADR files are exempt.")
+			fmt.Fprintln(os.Stdout, "A note whose name is taken in the archive gets a number.")
 			fmt.Fprintln(os.Stdout)
 			fmt.Fprintln(os.Stdout, "Flags:")
 			fmt.Fprintln(os.Stdout, "  --older-than=<dur>  Age threshold (e.g. 180d, 90d). Default: 180d")
@@ -264,6 +265,9 @@ func RunMemoryGC(args []string) error {
 		fmt.Fprintf(os.Stdout, "Archived %d note(s) to docs/memory/.archive/.\n", len(result.Archived))
 	}
 	for _, p := range result.Archived {
+		if renamed := result.Renamed[p]; renamed != "" {
+			p += " (as " + renamed + ", the archive had one of that name)"
+		}
 		fmt.Fprintf(os.Stdout, "  %s\n", p)
 	}
 	fmt.Fprintf(os.Stdout, "Remaining: %d notes\n", result.Remaining)

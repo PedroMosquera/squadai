@@ -116,6 +116,13 @@ func LinkProblem(projectDir, path string) (link, why string) {
 	return "", ""
 }
 
+// LeadsNowhere reports whether the file at path must be left alone only because a
+// symbolic link leads into a folder that does not exist.
+func LeadsNowhere(projectDir, path string) bool {
+	_, why := LinkProblem(projectDir, path)
+	return why == leadsToNone
+}
+
 // ReadOnlyLink returns the symbolic link that leads to a folder where the file at
 // path cannot be written, as in a Nix store, and why, or "" twice.
 func ReadOnlyLink(path string) (link, why string) {

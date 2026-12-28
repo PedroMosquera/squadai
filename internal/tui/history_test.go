@@ -44,7 +44,7 @@ func TestHistory_AC_5_RestoresTheBackupOfThisProject(t *testing.T) {
 	a.shows("Written back", "AGENTS.md")
 	a.press("y")
 	a.wait("the restore", on(screenResult))
-	a.shows("Backup restored")
+	a.shows("Backup restored", "To undo: squadai restore")
 	if data, _ := os.ReadFile(path); string(data) != "mine\n" {
 		t.Errorf("the newest backup holds the edited file, got %q", data)
 	}

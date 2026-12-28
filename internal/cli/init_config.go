@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/assets"
+	"github.com/PedroMosquera/squadai/internal/backup"
+	"github.com/PedroMosquera/squadai/internal/config"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
 )
@@ -385,6 +387,42 @@ func selectMultiStandards(languages []string) string {
 		parts = append(parts, "## "+lang+" Standards\n\n"+content)
 	}
 	return strings.Join(parts, "\n\n---\n\n")
+}
+
+// starterSkills are the skills that init writes into .squadai/skills.
+var starterSkills = []string{"code-review", "testing", "pr-description", "find-skills"}
+
+// backupSetup backs up the files that init --force writes. The function that it
+// returns is for afterwards: it gives the id of the backup, or drops the backup when
+// no file has changed. In a new project there is nothing to back up.
+func backupSetup(homeDir, projectDir string) (func() (string, error), error) {
+	dir := filepath.Join(projectDir, config.ProjectConfigDir)
+	paths := []string{config.ProjectConfigPath(projectDir), filepath.Join(dir, ".gitignore-suggestion"), filepath.Join(dir, "templates", "team-standards.md")}
+	for _, skill := range starterSkills {
+		paths = append(paths, filepath.Join(dir, "skills", skill+".md"))
+	}
+	present := false
+	paths = slices.DeleteFunc(paths, func(path string) bool {
+		info, err := os.Stat(path)
+		present = present || err == nil && !info.IsDir()
+		return err == nil && info.IsDir()
+	})
+	if !present {
+		return func() (string, error) { return "", nil }, nil
+	}
+	store := backupStore(homeDir)
+	manifest, err := store.SnapshotFiles(projectDir, paths, "init")
+	if err != nil {
+		return nil, err
+	}
+	return func() (string, error) {
+		for _, f := range manifest.AffectedFiles {
+			if now, err := backup.ChecksumFile(f.Path); f.ExistedBefore && (err != nil || now != f.ChecksumBefore) {
+				return manifest.ID, nil
+			}
+		}
+		return "", store.Delete(manifest.ID)
+	}, nil
 }
 
 // writeInitFile writes content to path, respecting the force flag.

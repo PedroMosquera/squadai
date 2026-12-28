@@ -63,6 +63,7 @@ With `--plugins=<csv>`:
 With `--force`:
 - Overwrites existing template and skill files
 - Overwrites `project.json` if it already exists
+- Backs up what it replaces first, and says how to undo it. With `--json` the backup is `backup_id`
 
 Existing files are never overwritten without `--force`. The command reports `exists` for files that are already present.
 
@@ -226,7 +227,7 @@ Ctrl-C (or `SIGTERM`) stops `apply` after the step it is in and puts every file 
 
 **Your own roles, skills, commands and workflows.** `apply` never replaces one of these files when it holds something SquadAI did not write: a `.claude/agents/verifier.md` that was there first, or a role of SquadAI's that you changed. It says so in one line per file and goes on with the rest.
 
-- To get SquadAI's version, delete the file and apply again. `squadai apply --overwrite-unmanaged` takes SquadAI's version of all of them at once
+- To get SquadAI's version, delete the file and apply again. `squadai apply --overwrite-unmanaged` takes SquadAI's version of all of them at once. It names each file of yours that it replaced and the backup that has them, and with `--dry-run` the files that it would replace
 - `verify` passes on such a file, and `remove` leaves it. `verify --ci` passes on one that you wrote, and fails on one of SquadAI's that somebody changed until you undo the change or run [`squadai keep`](#squadai-keep) on it
 - What `/squadai-init` wrote into a role is not a change of yours. SquadAI updates the role around it
 - Releases up to v0.10.0 did not record what they wrote. A file from v0.9.0 or v0.10.0 is updated when it is exactly what that release wrote, otherwise it stays and is named. One from v0.8.1 or older that differs from what this release writes also stays and is named, and `verify --ci` fails on it until you delete it or run `squadai apply --overwrite-unmanaged`. The language, the commands and other values in `meta`, and the memory scope may have changed since. SquadAI takes an old value from the roles only when every role of every tool shows the same one. `apply` then names the value in one line, and the backup has the old files. When the roles differ, those that do not fit the setup stay and are named. After a change of the model tier or of the `context7` server, that is the orchestrator of each tool
@@ -553,10 +554,11 @@ squadai restore <backup-id> [--dry-run] [--json]
 ```
 
 Behavior:
+- The files as they are now are backed up first, and the last line of the output says how to undo the restore. With `--json` it is `undo_id`. When that backup cannot be made, nothing is restored. A restore that fails halfway has the status `failed` and no `restored` count, and the error names the files that stay as they are
 - Files that existed before the backup are restored to their original content
 - Files that were created during the backed-up operation are removed
-- A link you made or changed since the backup goes too, because the backup is of the file that was there before. The file behind the link stays as it is
-- When a folder has become a link since the backup, or leads elsewhere, the files in it stay as they are. The command names them and exits with 1
+- A link you made or changed since the backup goes too, because the backup is of the file that was there before. The file behind the link stays as it is, and undoing the restore brings the link back
+- When a folder has become a link since the backup, or leads elsewhere, the files in it stay as they are. The same goes for a folder in the place of a file. The command names them and exits with 1
 
 **Dry run:**
 
@@ -592,7 +594,7 @@ Behavior:
 - Of `env`, `permissions` and `hooks` in `.claude/settings.json`, only the variables, rules and hooks that `adapters.claude-code.settings` wrote go, and only while they are as SquadAI wrote them. v0.11.0 and older recorded these keys as a whole. What such a version may have written and the setup no longer asks for stays, and the next `apply` names it once
 - Hooks that `project.json` declares stay in `.claude/settings.json`. Take them out by hand
 - `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`, the switch for Claude Code agent teams in `.claude/settings.json`, goes only when `.squadai/managed.json` has on record that SquadAI set it and it still is `1`. v0.11.0 and older kept no such record, so take out their value by hand. The same holds when you switch agent teams off in the setup
-- The `.squadai/` folder is deleted too, after a backup. In your home folder only the files of the project go, because `~/.squadai` also holds your settings and backups. A backup folder inside `.squadai/` stays
+- The `.squadai/` folder is deleted too, after a backup. A symbolic link that you put into it stays and is named. When `project.json` or another part of the setup is itself a link, the link goes and what it leads to stays. In your home folder only the files of the project go, because `~/.squadai` also holds your settings and backups. A backup folder inside a project's `.squadai/` stays, with everything in the same entry of `.squadai/`, and the output names that entry
 - SquadAI's part of the Git hooks goes, also for the other worktrees of the repository. The backup does not hold it, `squadai install-hooks` writes it again. With `--agent` the hooks stay
 
 **One tool (`--agent=<csv>`):** takes out only the files, sections and entries of the named tools that no other enabled tool needs, and sets them to `"enabled": false` in `.squadai/project.json`. Everything else in that file and in `.squadai/` stays, also when the last tool goes. The output and `--json` (`switched_off`) name the tools. `updated` lists `AGENTS.md` when its text depends on the tools that are left. A tool that `policy.json` requires, an unknown name or an empty `--agent=` is an error and changes nothing. A `remove` without `--agent` still cleans up everything later.
@@ -638,7 +640,7 @@ Run it in the root folder after you changed the file on purpose. From then on th
 - `apply` no longer updates it, also when the setup changes, and `remove` leaves it
 - The file is listed under `kept` in `.squadai/managed.json`. Commit that file together with your change, so a reviewer sees both
 - To go back, delete the file and run `squadai apply`. `apply --overwrite-unmanaged` replaces it too
-- `squadai restore` with a backup from before your change replaces the file or deletes it, and keeps no copy of yours. Commit it first
+- `squadai restore` with a backup from before your change replaces the file or deletes it. The output names the backup that has yours
 - Everybody who runs `apply` in the project, CI included, needs a version of SquadAI with this command. v0.11.0 does not know the list and replaces the file
 
 The command refuses a file without a change of yours and every other kind of file, and then records nothing. For MCP servers, settings and permission rules, put your change into `.squadai/project.json`. The same role of two tools is two files, so name both.
