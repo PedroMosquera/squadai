@@ -50,6 +50,9 @@ type Plan struct {
 	// Adopted are the servers that this project changes although it did not set them
 	// up: a project that is gone did, or an older version, which kept no record.
 	Adopted []string
+	// Clashes names, for a server that is left out, the config file of a project
+	// with one of that name. Codex reads both files there and would refuse them.
+	Clashes map[string]string
 	// Problem says why the file has to stay as it is.
 	Problem error
 
@@ -86,6 +89,8 @@ func (p Plan) fill(projectDir string, servers map[string]string) (Plan, error) {
 	p.Unknown = map[string][]string{}
 	wrote := p.wrote(servers)
 	want := p.resolve(servers, wrote)
+	p.Clashes = p.clashes(want)
+	maps.DeleteFunc(want, func(name, _ string) bool { return p.Clashes[name] != "" })
 
 	leftovers := map[string]string{}
 	for name := range maps.Keys(servers) {

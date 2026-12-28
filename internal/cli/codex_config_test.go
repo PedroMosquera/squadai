@@ -789,3 +789,29 @@ func TestRemove_NamesWhatTheUserAddedToACodexServer(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexConfig_AC_3_AC_4_NamesTheProjectWhereAServerWouldStopCodex(t *testing.T) {
+	other := t.TempDir()
+	path := codexProject(t, fmt.Sprintf("[projects.%q]\ntrust_level = \"trusted\"\n", other))
+	runApplyOutput(t)
+	if servers := codexServers(t, path); servers["context7"] == nil {
+		t.Fatalf("precondition: servers %v", servers)
+	}
+	file := filepath.Join(other, ".codex", "config.toml")
+	writeUserFile(t, file, "[mcp_servers.context7]\nurl = \"https://mcp.context7.com/mcp\"\n")
+
+	var out bytes.Buffer
+	if err := RunVerify(nil, &out); err == nil || !strings.Contains(out.String(), file) {
+		t.Errorf("verify does not name %s (%v):\n%s", file, err, out.String())
+	}
+	if said := runApplyOutput(t); !strings.Contains(said, file) || !strings.Contains(said, "context7") {
+		t.Errorf("apply does not name %s:\n%s", file, said)
+	}
+	if servers := codexServers(t, path); servers["context7"] != nil || servers["squadai"] == nil {
+		t.Errorf("servers %v", servers)
+	}
+	out.Reset()
+	if err := RunVerify(nil, &out); err != nil {
+		t.Errorf("verify after apply: %v\n%s", err, out.String())
+	}
+}

@@ -44,6 +44,9 @@ func (i *Installer) tomlPlan(agent domain.AgentID, path string) (codexconfig.Pla
 	for _, name := range p.Kept {
 		notes = append(notes, fmt.Sprintf("Codex keeps your own %s server from %s, so SquadAI left its own out.", name, path))
 	}
+	for _, name := range slices.Sorted(maps.Keys(p.Clashes)) {
+		notes = append(notes, fmt.Sprintf("%s SquadAI left its own out, for all projects. To have it, give the one there another name and run 'squadai apply' again.", clashText(name, p.Clashes[name])))
+	}
 	for _, name := range slices.Sorted(maps.Keys(p.Replaced)) {
 		notes = append(notes, fmt.Sprintf("Codex has one %s server for all projects: SquadAI's own one replaces the one that %s set up. Settings that you add to it in %s stay.", name, p.Replaced[name], path))
 	}
@@ -75,6 +78,10 @@ func (i *Installer) tomlPlan(agent domain.AgentID, path string) (codexconfig.Pla
 	return p, notes, err
 }
 
+func clashText(name, file string) string {
+	return fmt.Sprintf("Codex does not start in a project with two %s servers of a different kind, one with a command and one with a URL, and %s has the other one.", name, file)
+}
+
 func (i *Installer) planTOMLConfigFile(adapter domain.Adapter, targetPath string) ([]domain.PlannedAction, error) {
 	p, notes, err := i.tomlPlan(adapter.ID(), targetPath)
 	if err != nil {
@@ -91,7 +98,7 @@ func (i *Installer) planTOMLConfigFile(adapter domain.Adapter, targetPath string
 		Action:     domain.ActionUpdate,
 		TargetPath: targetPath,
 	}
-	without := withoutServers(p.Kept)
+	without := withoutServers(slices.Sorted(slices.Values(slices.Concat(p.Kept, slices.Collect(maps.Keys(p.Clashes))))))
 	switch {
 	case p.Problem != nil:
 		action.Action = domain.ActionSkip
@@ -153,6 +160,9 @@ func (i *Installer) verifyTOMLConfigFile(adapter domain.Adapter, targetPath stri
 		current.Message = fmt.Sprintf("Codex may not start, or lacks MCP servers, because of a problem in %s: %v", targetPath, p.Problem)
 	case !p.Current():
 		current.Message = "MCP server block does not match expected state: " + targetPath
+		for _, name := range slices.Sorted(maps.Keys(p.Clashes)) {
+			current.Message += ". " + clashText(name, p.Clashes[name])
+		}
 	}
 	if current.Message != "" {
 		current.Passed, current.Severity = false, domain.SeverityError

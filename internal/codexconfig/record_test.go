@@ -1255,3 +1255,90 @@ func TestPlanFor_AC_2_ACommentBelowTheOlderBlockStays(t *testing.T) {
 		t.Errorf("after an update:\n%s", p.Next)
 	}
 }
+
+const remoteContext = "[mcp_servers.context7]\nurl = \"https://mcp.context7.com/mcp\"\n"
+
+func ownConfig(t *testing.T, dir, text string) string {
+	t.Helper()
+	path := filepath.Join(dir, ".codex", "config.toml")
+	writeFile(t, path, text)
+	return path
+}
+
+func trust(dir, level string) string {
+	return fmt.Sprintf("[projects.%q]\ntrust_level = %q\n", dir, level)
+}
+
+func TestPlanFor_AC_3_LeavesOutAServerThatStopsCodexInATrustedProject(t *testing.T) {
+	const remoteOurs = "[mcp_servers.context7]\nurl = \"https://ours\""
+	for name, c := range map[string]struct {
+		ours, theirs, level string
+		here, leftOut       bool
+	}{
+		"a URL there, a command here":         {context7, remoteContext, "trusted", false, true},
+		"a command there, a URL here":         {remoteOurs, ownContext, "trusted", false, true},
+		"only a key for a remote server":      {context7, "[mcp_servers.context7]\nbearer_token_env_var = \"T\"\n", "trusted", false, true},
+		"in this project, not trusted yet":    {context7, remoteContext, "", true, true},
+		"in this project, never trusted":      {context7, remoteContext, "untrusted", true, false},
+		"in a project that is not trusted":    {context7, remoteContext, "untrusted", false, false},
+		"in a project that Codex never saw":   {context7, remoteContext, "", false, false},
+		"another command, which Codex merges": {context7, ownContext, "trusted", false, false},
+		"only switched off there":             {context7, "[mcp_servers.context7]\nenabled = false\n", "trusted", false, false},
+		"a file that Codex cannot read":       {context7, "[mcp_servers.context7\n", "trusted", false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			here, there := project(t), t.TempDir()
+			if c.here {
+				there = here
+			}
+			doc := "model = \"x\"\n"
+			if c.level != "" {
+				doc += "\n" + trust(there, c.level)
+			}
+			path, file := home(t, doc), ownConfig(t, there, c.theirs)
+			servers := map[string]string{"context7": c.ours, "squadai": squadai}
+
+			p := apply(t, path, here, servers)
+			if left := serversIn(t, p.Next); (left["context7"] == nil) != c.leftOut || left["squadai"] == nil {
+				t.Fatalf("left out: want %v, got:\n%s", c.leftOut, p.Next)
+			}
+			if !c.leftOut {
+				if len(p.Clashes) != 0 {
+					t.Errorf("clashes %v", p.Clashes)
+				}
+				return
+			}
+			if got, err := filepath.EvalSymlinks(p.Clashes["context7"]); err != nil || got != realDir(file) {
+				t.Errorf("clashes %v, want %s", p.Clashes, file)
+			}
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+			if p := apply(t, path, here, servers); serversIn(t, p.Next)["context7"] == nil || len(p.Clashes) != 0 {
+				t.Errorf("the server does not come back:\n%s", p.Next)
+			}
+		})
+	}
+}
+
+func TestPlanFor_AC_3_TakesOutTheServerOfAnotherProjectThatStopsCodex(t *testing.T) {
+	a, b := project(t), project(t)
+	path := home(t, trust(a, "trusted"))
+	apply(t, path, b, both())
+	ownConfig(t, a, remoteContext)
+	if p := apply(t, path, a, one("squadai", squadai)); serversIn(t, p.Next)["context7"] != nil || p.Clashes["context7"] == "" {
+		t.Errorf("clashes %v:\n%s", p.Clashes, p.Next)
+	}
+}
+
+func TestPlanFor_AC_3_TheHomeFolderAsAProjectDoesNotClashWithItself(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	path := ownConfig(t, dir, trust(dir, "trusted"))
+	writeFile(t, filepath.Join(dir, ".squadai", "project.json"), setupOn)
+	apply(t, path, dir, both())
+	changed := one("context7", "[mcp_servers.context7]\nurl = \"https://ours\"")
+	if p := apply(t, path, dir, changed); serversIn(t, p.Next)["context7"] == nil || len(p.Clashes) != 0 {
+		t.Errorf("clashes %v:\n%s", p.Clashes, p.Next)
+	}
+}
