@@ -184,7 +184,7 @@ squadai backup create
 
 **Too many backups accumulating**
 
-Prune old backups, keeping only the most recent N:
+Prune the old backups of the project you are in, keeping only the most recent N:
 
 ```sh
 squadai backup prune --keep=10

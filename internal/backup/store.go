@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"syscall"
 	"time"
 
@@ -171,7 +172,7 @@ func (s *Store) SnapshotCurrent(id, command string) (*Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
-	project := manifest.project()
+	project := manifest.ProjectDir()
 	paths := make([]string, 0, len(manifest.AffectedFiles))
 	add := func(snap FileSnapshot) {
 		if whyLeftAlone(project, snap) == nil {
@@ -191,10 +192,26 @@ func (s *Store) SnapshotCurrent(id, command string) (*Manifest, error) {
 	return s.snapshot(project, paths, command, true)
 }
 
+// folder returns the folder of the backup with id. An id can come from the command
+// line or a manifest, and must not lead anywhere else.
+func (s *Store) folder(id string) (string, error) {
+	dir := filepath.Join(s.baseDir, id)
+	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, `/\:`) {
+		return "", fmt.Errorf("backup %q not found", id)
+	}
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return "", fmt.Errorf("backup %q not found", id)
+	}
+	return dir, nil
+}
+
 // Get loads a manifest by ID.
 func (s *Store) Get(id string) (*Manifest, error) {
-	path := filepath.Join(s.baseDir, id, "manifest.json")
-	data, err := os.ReadFile(path)
+	dir, err := s.folder(id)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, fmt.Errorf("backup %q not found", id)
@@ -206,6 +223,7 @@ func (s *Store) Get(id string) (*Manifest, error) {
 	if err := json.Unmarshal(data, &m); err != nil {
 		return nil, fmt.Errorf("parse manifest: %w", err)
 	}
+	m.ID = id
 	return &m, nil
 }
 
@@ -238,10 +256,21 @@ func (s *Store) List() ([]Manifest, error) {
 	return manifests, nil
 }
 
-// Prune removes all but the most recent `keep` backups.
+// Of returns those of manifests that belong to project, in the same order.
+func Of(manifests []Manifest, project string) []Manifest {
+	var out []Manifest
+	for _, m := range manifests {
+		if dir := m.ProjectDir(); dir != "" && project != "" && fileutil.SameFile(dir, project) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// Prune removes all but the most recent `keep` backups of project.
 // Returns the number of deleted backups.
 // Returns an error if keep < 1.
-func (s *Store) Prune(keep int) (int, error) {
+func (s *Store) Prune(project string, keep int) (int, error) {
 	if keep < 1 {
 		return 0, fmt.Errorf("keep must be at least 1, got %d", keep)
 	}
@@ -249,6 +278,7 @@ func (s *Store) Prune(keep int) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	manifests = Of(manifests, project)
 	if len(manifests) <= keep {
 		return 0, nil
 	}
@@ -264,9 +294,9 @@ func (s *Store) Prune(keep int) (int, error) {
 
 // Delete removes a backup and all its files.
 func (s *Store) Delete(id string) error {
-	dir := filepath.Join(s.baseDir, id)
-	if _, err := os.Stat(dir); os.IsNotExist(err) {
-		return fmt.Errorf("backup %q not found", id)
+	dir, err := s.folder(id)
+	if err != nil {
+		return err
 	}
 	return os.RemoveAll(dir)
 }
@@ -279,7 +309,7 @@ func (s *Store) restoreFiles(id string) (*Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
-	dir, project := filepath.Join(s.baseDir, id), manifest.project()
+	dir, project := filepath.Join(s.baseDir, id), manifest.ProjectDir()
 	var files, links []FileSnapshot
 	for _, snap := range manifest.AffectedFiles {
 		if snap.Link == "" {

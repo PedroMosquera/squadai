@@ -471,7 +471,7 @@ Backup created: a1b2c3d4-e5f6-...
 
 ## `squadai backup list`
 
-List all available backups.
+List all available backups. All projects share one backup folder, so the list says which project each backup is from. It says `unknown` for a backup of an older version that does not name its project.
 
 ```sh
 squadai backup list [--json]
@@ -481,11 +481,12 @@ squadai backup list [--json]
 
 ```sh
 $ squadai backup list
-Backups (2):
+Backups (3, 2 of this project):
 
-  ID                                    COMMAND     FILES  STATUS
-  a1b2c3d4-e5f6-...                     apply       2      complete
-  e7f8a9b0-c1d2-...                     manual      2      complete
+  ID                                    COMMAND     FILES  STATUS       PROJECT
+  20261228T101500Z-1a2b3c4d             apply       2      complete     this project
+  20261227T090000Z-5e6f7a8b             apply       2      complete     /home/me/other
+  20261226T080000Z-9c0d1e2f             manual      2      complete     this project
 ```
 
 ---
@@ -511,20 +512,23 @@ If the backup ID does not exist, the command exits with an error:
 
 ```sh
 $ squadai backup delete nonexistent
-Error: backup not found: nonexistent
+Error E-502: backup "nonexistent" not found
+  → Run 'squadai backup list' to see available backup IDs.
 ```
+
+The ID is a name from `squadai backup list`. A path is not found either.
 
 ---
 
 ## `squadai backup prune`
 
-Remove old backups, keeping the N most recent.
+Remove old backups of the current project, keeping the N most recent.
 
 ```sh
 squadai backup prune [--keep=N] [--json]
 ```
 
-Sorts backups by creation time and deletes all but the most recent N. Default retention is 10 backups.
+Sorts the backups of the current project by creation time and deletes all but the most recent N. Default retention is 10 backups. The backups of other projects stay, and so do those of older versions that do not name their project. The output says how many. Take one of those out with `squadai backup delete`.
 
 | Flag | Description |
 |------|-------------|
@@ -535,12 +539,8 @@ Sorts backups by creation time and deletes all but the most recent N. Default re
 
 ```sh
 $ squadai backup prune --keep=3
-Pruned 5 backup(s), kept 3.
-  deleted  20260401T120000Z-abc12345
-  deleted  20260402T130000Z-def67890
-  deleted  20260403T140000Z-ghi11111
-  deleted  20260404T150000Z-jkl22222
-  deleted  20260405T160000Z-mno33333
+Pruned 5 backups (kept 3 most recent).
+2 backups of other projects stay.
 ```
 
 ---

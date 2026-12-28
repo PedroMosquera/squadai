@@ -60,17 +60,19 @@ Backup created: e7f8a9b0-c1d2-...
 squadai backup list
 ```
 
-Shows all backups sorted by time (newest first):
+Shows the backups of all projects sorted by time (newest first), with the project of each:
 
 ```sh
 $ squadai backup list
-Backups (3):
+Backups (3, 2 of this project):
 
-  ID                                    COMMAND     FILES  STATUS
-  e7f8a9b0-c1d2-...                     manual      2      complete
-  a1b2c3d4-e5f6-...                     apply       2      rolled_back
-  f3g4h5i6-j7k8-...                     apply       2      complete
+  ID                                    COMMAND     FILES  STATUS       PROJECT
+  20261228T101500Z-1a2b3c4d             manual      2      complete     this project
+  20261227T090000Z-5e6f7a8b             apply       2      rolled_back  /home/me/other
+  20261226T080000Z-9c0d1e2f             apply       2      complete     this project
 ```
+
+`squadai backup prune --keep=N` deletes the older backups of the project you are in. Those of other projects stay.
 
 ### Backup Statuses
 

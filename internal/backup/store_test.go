@@ -438,14 +438,14 @@ func TestStore_Prune_KeepsN(t *testing.T) {
 	// time.Now so they may share a second — we just care about count).
 	var ids []string
 	for i := 0; i < 7; i++ {
-		m, err := store.SnapshotFiles("", []string{file}, "test")
+		m, err := store.SnapshotFiles(dir, []string{file}, "test")
 		if err != nil {
 			t.Fatalf("SnapshotFiles[%d]: %v", i, err)
 		}
 		ids = append(ids, m.ID)
 	}
 
-	deleted, err := store.Prune(3)
+	deleted, err := store.Prune(dir, 3)
 	if err != nil {
 		t.Fatalf("Prune: %v", err)
 	}
@@ -477,12 +477,12 @@ func TestStore_Prune_NothingToPrune(t *testing.T) {
 	}
 
 	for i := 0; i < 2; i++ {
-		if _, err := store.SnapshotFiles("", []string{file}, "test"); err != nil {
+		if _, err := store.SnapshotFiles(dir, []string{file}, "test"); err != nil {
 			t.Fatalf("SnapshotFiles[%d]: %v", i, err)
 		}
 	}
 
-	deleted, err := store.Prune(5)
+	deleted, err := store.Prune(dir, 5)
 	if err != nil {
 		t.Fatalf("Prune: %v", err)
 	}
@@ -501,7 +501,7 @@ func TestStore_Prune_NothingToPrune(t *testing.T) {
 
 func TestStore_Prune_KeepZero_Error(t *testing.T) {
 	store := NewStore(t.TempDir())
-	_, err := store.Prune(0)
+	_, err := store.Prune(t.TempDir(), 0)
 	if err == nil {
 		t.Fatal("Prune(0) should return an error")
 	}
@@ -512,7 +512,7 @@ func TestStore_Prune_KeepZero_Error(t *testing.T) {
 
 func TestStore_Prune_EmptyStore(t *testing.T) {
 	store := NewStore(t.TempDir())
-	deleted, err := store.Prune(5)
+	deleted, err := store.Prune(t.TempDir(), 5)
 	if err != nil {
 		t.Fatalf("Prune on empty store should not error: %v", err)
 	}

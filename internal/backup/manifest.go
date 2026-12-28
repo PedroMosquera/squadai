@@ -38,9 +38,10 @@ type FileSnapshot struct {
 	Link string `json:"link,omitempty"`
 }
 
-// project returns the project whose files are in the backup. Older versions did
-// not name it, but most of their backups hold its settings or its record.
-func (m *Manifest) project() string {
+// ProjectDir returns the project whose files are in the backup, or "" when nobody can
+// tell. Older versions did not name it, but most of their backups hold its settings or
+// its record.
+func (m *Manifest) ProjectDir() string {
 	if m.Project != "" {
 		return m.Project
 	}

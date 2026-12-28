@@ -11,6 +11,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/backup"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/planner"
 )
 
@@ -98,7 +99,7 @@ func RunBackupDelete(args []string, stdout io.Writer) error {
 	return nil
 }
 
-// RunBackupPrune removes all but the N most recent backups.
+// RunBackupPrune removes all but the N most recent backups of the current project.
 func RunBackupPrune(args []string, stdout io.Writer) error {
 	keep := 10
 	jsonOut := false
@@ -110,8 +111,9 @@ func RunBackupPrune(args []string, stdout io.Writer) error {
 		case arg == "-h" || arg == "--help":
 			fmt.Fprintln(stdout, "Usage: squadai backup prune [--keep=N] [--json]")
 			fmt.Fprintln(stdout)
-			fmt.Fprintln(stdout, "Remove all but the N most recent backup snapshots. Keeps the newest N backups")
-			fmt.Fprintln(stdout, "and permanently deletes the rest. Use 'squadai backup list' to see available")
+			fmt.Fprintln(stdout, "Remove all but the N most recent backup snapshots of the current project, and")
+			fmt.Fprintln(stdout, "permanently delete the rest of them. The backups of other projects stay, and so do")
+			fmt.Fprintln(stdout, "those that do not name their project. Use 'squadai backup list' to see available")
 			fmt.Fprintln(stdout, "backups before pruning.")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "Flags:")
@@ -160,9 +162,10 @@ func RunBackupPrune(args []string, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("list backups: %w", err)
 	}
-	total := len(manifests)
+	total := len(backup.Of(manifests, projectDir))
+	stays := staysNote(manifests, total)
 
-	deleted, err := store.Prune(keep)
+	deleted, err := store.Prune(projectDir, keep)
 	if err != nil {
 		return fmt.Errorf("prune backups: %w", err)
 	}
@@ -183,12 +186,36 @@ func RunBackupPrune(args []string, stdout io.Writer) error {
 	}
 
 	if deleted == 0 {
-		fmt.Fprintf(stdout, "Nothing to prune (%d backups, keeping %d).\n", kept, keep)
+		fmt.Fprintf(stdout, "Nothing to prune (%d backups, keeping %d).\n%s", kept, keep, stays)
 		return nil
 	}
 
-	fmt.Fprintf(stdout, "Pruned %d backups (kept %d most recent).\n", deleted, kept)
+	fmt.Fprintf(stdout, "Pruned %d backups (kept %d most recent).\n%s", deleted, kept, stays)
 	return nil
+}
+
+// staysNote says how many of manifests a prune leaves alone, when ours are those of
+// this project.
+func staysNote(manifests []backup.Manifest, ours int) string {
+	unknown := 0
+	for _, m := range manifests {
+		if m.ProjectDir() == "" {
+			unknown++
+		}
+	}
+	note := ""
+	switch others := len(manifests) - ours; others {
+	case 0:
+		return ""
+	case 1:
+		note = "1 backup of another project stays"
+	default:
+		note = fmt.Sprintf("%d backups of other projects stay", others)
+	}
+	if unknown > 0 {
+		note += fmt.Sprintf(", %d of them does not name its project", unknown)
+	}
+	return note + ".\n"
 }
 
 // RunBackupCreate creates a manual backup snapshot of all managed files.
@@ -281,7 +308,7 @@ func RunBackupList(args []string, stdout io.Writer) error {
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "List all available backup snapshots. Shows the backup ID, the command that created")
 			fmt.Fprintln(stdout, "the backup (apply, remove, restore, init or manual), the number of files")
-			fmt.Fprintln(stdout, "captured, and the status.")
+			fmt.Fprintln(stdout, "captured, the status and the project.")
 			fmt.Fprintln(stdout, "Use the ID with 'squadai restore <id>' to roll back to a specific snapshot.")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "Flags:")
@@ -292,6 +319,11 @@ func RunBackupList(args []string, stdout io.Writer) error {
 			fmt.Fprintln(stdout, "  squadai backup list --json")
 			return nil
 		}
+	}
+
+	projectDir, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("resolve working directory: %w", err)
 	}
 
 	homeDir, err := os.UserHomeDir()
@@ -319,11 +351,18 @@ func RunBackupList(args []string, stdout io.Writer) error {
 		return nil
 	}
 
-	fmt.Fprintf(stdout, "Backups (%d):\n\n", len(manifests))
-	fmt.Fprintf(stdout, "  %-36s  %-10s  %-5s  %s\n", "ID", "COMMAND", "FILES", "STATUS")
+	fmt.Fprintf(stdout, "Backups (%d, %d of this project):\n\n", len(manifests), len(backup.Of(manifests, projectDir)))
+	fmt.Fprintf(stdout, "  %-36s  %-10s  %-5s  %-11s  %s\n", "ID", "COMMAND", "FILES", "STATUS", "PROJECT")
 	for _, m := range manifests {
-		fmt.Fprintf(stdout, "  %-36s  %-10s  %-5d  %s\n",
-			m.ID, m.Command, len(m.AffectedFiles), m.Status)
+		project := domain.OneLine(m.ProjectDir())
+		switch {
+		case project == "":
+			project = "unknown"
+		case fileutil.SameFile(project, projectDir):
+			project = "this project"
+		}
+		fmt.Fprintf(stdout, "  %-36s  %-10s  %-5d  %-11s  %s\n",
+			m.ID, m.Command, len(m.AffectedFiles), m.Status, project)
 	}
 	return nil
 }
@@ -380,6 +419,11 @@ func RunRestore(args []string, stdout io.Writer) error {
 		return exitcode.ErrMissingArg("backup-id", "squadai restore <backup-id>")
 	}
 
+	projectDir, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("resolve working directory: %w", err)
+	}
+
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("resolve home directory: %w", err)
@@ -390,6 +434,9 @@ func RunRestore(args []string, stdout io.Writer) error {
 	manifest, err := store.Get(backupID)
 	if err != nil {
 		return exitcode.ErrBackupNotFound(backupID)
+	}
+	if project := manifest.ProjectDir(); project != "" && !jsonOut && !fileutil.SameFile(project, projectDir) {
+		fmt.Fprintf(stdout, "This backup is of another project: %s\n", domain.OneLine(project))
 	}
 
 	if dryRun {
