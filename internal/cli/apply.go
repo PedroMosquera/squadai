@@ -691,7 +691,7 @@ func earlierValuesNote(p *planner.Planner) string {
 	if len(values) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("Note: every role shows %s, so SquadAI takes it for an earlier setting and updates the roles. "+
+	return fmt.Sprintf("Note: the roles show %s, so SquadAI takes it for an earlier setting and updates the roles. "+
 		"If you changed it yourself, your roles are in the backup that apply makes before it updates them.", strings.Join(values, ", "))
 }
 

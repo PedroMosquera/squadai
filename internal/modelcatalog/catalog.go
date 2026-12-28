@@ -164,6 +164,7 @@ type Catalog struct {
 	encodingPrefixes []EncodingPrefix
 	adapters         map[string]AdapterEntry
 	adapterSources   map[string]string
+	overrides        map[string]map[string]string // adapter → tier → model id of a models.json
 }
 
 // newCatalog returns an empty catalog ready for layering.
@@ -174,6 +175,7 @@ func newCatalog() *Catalog {
 		aliases:        make(map[string]string),
 		adapters:       make(map[string]AdapterEntry),
 		adapterSources: make(map[string]string),
+		overrides:      make(map[string]map[string]string),
 	}
 }
 
@@ -226,6 +228,12 @@ func (c *Catalog) merge(f *File, source string) {
 		}
 		for tier, id := range a.Tiers {
 			merged.Tiers[tier] = id
+			if source != SourceEmbedded {
+				if c.overrides[name] == nil {
+					c.overrides[name] = make(map[string]string)
+				}
+				c.overrides[name][tier] = id
+			}
 		}
 		for tier, hint := range a.Hints {
 			merged.Hints[tier] = hint
@@ -322,6 +330,17 @@ func (c *Catalog) SchemaVersion() int { return c.schemaVersion }
 // Source returns the layer that provided the given model row
 // (embedded, user, or project). Empty when the model is unknown.
 func (c *Catalog) Source(modelID string) string { return c.sources[modelID] }
+
+// Overrides reports whether a models.json, not the built-in catalog, gives the
+// adapter this model for one of its tiers.
+func (c *Catalog) Overrides(adapterID, modelID string) bool {
+	for _, id := range c.overrides[adapterID] {
+		if id == modelID {
+			return true
+		}
+	}
+	return false
+}
 
 // ModelIDs returns all model IDs in the effective catalog, sorted.
 func (c *Catalog) ModelIDs() []string {

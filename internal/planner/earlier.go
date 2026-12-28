@@ -1,9 +1,14 @@
 package planner
 
 import (
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 
+	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
+	"github.com/PedroMosquera/squadai/internal/modelcatalog"
 )
 
 // Versions 0.9.0 and 0.10.0 recorded that they created a file, but not what
@@ -71,6 +76,62 @@ var earlierPhrases = strings.NewReplacer(
 	"implementation matches spec exactly. Any\n   deviation is a bug, not a feature. Output: pass or deviation list.",
 	"runs existing checks against the spec; any\n   deviation is a bug. Missing tests go to `@implementer`, then back to\n   `@verifier` to re-verify the updated revision. Output: pass or deviation list.",
 )
+
+// newerDefaults are the defaults for OpenCode and Pi that came after the versions
+// without a record of contents.
+var newerDefaults = []string{"anthropic/claude-fable-5-2", "anthropic/claude-sonnet-5-6"}
+
+var modelLine = regexp.MustCompile(`(?m)^model: (.+)$`)
+
+// roleModel returns the model in the front matter of a role for OpenCode or Pi, or
+// "". In other tools it does not matter: the role keeps a model line.
+func roleModel(path, text string) string {
+	head, _, _ := strings.Cut(strings.TrimPrefix(text, "---\n"), "\n---\n")
+	if found := modelLine.FindStringSubmatch(head); found != nil && openCodeOrPi(path) != "" {
+		return found[1]
+	}
+	return ""
+}
+
+// openCodeOrPi returns the tool that a role is for, or "" when it is another one.
+func openCodeOrPi(path string) domain.AgentID {
+	switch filepath.Base(filepath.Dir(filepath.Dir(path))) {
+	case ".opencode":
+		return domain.AgentOpenCode
+	case ".pi":
+		return domain.AgentPi
+	}
+	return ""
+}
+
+// modelsFromCatalog reports whether a models.json gave roles, those without a
+// record, the newer models that they name. An apply of those versions wrote every
+// role, so each has to name what a models.json or project.json gives it, and most
+// a newer model from a models.json. An agent of the user's says nothing.
+func (w *wholeFiles) modelsFromCatalog(roles map[string]string) bool {
+	catalog, err := modelcatalog.Load(w.homeDir, w.projectDir)
+	if err != nil {
+		return false
+	}
+	newer, other := 0, 1
+	for path, text := range roles {
+		tool := openCodeOrPi(path)
+		if _, agent := w.cfg.Agents[strings.TrimSuffix(filepath.Base(path), ".md")]; tool == "" || agent {
+			continue
+		}
+		model := roleModel(path, text)
+		listed := catalog.Overrides(string(tool), model)
+		switch {
+		case listed && slices.Contains(newerDefaults, model):
+			newer++
+		case listed || model != "" && w.gives[w.digest(path, []byte(text))] != "":
+			other++
+		default:
+			return false
+		}
+	}
+	return newer > other
+}
 
 // earlierTexts holds the digests of the skills, commands and workflows that
 // versions up to 0.11.1 shipped with other words than this one.

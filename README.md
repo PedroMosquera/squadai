@@ -226,7 +226,7 @@ The config also carries:
 - **A methodology**: TDD (6 roles), SDD (8 roles), or Conventional (4 roles), each with an orchestrator that delegates to specialist sub-agents.
 - **Coding standards** auto-detected by language: Go, TypeScript/JavaScript, Python, Rust, Java and eight more, with a generic fallback.
 - **Context profiles**: built-in profiles for default, debug, feature, review, docs, incident, and cheap sessions. Switch with `squadai profile <name>` or `squadai apply --profile=<name>`.
-- **Model routing**: a model tier (balanced, performance, starter or manual) picked with `squadai init --model-tier=<tier>`, with per-role overrides for one run via `squadai apply --model=<role>=<tier>`.
+- **Model routing**: a model tier (balanced, performance, starter or manual) picked with `squadai init --model-tier=<tier>`, with per-role overrides for one run via `squadai apply --model=<role>=<tier>`. Roles in Claude Code, OpenCode and Pi use the model of the session. In OpenCode and Pi you can [name one for a role](docs/v2-guide.md#models-of-the-roles).
 - **An optional banner**, off by default. Opt in with `"brand": {"enabled": true}` under `components`, or skip it for one run with `squadai apply --no-brand`.
 
 ### Adapters and delegation

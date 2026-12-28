@@ -26,19 +26,27 @@ type wholeFiles struct {
 	// Digests of SquadAI's texts for the present setup, and for the one that
 	// roles without a record show. See recognizes.
 	own, earlier map[string]bool
+	// gives holds the model that this version writes for those of them that are roles
+	// for OpenCode or Pi. It writes one only when the setup names it.
+	gives map[string]string
 	// differs lists the values that only the earlier setup has. tookEarlier says
-	// that they decided about a file.
-	differs     []string
-	tookEarlier bool
+	// that they decided about a file, and tookModels that newerModels did.
+	differs                 []string
+	newerModels             bool // see modelsFromCatalog
+	tookEarlier, tookModels bool
 }
 
 // EarlierValues returns the values that Plan took for the setup's own earlier
 // ones to tell SquadAI's roles from the user's, or nil when it needed none.
 func (p *Planner) EarlierValues() []string {
-	if p.whole == nil || !p.whole.tookEarlier {
-		return nil
+	var values []string
+	if p.whole != nil && p.whole.tookEarlier {
+		values = slices.Clone(p.whole.differs)
 	}
-	return p.whole.differs
+	if p.whole != nil && p.whole.tookModels {
+		values = append(values, "a newer model than the version that wrote it had")
+	}
+	return values
 }
 
 // WhyKeep returns why the file at path, which SquadAI writes as a whole, must
@@ -81,7 +89,7 @@ func (p *Planner) WrittenBefore(actions []domain.PlannedAction) (map[string][]by
 		if err != nil {
 			return nil, fmt.Errorf("read what earlier runs wrote: %w", err)
 		}
-		if !record.Known && !record.Kept && w.recognizes(path, data) {
+		if !record.Known && !record.Kept && w.recognizes(path, data, record.Created) {
 			texts[path] = cleanup.SquadAIText(component, data)
 		}
 	}
@@ -190,7 +198,7 @@ func (w *wholeFiles) whyKeep(path string, toDelete, overwrite bool) (string, err
 		return "", nil
 	case record.Known:
 		return cleanup.Changed, nil
-	case len(data) == 0 && !record.Created || w.recognizes(path, data):
+	case len(data) == 0 && !record.Created || w.recognizes(path, data, record.Created):
 		return "", nil
 	case record.Created:
 		return cleanup.NoRecord, nil
@@ -201,24 +209,34 @@ func (w *wholeFiles) whyKeep(path string, toDelete, overwrite bool) (string, err
 // recognizes reports whether data, the content of the file at path, is exactly
 // what SquadAI writes for the setup, or what an earlier version wrote. Do not
 // ask it about a file that the record calls changed: a change of the user's may
-// look like another version.
-func (w *wholeFiles) recognizes(path string, data []byte) bool {
+// look like another version. created says that the record has the file without its
+// content, as versions up to 0.10.0 left it.
+func (w *wholeFiles) recognizes(path string, data []byte, created bool) bool {
 	digest := w.digest(path, data)
 	if earlierTexts[digest] {
 		return true
 	}
 	if w.own == nil {
+		w.gives = map[string]string{}
 		w.own = w.texts(w.cfg)
-		setup, differs := w.earlierSetup()
+		roles := w.rolesWithoutRecord()
+		w.newerModels = w.modelsFromCatalog(roles)
+		setup, differs := w.earlierSetup(roles)
 		if w.differs = differs; setup != nil {
 			w.earlier = w.texts(setup)
 		}
 	}
-	if w.own[digest] {
-		return true
+	if !w.own[digest] && !w.earlier[digest] {
+		return false
 	}
-	w.tookEarlier = w.tookEarlier || w.earlier[digest]
-	return w.earlier[digest]
+	if created && slices.Contains(newerDefaults, roleModel(path, string(data))) && !slices.Contains(newerDefaults, w.gives[digest]) {
+		if w.gives[digest] != "" || !w.newerModels {
+			return false
+		}
+		w.tookModels = true
+	}
+	w.tookEarlier = w.tookEarlier || !w.own[digest]
+	return true
 }
 
 // texts returns the digests of what SquadAI may write as a whole file for
@@ -240,8 +258,12 @@ func (w *wholeFiles) texts(setup *domain.MergedConfig) map[string]bool {
 	setups := []*domain.MergedConfig{setup, &more}
 	for _, setup := range setups {
 		for _, method := range methods {
-			w.render(setup, method, func(a domain.PlannedAction, text []byte) {
-				own[w.digest(a.TargetPath, text)] = true
+			w.render(setup, method, func(a domain.PlannedAction, text []byte, model string) {
+				digest := w.digest(a.TargetPath, text)
+				own[digest] = true
+				if !slices.Contains(newerDefaults, w.gives[digest]) {
+					w.gives[digest] = model
+				}
 				if def, custom := setup.Skills[skills.CustomName(a)]; custom && a.Component == domain.ComponentSkills {
 					for _, earlier := range earlierSkills(def.Description, string(text)) {
 						own[w.digest(a.TargetPath, earlier)] = true
@@ -257,8 +279,9 @@ var methods = []domain.Methodology{domain.MethodologyTDD, domain.MethodologySDD,
 
 // render calls visit with every text that setup makes SquadAI write as a whole
 // file for a way of working, with every tool and part on, and with what earlier
-// versions made of the roles for OpenCode.
-func (w *wholeFiles) render(setup *domain.MergedConfig, method domain.Methodology, visit func(a domain.PlannedAction, text []byte)) {
+// versions made of the roles for OpenCode and Pi. model is the one that this version
+// writes for such a role, or "".
+func (w *wholeFiles) render(setup *domain.MergedConfig, method domain.Methodology, visit func(a domain.PlannedAction, text []byte, model string)) {
 	every := *setup
 	if method != setup.Methodology {
 		every.Methodology, every.Team = method, domain.DefaultTeam(method)
@@ -281,12 +304,16 @@ func (w *wholeFiles) render(setup *domain.MergedConfig, method domain.Methodolog
 			if a.Action == domain.ActionDelete || cleanup.WholeFileComponent(w.projectDir, a.TargetPath) == "" {
 				continue
 			}
+			model := ""
 			if _, text, err := p.RenderAction(a, w.homeDir, w.projectDir); err == nil {
-				visit(a, text)
+				model = roleModel(a.TargetPath, string(text))
+				visit(a, text, model)
 			}
-			if a.Component == domain.ComponentAgents && a.Agent == domain.AgentOpenCode {
-				if text, err := p.agentsInstaller.RenderEarlier(a); err == nil {
-					visit(a, []byte(text))
+			if a.Component == domain.ComponentAgents && (a.Agent == domain.AgentOpenCode || a.Agent == domain.AgentPi) {
+				if texts, err := p.agentsInstaller.RenderEarlier(a); err == nil {
+					for _, text := range texts {
+						visit(a, []byte(text), model)
+					}
 				}
 			}
 		}
