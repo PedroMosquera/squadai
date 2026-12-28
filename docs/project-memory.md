@@ -33,7 +33,7 @@ Periodically move raw notes to categorized directories:
     squadai memory promote docs/memory/_inbox/<file> --category=decisions
     /memory-promote
 
-Categories: `decisions`, `learnings`, `incidents`, or the name of a folder of your own. Without `--category` the command asks for it. The note can be found by `squadai memory search` right away.
+Categories: `decisions`, `learnings`, `incidents`, or the name of a folder of your own. Without `--category` the command asks for it. It takes `.md` notes from anywhere in `docs/memory`, and no other file. The note can be found by `squadai memory search` right away.
 
 ### 4. Reindex
 After bulk changes outside the CLI:

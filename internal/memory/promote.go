@@ -10,7 +10,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/fileutil"
 )
 
-// Promote moves a note from _inbox/ to docs/memory/<category>/<filename>,
+// Promote moves a note of docs/memory to docs/memory/<category>/<filename>,
 // prepending YAML frontmatter. Returns the new relative path.
 func Promote(projectDir, inboxPath, category string) (string, error) {
 	if category != filepath.Base(category) || strings.ContainsAny(category, "\\\n") || strings.HasPrefix(category, ".") || strings.HasPrefix(category, "_") {
@@ -22,11 +22,16 @@ func Promote(projectDir, inboxPath, category string) (string, error) {
 		srcPath = filepath.Join(projectDir, inboxPath)
 	}
 
-	if _, err := fileutil.Target(projectDir, srcPath); err != nil {
+	target, err := fileutil.Target(projectDir, srcPath)
+	if err != nil {
 		return "", err
 	}
 	if info, err := os.Lstat(srcPath); err == nil && !info.Mode().IsRegular() {
 		return "", fmt.Errorf("%s is a link or a folder, not a note", inboxPath)
+	}
+	memoryDir := filepath.Join(projectDir, "docs", "memory")
+	if name := filepath.Base(target); !strings.EqualFold(filepath.Ext(name), ".md") || strings.EqualFold(name, "README.md") || !isBelow(memoryDir, target) && !isBelow(memoryDir, srcPath) {
+		return "", fmt.Errorf("%s is not a note: promote moves only .md files of docs/memory, and no README.md", inboxPath)
 	}
 	data, err := os.ReadFile(srcPath)
 	if err != nil {
@@ -61,4 +66,21 @@ func Promote(projectDir, inboxPath, category string) (string, error) {
 		return destPath, nil
 	}
 	return rel, nil
+}
+
+// isBelow compares folders and not names, so that links and upper and lower case
+// make no difference.
+func isBelow(dir, path string) bool {
+	want, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	for parent := filepath.Dir(path); ; parent = filepath.Dir(parent) {
+		if info, err := os.Stat(parent); err == nil && os.SameFile(info, want) {
+			return true
+		}
+		if parent == filepath.Dir(parent) {
+			return false
+		}
+	}
 }
