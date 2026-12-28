@@ -5,6 +5,7 @@ import (
 	"os"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/mattn/go-isatty"
 
 	"github.com/PedroMosquera/squadai/internal/cli"
 	"github.com/PedroMosquera/squadai/internal/domain"
@@ -63,9 +64,5 @@ func reviewInside(send func(tea.Msg), quit <-chan struct{}) func([]domain.Previe
 // is only useful in interactive sessions; callers should fall through to
 // the non-interactive path (e.g., `--json`, CI) when this returns false.
 func IsTTY() bool {
-	info, err := os.Stdout.Stat()
-	if err != nil {
-		return false
-	}
-	return (info.Mode() & os.ModeCharDevice) != 0
+	return isatty.IsTerminal(os.Stdout.Fd())
 }
