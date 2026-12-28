@@ -21,7 +21,7 @@ import (
 //	--verbose / -v      Show detail and fix hints for all checks.
 //	--fix               Interactive auto-fix mode: list fixable issues and prompt to resolve them.
 //	--category=<slug>   Run only the specified category (environment|agents|config|mcp|filesystem|drift).
-//	--check=<cat.name>  Run only a single named check (e.g. mcp.github).
+//	--check=<cat.name>  Run only a single named check (e.g. mcp.context7).
 //
 // Exit code: 0 when all checks pass/warn/skip; non-zero when any check fails.
 func RunDoctor(args []string, stdout io.Writer) error {
@@ -56,7 +56,7 @@ func RunDoctorWithReader(args []string, stdout io.Writer, stdin io.Reader) error
 			fmt.Fprintln(stdout, "  --fix                     Interactive: list fixable issues and prompt to resolve them.")
 			fmt.Fprintln(stdout, "  --category=<slug>         Run only one category.")
 			fmt.Fprintln(stdout, "                            Slugs: environment, agents, config, mcp, filesystem, drift")
-			fmt.Fprintln(stdout, "  --check=<category.name>   Run only a single named check (e.g. --check=mcp.github).")
+			fmt.Fprintln(stdout, "  --check=<category.name>   Run only a single named check (e.g. --check=mcp.context7).")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "Exit code: 0 = all pass/warn/skip, 1 = any fail.")
 			fmt.Fprintln(stdout)
@@ -66,7 +66,7 @@ func RunDoctorWithReader(args []string, stdout io.Writer, stdin io.Reader) error
 			fmt.Fprintln(stdout, "  squadai doctor --verbose")
 			fmt.Fprintln(stdout, "  squadai doctor --fix")
 			fmt.Fprintln(stdout, "  squadai doctor --category=mcp")
-			fmt.Fprintln(stdout, "  squadai doctor --check=mcp.github")
+			fmt.Fprintln(stdout, "  squadai doctor --check=mcp.context7")
 			return nil
 		default:
 			return fmt.Errorf("unknown flag %q for doctor", arg)
@@ -84,9 +84,7 @@ func RunDoctorWithReader(args []string, stdout io.Writer, stdin io.Reader) error
 	}
 
 	adapters := DetectAdapters(homeDir)
-	catalog := domain.DefaultMCPCatalog()
-
-	d := doctor.New(homeDir, projectDir, adapters, catalog)
+	d := doctor.New(homeDir, projectDir, adapters, EnabledServers(homeDir, projectDir))
 	results, err := d.Run(context.Background(), opts)
 	if err != nil {
 		return fmt.Errorf("doctor: %w", err)
@@ -225,4 +223,20 @@ func readLine(s *bufio.Scanner) string {
 		return s.Text()
 	}
 	return ""
+}
+
+// EnabledServers returns the curated MCP servers that the project uses, so nobody is
+// told to fix a server they did not choose.
+func EnabledServers(homeDir, projectDir string) []domain.CuratedMCPServer {
+	cfg, err := loadAndMerge(homeDir, projectDir)
+	if err != nil {
+		return nil
+	}
+	var out []domain.CuratedMCPServer
+	for _, s := range domain.DefaultMCPCatalog() {
+		if cfg.MCP[s.Name].Enabled {
+			out = append(out, s)
+		}
+	}
+	return out
 }

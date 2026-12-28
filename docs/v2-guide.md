@@ -215,7 +215,7 @@ Each agent receives MCP configuration through a different mechanism:
 
 ### Selecting MCP Servers
 
-By default, all recommended servers are included. Use `--mcp` to select specific ones:
+By default, `init` includes `squadai` and `context7`, which need no token. The other servers of the catalog are one flag away: `github` needs Docker and a token, `sentry` needs a token, and `sequential-thinking` and `memory` start without either. A project that already has a setup keeps its servers: `init --merge` takes none away, and `init --force` starts over with the default or with what `--mcp` names. Use `--mcp` to select specific ones:
 
 ```sh
 # Include only context7
@@ -755,7 +755,7 @@ squadai init [--methodology=<tdd|sdd|conventional>] [--mcp=<csv>] [--plugins=<cs
 | Flag | Description |
 |------|-------------|
 | `--methodology=<tdd\|sdd\|conventional>` | Set the development methodology. Generates team composition and enables agents/commands components. |
-| `--mcp=<csv>` | Comma-separated MCP server IDs to enable. Omit to include all recommended servers. |
+| `--mcp=<csv>` | Comma-separated MCP server IDs to enable. Omit for `squadai` and `context7`, use `none` for no server. |
 | `--plugins=<csv>` | Comma-separated plugin IDs to enable. Omit to skip plugin installation. |
 | `--model-tier=<balanced\|performance\|starter\|manual>` | Set compatibility model defaults for generated agent config. Roles for Claude Code, OpenCode and Pi use the model of the session instead, see [Models of the roles](#models-of-the-roles). |
 | `--agents=<csv>` | Configure only the listed detected agents; OpenCode is always included. |

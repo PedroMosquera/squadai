@@ -53,7 +53,8 @@ New configs include these local control-plane blocks:
 
 With `--mcp=<csv>`:
 - Comma-separated list of MCP server IDs to enable (e.g., `context7`)
-- Omit to include all recommended servers
+- Omit for `squadai` and `context7`, which need no token. `github`, `sentry`, `sequential-thinking` and `memory` are there when you name them, and `none` stands for no server
+- An existing setup keeps its servers with `--merge`. With `--force` it gets the default or what you name
 
 With `--plugins=<csv>`:
 - Comma-separated list of plugin IDs to enable (e.g., `code-review`)

@@ -385,7 +385,7 @@ func buildCommandRegistry() helpOutput {
 				Description: "Initialize project config (.squadai/project.json) and optional policy template.",
 				Flags: []cmdFlag{
 					{Name: "--methodology", Type: "string", Description: "Set development methodology (tdd, sdd, conventional)"},
-					{Name: "--mcp", Type: "csv", Description: "Comma-separated MCP server IDs to enable"},
+					{Name: "--mcp", Type: "csv", Description: "Comma-separated MCP server IDs to enable, or none (default: context7,squadai)"},
 					{Name: "--plugins", Type: "csv", Description: "Comma-separated plugin IDs to install"},
 					{Name: "--model-tier", Type: "string", Description: "Model tier (balanced, performance, starter, manual)", Default: "balanced"},
 					{Name: "--agents", Type: "csv", Description: "Comma-separated adapter IDs to enable"},

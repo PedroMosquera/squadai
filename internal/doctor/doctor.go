@@ -166,7 +166,7 @@ func (d *Doctor) Run(ctx context.Context, opts Options) ([]CheckResult, error) {
 	if opts.Check != "" {
 		parts := strings.SplitN(opts.Check, ".", 2)
 		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-			return nil, fmt.Errorf("--check must be in <category>.<name> format, e.g. mcp.github")
+			return nil, fmt.Errorf("--check must be in <category>.<name> format, e.g. mcp.context7")
 		}
 		checkCat, checkName = parts[0], parts[1]
 		if !validCategory(checkCat) {

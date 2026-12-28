@@ -241,6 +241,20 @@ echo "${GITHUB_PERSONAL_ACCESS_TOKEN:+set}"
 
 Older versions of squadai wrote `npx -y @modelcontextprotocol/server-github`, which npm no longer supports. Re-run `squadai apply` and the `github` entry squadai manages is replaced; servers you added yourself are left alone.
 
+**A server that you do not use fails in every session**
+
+Setups made with 0.11.1 or earlier switched on all six servers of the catalog unless `--mcp` said otherwise. `github` and `sentry` fail until they have a token. Switch off the ones you do not use in `.squadai/project.json`:
+
+```json
+{
+  "mcp": {
+    "sentry": { "enabled": false }
+  }
+}
+```
+
+Keep the other keys of the entry as they are, and run `squadai apply`. It takes the server out of every agent's config.
+
 **Adding a custom MCP server**
 
 Add the server to `.squadai/project.json`:
