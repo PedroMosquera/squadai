@@ -487,7 +487,7 @@ func TestRestore_AC_2_GoesOnPastWhatItCannotChange(t *testing.T) {
 	if readFile(t, filepath.Join(role, "x")) != "mine\n" {
 		t.Error("the user's folder changed")
 	}
-	if got := parseJSON(t, out.String()); got["undo_id"] != newestBackup(t) || got["status"] != "failed" {
+	if got := parseJSON(t, out.String()); got["undo_id"] != newestBackup(t) || got["status"] != "failed" || got["restored"] != nil {
 		t.Errorf("C-2: the output of a restore that fails halfway is %v", got)
 	}
 }

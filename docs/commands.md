@@ -553,7 +553,7 @@ squadai restore <backup-id> [--dry-run] [--json]
 ```
 
 Behavior:
-- The files as they are now are backed up first, and the last line of the output says how to undo the restore. With `--json` it is `undo_id`. When that backup cannot be made, nothing is restored
+- The files as they are now are backed up first, and the last line of the output says how to undo the restore. With `--json` it is `undo_id`. When that backup cannot be made, nothing is restored. A restore that fails halfway has the status `failed` and no `restored` count, and the error names the files that stay as they are
 - Files that existed before the backup are restored to their original content
 - Files that were created during the backed-up operation are removed
 - A link you made or changed since the backup goes too, because the backup is of the file that was there before. The file behind the link stays as it is, and undoing the restore brings the link back
@@ -593,7 +593,7 @@ Behavior:
 - Of `env`, `permissions` and `hooks` in `.claude/settings.json`, only the variables, rules and hooks that `adapters.claude-code.settings` wrote go, and only while they are as SquadAI wrote them. v0.11.0 and older recorded these keys as a whole. What such a version may have written and the setup no longer asks for stays, and the next `apply` names it once
 - Hooks that `project.json` declares stay in `.claude/settings.json`. Take them out by hand
 - `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS`, the switch for Claude Code agent teams in `.claude/settings.json`, goes only when `.squadai/managed.json` has on record that SquadAI set it and it still is `1`. v0.11.0 and older kept no such record, so take out their value by hand. The same holds when you switch agent teams off in the setup
-- The `.squadai/` folder is deleted too, after a backup. A symbolic link that you put into it stays and is named. When `project.json` or another part of the setup is itself a link, the link goes and what it leads to stays. In your home folder only the files of the project go, because `~/.squadai` also holds your settings and backups. A backup folder inside `.squadai/` stays
+- The `.squadai/` folder is deleted too, after a backup. A symbolic link that you put into it stays and is named. When `project.json` or another part of the setup is itself a link, the link goes and what it leads to stays. In your home folder only the files of the project go, because `~/.squadai` also holds your settings and backups. A backup folder inside a project's `.squadai/` stays, with everything in the same entry of `.squadai/`, and the output names that entry
 - SquadAI's part of the Git hooks goes, also for the other worktrees of the repository. The backup does not hold it, `squadai install-hooks` writes it again. With `--agent` the hooks stay
 
 **One tool (`--agent=<csv>`):** takes out only the files, sections and entries of the named tools that no other enabled tool needs, and sets them to `"enabled": false` in `.squadai/project.json`. Everything else in that file and in `.squadai/` stays, also when the last tool goes. The output and `--json` (`switched_off`) name the tools. `updated` lists `AGENTS.md` when its text depends on the tools that are left. A tool that `policy.json` requires, an unknown name or an empty `--agent=` is an error and changes nothing. A `remove` without `--agent` still cleans up everything later.

@@ -429,8 +429,10 @@ func RunRestore(args []string, stdout io.Writer) error {
 		result := map[string]interface{}{
 			"backup_id": backupID,
 			"undo_id":   undo.ID,
-			"restored":  len(manifest.AffectedFiles),
 			"status":    status,
+		}
+		if failed == nil {
+			result["restored"] = len(manifest.AffectedFiles)
 		}
 		data, err := json.MarshalIndent(result, "", "  ")
 		if err != nil {

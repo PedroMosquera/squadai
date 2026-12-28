@@ -174,8 +174,7 @@ func (s *Store) SnapshotCurrent(id, command string) (*Manifest, error) {
 	project := manifest.project()
 	paths := make([]string, 0, len(manifest.AffectedFiles))
 	add := func(snap FileSnapshot) {
-		// Nothing can be at a path whose folder is a file.
-		if _, err := os.Lstat(snap.Path); !errors.Is(err, syscall.ENOTDIR) && whyLeftAlone(project, snap) == nil {
+		if whyLeftAlone(project, snap) == nil {
 			paths = append(paths, snap.Path)
 		}
 	}
