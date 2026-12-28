@@ -1,6 +1,8 @@
 package model
 
 import (
+	"strings"
+
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/modelcatalog"
 )
@@ -90,23 +92,53 @@ func resolveRoleTier(roleModelField string, agentID domain.AgentID, cat *modelca
 //  3. The role's own tier string (premium/standard/cheap).
 //  4. The catalog default (standard tier) for the adapter.
 //
+// OpenCode and Pi work with any provider, and a model of the catalog would need an
+// account that the user may not have. There only 1 counts, 3 for a role without a
+// profile, and a tier for which models.json names another provider. Otherwise the
+// result is "", which leaves the role on the model of the session.
+//
 // A nil cat falls back to the process-default catalog; a nil cfg degrades to
 // ResolveRoleModel semantics.
 func ResolveRoleModelFor(cfg *domain.MergedConfig, methodology, roleName, roleTier string, agentID domain.AgentID, cat *modelcatalog.Catalog) string {
+	if agentID != domain.AgentOpenCode && agentID != domain.AgentPi {
+		return CatalogRoleModel(cfg, methodology, roleName, roleTier, agentID, cat)
+	}
+	profile := roleProfile(cfg, methodology, roleName)
+	if concrete := profile.Adapters[string(agentID)]; concrete != "" {
+		return concrete
+	}
+	model := CatalogRoleModel(cfg, methodology, roleName, roleTier, agentID, cat)
+	named := roleTier != "" && profile.Tier == ""
+	if !named && strings.HasPrefix(model, catalogProvider) {
+		return ""
+	}
+	return model
+}
+
+// catalogProvider starts every model of the embedded catalog for OpenCode and Pi.
+// `squadai models update` writes newer ones into models.json, so a model from there
+// is a choice of the user only when it starts with something else.
+const catalogProvider = "anthropic/"
+
+// CatalogRoleModel is ResolveRoleModelFor with all four steps for every adapter,
+// which is what versions up to 0.11.1 wrote.
+func CatalogRoleModel(cfg *domain.MergedConfig, methodology, roleName, roleTier string, agentID domain.AgentID, cat *modelcatalog.Catalog) string {
 	if cat == nil {
 		cat = modelcatalog.Default()
 	}
-	if cfg != nil {
-		if profileName, ok := cfg.Models.Overrides[methodology+"."+roleName]; ok {
-			if profile, ok := cfg.Models.Profiles[profileName]; ok {
-				if concrete := profile.Adapters[string(agentID)]; concrete != "" {
-					return concrete
-				}
-				if profile.Tier != "" {
-					return ForAgentWithCatalog(agentID, cat).Resolve(TierFromProfile(profile.Tier))
-				}
-			}
-		}
+	profile := roleProfile(cfg, methodology, roleName)
+	if concrete := profile.Adapters[string(agentID)]; concrete != "" {
+		return concrete
+	}
+	if profile.Tier != "" {
+		return ForAgentWithCatalog(agentID, cat).Resolve(TierFromProfile(profile.Tier))
 	}
 	return resolveRoleTier(roleTier, agentID, cat)
+}
+
+func roleProfile(cfg *domain.MergedConfig, methodology, roleName string) domain.ModelProfile {
+	if cfg == nil {
+		return domain.ModelProfile{}
+	}
+	return cfg.Models.Profiles[cfg.Models.Overrides[methodology+"."+roleName]]
 }

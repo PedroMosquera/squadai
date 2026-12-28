@@ -142,6 +142,7 @@ func markSessionAsked(dir, sessionID string) (bool, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return false, fmt.Errorf("create marker dir: %w", err)
 	}
+	pruneSessionMarkers(dir, time.Now().Add(-memoryHookMarkerTTL))
 	f, err := os.OpenFile(filepath.Join(dir, sessionID), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if errors.Is(err, fs.ErrExist) {
 		return false, nil
@@ -152,7 +153,6 @@ func markSessionAsked(dir, sessionID string) (bool, error) {
 	if err := f.Close(); err != nil {
 		return false, fmt.Errorf("write session marker: %w", err)
 	}
-	pruneSessionMarkers(dir, time.Now().Add(-memoryHookMarkerTTL))
 	return true, nil
 }
 

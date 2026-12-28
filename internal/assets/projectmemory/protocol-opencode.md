@@ -1,19 +1,16 @@
 ## Project Memory Protocol
 
 `docs/memory/` is this project's indexed memory store for decisions, learnings,
-and incidents. Sub-agents should use it as follows:
+and incidents. Use it as follows:
 
 **Before any research, planning, or implementation task:**
-Delegate to @librarian to search memory for relevant prior decisions, ADRs,
+Run `squadai memory search "<query>"` for relevant prior decisions, ADRs,
 runbooks, or context. Pass findings as context to other agents.
 
 **After any non-trivial task:**
-Delegate to @librarian again with a summary of decisions made, asking it to
-propose new memory entries. @librarian writes drafts to `docs/memory/_inbox/`;
-the user runs `squadai memory promote` to accept them.
+Run `squadai memory add "<note>"` to capture decisions and learnings. Notes
+land in `docs/memory/_inbox/` as drafts; the user runs `squadai memory promote`
+to accept them.
 
-**Available slash commands:**
-- `/memory-search <query>`: search and return ranked snippets
-- `/memory-add <note>`: add a new entry to the inbox
-- `/memory-reindex`: regenerate the index after manual edits
-- `/memory-promote`: promote inbox drafts to permanent topic folders
+**After manual edits under `docs/memory/`:**
+Run `squadai memory reindex` to keep the search index current.

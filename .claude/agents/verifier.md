@@ -39,6 +39,6 @@ Run linting with: `go vet ./...`
 <!-- squadai:memory-protocol -->
 ## Project Memory Protocol
 
-Before starting work, search memory: `/memory-search <query>`.
-After significant work, capture decisions: `/memory-add <note>`.
+Before starting work, search memory: `squadai memory search "<query>"`.
+After significant work, capture decisions: `squadai memory add "<note>"`.
 <!-- /squadai:memory-protocol -->

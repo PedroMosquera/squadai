@@ -282,6 +282,24 @@ func TestCheckMCPServer(t *testing.T) {
 	}
 }
 
+func TestCheckMCPServer_AC_4_SaysHowToSwitchOffAServerWithoutToken(t *testing.T) {
+	t.Setenv("SENTRY_ACCESS_TOKEN", "")
+	d := newTestDoctor(t, fakeLooker{found: map[string]string{"npx": "/usr/bin/npx"}}, fakeRunner{})
+	for _, server := range domain.DefaultMCPCatalog() {
+		if server.Name != "sentry" {
+			continue
+		}
+		r := d.checkMCPServer(server)
+		for _, want := range []string{"SENTRY_ACCESS_TOKEN", `"enabled": false`, ".squadai/project.json", "squadai apply"} {
+			if !strings.Contains(r.FixHint, want) {
+				t.Errorf("hint %q does not name %q", r.FixHint, want)
+			}
+		}
+		return
+	}
+	t.Fatal("precondition: the catalog has sentry")
+}
+
 // --- Filesystem checks ---
 
 func TestCheckWriteAccess(t *testing.T) {

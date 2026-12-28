@@ -64,17 +64,16 @@ func renderTOMLServers(rootKey string, servers map[string]domain.MCPServerDef) s
 
 // forwardEnv falls back to the catalog for a server whose command is the
 // catalog's own, because project.json files written before forward_env
-// existed carry no list and Codex would start the server without its token.
+// existed carry no list, or a name that the server does not read, and Codex
+// would start the server without its token.
 func forwardEnv(name string, def domain.MCPServerDef) []string {
-	if len(def.ForwardEnv) > 0 || def.URL != "" {
-		return def.ForwardEnv
-	}
 	for _, s := range domain.DefaultMCPCatalog() {
-		if s.Name == name && slices.Equal(def.Command, append([]string{s.Command}, s.Args...)) {
+		offered := s.Name == name && slices.Equal(def.Command, append([]string{s.Command}, s.Args...))
+		if offered && (len(def.ForwardEnv) == 0 || slices.Equal(def.ForwardEnv, s.FormerEnvVars)) {
 			return s.RequiredEnvVars
 		}
 	}
-	return nil
+	return def.ForwardEnv
 }
 
 // tomlKey renders a table-key segment. Bare keys (letters, digits, dashes,

@@ -981,7 +981,7 @@ func TestGitHooks_RefusalSaysWhereItMayComeFrom(t *testing.T) {
 	p.git("commit", "-q", "--allow-empty", "-m", "before SquadAI")
 	p.squadai("init", "--methodology=tdd")
 	models := filepath.Join(p.home, ".squadai", "models.json")
-	p.write(models, `{"schema_version":1,"adapters":{"opencode":{"tiers":{"standard":"anthropic/y-new"}}}}`, 0644)
+	p.write(models, `{"schema_version":1,"adapters":{"opencode":{"tiers":{"standard":"openai/y-new"}}}}`, 0644)
 	p.squadai("apply", "--no-review")
 	p.squadai("install-hooks")
 	p.git("add", "-A")

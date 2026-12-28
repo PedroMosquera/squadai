@@ -105,7 +105,7 @@ func TestBudgetHook_BlockOverBudgetBlocksToolsAndPrompts(t *testing.T) {
 		if !strings.Contains(err.Error(), "daily token budget exceeded") || !strings.Contains(err.Error(), "1500 / 1000") {
 			t.Errorf("%s: block reason %q does not name the exceeded budget", ev, err)
 		}
-		if stdout != "" {
+		if ev == "PreToolUse" && stdout != "" {
 			t.Errorf("%s: stdout %q, want empty (stderr carries the exit 2 reason)", ev, stdout)
 		}
 	}
@@ -135,9 +135,9 @@ func TestBudgetHook_WarnNeverBlocks(t *testing.T) {
 		if code != exitcode.OK {
 			t.Fatalf("%s: exit code %d (%v) under warn, want 0", ev, code, err)
 		}
-		if ev == "PreToolUse" {
+		if ev != "UserPromptSubmit" {
 			if stdout != "" {
-				t.Errorf("PreToolUse under warn printed %q, want silence", stdout)
+				t.Errorf("%s under warn printed %q, want silence", ev, stdout)
 			}
 			continue
 		}

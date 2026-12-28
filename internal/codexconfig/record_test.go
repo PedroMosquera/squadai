@@ -1087,3 +1087,42 @@ func TestPlanFor_AFileWithWindowsLineEndingsIsUpToDateAfterAnApply(t *testing.T)
 		t.Errorf("a second apply changes something: %v, %v\n%q\n%q", err, again.Problem, again.Now, again.Next)
 	}
 }
+
+func TestPlanFor_AC_3_SentryGetsTheNameThatItReadsNow(t *testing.T) {
+	entry := func(token string) string {
+		return "[mcp_servers.sentry]\ncommand = \"npx\"\nargs = [\"-y\", \"@sentry/mcp-server@0.42.0\"]\nenv_vars = [\"" + token + "\"]\n"
+	}
+	was, now := entry("SENTRY_AUTH_TOKEN"), entry("SENTRY_ACCESS_TOKEN")
+
+	t.Run("in the project that had the old name", func(t *testing.T) {
+		path := home(t, "")
+		a := project(t)
+		apply(t, path, a, one("sentry", was))
+		p := apply(t, path, a, one("sentry", now))
+		if !strings.Contains(p.Next, "SENTRY_ACCESS_TOKEN") || strings.Contains(p.Next, "SENTRY_AUTH_TOKEN") {
+			t.Errorf("got:\n%s", p.Next)
+		}
+		if len(p.Dropped)+len(p.Stayed)+len(p.Unknown)+len(p.Adopted)+len(p.Kept) > 0 {
+			t.Errorf("a note about SquadAI's own correction: %+v", p)
+		}
+	})
+	t.Run("while another project still asks for the old one", func(t *testing.T) {
+		path := home(t, "")
+		a, b := project(t), project(t)
+		apply(t, path, a, one("sentry", was))
+		p := apply(t, path, b, one("sentry", now))
+		if !strings.Contains(p.Next, "SENTRY_ACCESS_TOKEN") || strings.Contains(p.Next, "SENTRY_AUTH_TOKEN") {
+			t.Errorf("got:\n%s", p.Next)
+		}
+	})
+	t.Run("a project that has the old one keeps its server when the other goes", func(t *testing.T) {
+		path := home(t, "")
+		a, b := project(t), project(t)
+		apply(t, path, b, one("sentry", was))
+		apply(t, path, a, one("sentry", strings.Replace(was, "0.42.0", "0.41.0", 1)))
+		remove(t, path, b)
+		if doc, err := os.ReadFile(path); err != nil || !strings.Contains(string(doc), "@sentry/mcp-server") {
+			t.Errorf("err = %v, the other project lost its server:\n%s", err, doc)
+		}
+	})
+}

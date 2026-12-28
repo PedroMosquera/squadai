@@ -19,7 +19,7 @@ func MemoryHooks(captureOnStop bool) domain.HooksConfig {
 	if !captureOnStop {
 		return nil
 	}
-	e := domain.HookEntry{Type: "command", Command: memoryHookPrefix + "--event Stop", Timeout: memoryHookTimeout}
+	e := domain.HookEntry{Type: "command", Command: memoryHookPrefix + "--event Stop" + quietly, Timeout: memoryHookTimeout}
 	return domain.HooksConfig{"Stop": []domain.HookMatcher{{Hooks: []domain.HookEntry{e}}}}
 }
 

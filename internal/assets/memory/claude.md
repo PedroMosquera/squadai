@@ -14,6 +14,3 @@ your plan. Never skip memory-search before architecture or API decisions.
 **Housekeeping.** Run `/memory-promote` periodically to graduate inbox drafts
 into permanent topic folders, and `/memory-reindex` after manual edits under
 `docs/memory/` to keep the search index current.
-
-For deeper multi-query research, ask the `@librarian` agent with a
-plain-language question; it returns ranked excerpts from the memory index.

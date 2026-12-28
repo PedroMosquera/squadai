@@ -226,7 +226,7 @@ The config also carries:
 - **A methodology**: TDD (6 roles), SDD (8 roles), or Conventional (4 roles), each with an orchestrator that delegates to specialist sub-agents.
 - **Coding standards** auto-detected by language: Go, TypeScript/JavaScript, Python, Rust, Java and eight more, with a generic fallback.
 - **Context profiles**: built-in profiles for default, debug, feature, review, docs, incident, and cheap sessions. Switch with `squadai profile <name>` or `squadai apply --profile=<name>`.
-- **Model routing**: a model tier (balanced, performance, starter or manual) picked with `squadai init --model-tier=<tier>`, with per-role overrides for one run via `squadai apply --model=<role>=<tier>`.
+- **Model routing**: a model tier (balanced, performance, starter or manual) picked with `squadai init --model-tier=<tier>`, with per-role overrides for one run via `squadai apply --model=<role>=<tier>`. Roles in Claude Code, OpenCode and Pi use the model of the session. In OpenCode and Pi you can [name one for a role](docs/v2-guide.md#models-of-the-roles).
 - **An optional banner**, off by default. Opt in with `"brand": {"enabled": true}` under `components`, or skip it for one run with `squadai apply --no-brand`.
 
 ### Adapters and delegation
@@ -273,9 +273,9 @@ The `squadai` entry is pre-checked in the wizard. Deselect it there, or pass `--
 
 ## Per-project refinement (`/squadai-init`)
 
-Agent files installed by `squadai apply` contain placeholder blocks. `/squadai-init` is a command you run inside your AI agent to fill those placeholders with project-specific context: the repo layout, which roles matter most, custom instructions per role.
+Agent files installed by `squadai apply` contain placeholder blocks. `/squadai-init` is a command you run in Claude Code to fill those placeholders with project-specific context: the repo layout, which roles matter most, custom instructions per role.
 
-Agents remind you when the refinement is stale (for example after a major refactor). To refresh it, run `/squadai-init` in your agent again.
+Agents remind you when the refinement is stale (for example after a major refactor). To refresh it, run `/squadai-init` again.
 
 ---
 
@@ -284,14 +284,14 @@ Agents remind you when the refinement is stale (for example after a major refact
 Agents lose context between sessions. New configs default to local project memory, with `docs/memory/` as the shared format agents read and write: indexed notes organized by topic.
 
 ```sh
-# From inside your agent
+# From inside Claude Code
 /memory-search authentication    # find prior decisions
 /memory-add "switched to JWT, see docs/adr/012.md"   # capture a decision
 /memory-promote                  # graduate inbox drafts to permanent storage
 ```
 
 ```sh
-# From the CLI (for scripting or CI)
+# From the CLI (every other agent uses these, and so do scripts and CI)
 squadai memory search authentication
 squadai memory add "switched to JWT"
 squadai memory status

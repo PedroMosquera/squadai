@@ -161,7 +161,7 @@ func TestOlderRecord_AsksBeforeItReplacesWhatTheUserSet(t *testing.T) {
 					if err := runApply([]string{"--no-review"}, &bytes.Buffer{}); err == nil {
 						t.Error("apply did not ask")
 					}
-					if got := readFile(t, path); !strings.Contains(got, strings.Fields(mine)[1]) {
+					if got := readFile(t, path); got != before {
 						t.Errorf("apply changed\n%s\nto\n%s", before, got)
 					}
 				})

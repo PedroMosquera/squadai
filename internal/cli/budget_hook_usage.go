@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -111,25 +113,46 @@ func codexUsageFromCcusage(in budgetHookInput) *session.Aggregation {
 	return agg
 }
 
-// warnNoUsageSourceOnce allows the event and, on the first event of a
-// session, says the budget is not enforced. A marker file per session keeps
-// the warning from repeating on every tool call.
-func warnNoUsageSourceOnce(stdout io.Writer, harness, sessionID string) error {
-	cacheDir, err := os.UserCacheDir()
-	if err != nil {
+// warnNoUsageSource allows the event and says that the budget is not enforced:
+// once per session, or once a month when a budget would only give a warning.
+func warnNoUsageSource(stdout io.Writer, harness, sessionID string, onlyWarns bool) error {
+	name := harness
+	if !onlyWarns {
+		name += "-" + markerName(cmp.Or(sessionID, "unknown"))
+	}
+	if !firstTime(name) {
 		return nil
-	}
-	if sessionID == "" {
-		sessionID = "unknown"
-	}
-	mark := filepath.Join(cacheDir, "squadai", "budget-hook", harness+"-"+filepath.Base(filepath.Clean("/"+sessionID)))
-	if _, err := os.Stat(mark); err == nil {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(mark), 0o755); err == nil {
-		_ = os.WriteFile(mark, nil, 0o644)
 	}
 	return writeHookJSON(stdout, map[string]any{
 		"systemMessage": "squadai: token budget not enforced in " + harness + ": no usage source found. Install ccusage (https://github.com/ccusage/ccusage) to enable it.",
 	})
+}
+
+// firstWarning reports whether the session has not heard yet that it passed this
+// limit, today for the daily one. Pi sends no session id, only the session's file.
+func firstWarning(harness string, in budgetHookInput, f budgetFinding, now time.Time) bool {
+	id := in.SessionID
+	if id == "" && in.TranscriptPath != "" {
+		id = strings.TrimSuffix(filepath.Base(in.TranscriptPath), ".jsonl")
+	}
+	name := fmt.Sprintf("%s-%s-%s-%d", harness, markerName(id), f.Kind, f.Limit)
+	if f.Kind == "daily" {
+		name += now.Format("-" + time.DateOnly)
+	}
+	return id == "" || firstTime(name)
+}
+
+func markerName(sessionID string) string {
+	return filepath.Base(filepath.Clean("/" + sessionID))
+}
+
+// firstTime reports whether this is the first call with name in a month. It is
+// also true when that cannot be told: a message too many beats a missing one.
+func firstTime(name string) bool {
+	cacheDir, err := os.UserCacheDir()
+	if err != nil {
+		return true
+	}
+	first, err := markSessionAsked(filepath.Join(cacheDir, "squadai", "budget-hook"), name)
+	return first || err != nil
 }
