@@ -2,8 +2,10 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/config"
@@ -18,6 +20,9 @@ const selfMCPServerName = "squadai"
 
 // runMCP checks each server that the Doctor was given.
 func (d *Doctor) runMCP(_ context.Context) []CheckResult {
+	if err := d.setupError(); err != nil {
+		return []CheckResult{fail(catMCP, "mcp", err.Error(), "", "Fix the file, then run 'squadai doctor' again")}
+	}
 	if len(d.catalog) == 0 {
 		return []CheckResult{skip(catMCP, "mcp", "found no MCP server of SquadAI's catalog in the setup")}
 	}
@@ -28,6 +33,30 @@ func (d *Doctor) runMCP(_ context.Context) []CheckResult {
 	}
 	results = append(results, d.checkConsoleRegistered())
 	return results
+}
+
+// setupError says that the config files cannot be read, or returns nil.
+func (d *Doctor) setupError() error {
+	_, err := config.LoadUser(d.homeDir)
+	if err == nil || errors.Is(err, domain.ErrConfigNotFound) {
+		_, _, err = config.LoadForMerge(d.projectDir)
+	}
+	if err != nil {
+		return fmt.Errorf("the setup cannot be read, so its MCP servers are not checked: %w", err)
+	}
+	return nil
+}
+
+// noServerCheck says why there is no check of the MCP server name, or returns nil
+// when SquadAI knows no such server.
+func (d *Doctor) noServerCheck(name string) error {
+	if err := d.setupError(); err != nil {
+		return err
+	}
+	if slices.ContainsFunc(domain.DefaultMCPCatalog(), func(s domain.CuratedMCPServer) bool { return strings.EqualFold(s.Name, name) }) {
+		return fmt.Errorf("the setup does not use the MCP server %q, so there is nothing to check", name)
+	}
+	return nil
 }
 
 // checkConsoleRegistered nudges projects created before the SquadAI MCP

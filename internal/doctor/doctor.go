@@ -210,6 +210,11 @@ func (d *Doctor) Run(ctx context.Context, opts Options) ([]CheckResult, error) {
 				}
 			}
 			if len(filtered) == 0 {
+				if cat.slug == "mcp" {
+					if err := d.noServerCheck(checkName); err != nil {
+						return nil, err
+					}
+				}
 				return nil, fmt.Errorf("no check named %q in category %q", checkName, cat.slug)
 			}
 			results = filtered
