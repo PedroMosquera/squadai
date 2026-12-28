@@ -375,12 +375,12 @@ func (p *Plan) wrote(servers map[string]string) map[string]string {
 		return out
 	}
 	twice := func(name string) bool {
-		return slices.ContainsFunc(f.tables, func(o table) bool { return !o.inBlock && len(o.path) == 2 && o.server() == name })
+		return slices.ContainsFunc(f.tables, func(o table) bool { return !o.inBlock && o.isServer() && o.server() == name })
 	}
-	older := !p.known || slices.ContainsFunc(f.tables, func(t table) bool { return t.inBlock && len(t.path) == 2 && twice(t.server()) })
+	older := !p.known || slices.ContainsFunc(f.tables, func(t table) bool { return t.inBlock && t.isServer() && twice(t.server()) })
 	for _, t := range f.tables {
 		name := t.server()
-		if !t.inBlock || len(t.path) != 2 {
+		if !t.inBlock || !t.isServer() {
 			continue
 		}
 		in := serverIn(f.text(t))

@@ -227,6 +227,7 @@ func TestSet_LeavesAFileItCannotEditSafely(t *testing.T) {
 		"servers in one line":       {"mcp_servers = { mine = { command = \"x\" } }\n", "mcp_servers"},
 		"servers of another type":   {"mcp_servers = \"none\"\n", "mcp_servers"},
 		"start marker in a text":    {"notes = \"\"\"first \\\n" + begin + "last\"\"\"\n", "marker"},
+		"key twice, lone marker":    {"model = \"x\"\n" + end + "\n[tui]\na = 1\na = 2\n", "line 6"},
 		"end marker in a text":      {"notes = \"\"\"first \\\n" + end + "last\"\"\"\n", "marker"},
 	} {
 		t.Run(name, func(t *testing.T) {

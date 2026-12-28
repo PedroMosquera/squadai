@@ -2,8 +2,10 @@ package codexconfig
 
 import (
 	"fmt"
+	"math/rand"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -1125,4 +1127,131 @@ func TestPlanFor_AC_3_SentryGetsTheNameThatItReadsNow(t *testing.T) {
 			t.Errorf("err = %v, the other project lost its server:\n%s", err, doc)
 		}
 	})
+}
+
+const hookTrust = "[hooks.state]\n\n[hooks.state.\"/x/.codex/hooks.json:stop:0:0\"]\ntrusted_hash = \"sha256:00\"\n"
+
+func TestPlanFor_AC_1_TablesThatCodexPutsIntoTheBlockAreNoServers(t *testing.T) {
+	const trusted = "[projects.\"/x\"]\ntrust_level = \"trusted\"\n"
+	path := home(t, trusted)
+	dir := project(t)
+	p := apply(t, path, dir, one("squadai", squadai))
+	writeFile(t, path, strings.Replace(p.Next, end, "\n"+hookTrust+end, 1))
+
+	if p := apply(t, path, dir, both()); len(serversIn(t, p.Next)) != 2 {
+		t.Errorf("servers after an update:\n%s", p.Next)
+	}
+	remove(t, path, dir)
+	left, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := decode(t, string(left)), decode(t, trusted+hookTrust); !reflect.DeepEqual(got, want) {
+		t.Errorf("after removal %v, want %v", got, want)
+	}
+}
+
+func TestPlanFor_AC_2_RepairsABlockThatWasWrittenAgainWithoutItsStart(t *testing.T) {
+	const (
+		model  = "model = \"x\"\n\n"
+		latest = "[mcp_servers.context7]\ncommand = \"npx\"\nargs = [\"-y\", \"@upstash/context7-mcp@latest\"]\n"
+		keyed  = "[mcp_servers.squadai]\ncommand = \"squadai\"\nargs = [\"mcp-server\"]\n\n[mcp_servers.squadai.env]\nKEY = \"mine\"\n"
+	)
+	again := "\n" + begin + context7 + "\n\n" + squadai + "\n" + end
+	for name, c := range map[string]struct {
+		doc, left string
+		kept      []string
+	}{
+		"codex mcp remove context7":  {model + squadai + "\n" + end + again, model, nil},
+		"codex mcp add context7":     {model + latest + "\n" + squadai + "\n" + end + again, model + latest, []string{"context7"}},
+		"a key in the older block":   {model + keyed + end + again, model + keyed, []string{"squadai"}},
+		"the end is gone":            {model + begin + context7 + "\n\n" + squadai + "\n" + again, model, nil},
+		"a server of the user above": {model + "[mcp_servers.mine]\ncommand = \"y\"\n\n" + squadai + "\n" + end + again, model + "[mcp_servers.mine]\ncommand = \"y\"\n", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := home(t, c.doc)
+			dir := project(t)
+			p := apply(t, path, dir, both())
+			if !slices.Equal(p.Kept, c.kept) {
+				t.Errorf("kept %v, want %v", p.Kept, c.kept)
+			}
+			servers := serversIn(t, p.Next)
+			if servers["context7"] == nil || servers["squadai"] == nil {
+				t.Errorf("a server is missing:\n%s", p.Next)
+			}
+			remove(t, path, dir)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, want := decode(t, string(data)), decode(t, c.left); !reflect.DeepEqual(got, want) {
+				t.Errorf("after removal:\n%s\nwant:\n%s", data, c.left)
+			}
+		})
+	}
+}
+
+func TestPlanFor_C_1_RandomFilesStayReadableAndKeepTheOtherSettings(t *testing.T) {
+	theirs := []string{
+		"[projects.\"/a b\"]\ntrust_level = \"trusted\"\n",
+		"[projects.\"/c\"]\ntrust_level = \"untrusted\"\n",
+		hookTrust,
+		"[tui]\ntheme = \"dark\"\n",
+		"[tui.model_availability_nux]\nx = 1\n",
+		"[mcp_servers.mine]\ncommand = \"y\"\n",
+		"[mcp_servers.mine.tools.t]\napproval_mode = \"approve\"\n",
+		"[profiles.fast]\nmodel = \"z\"\n",
+		"# a comment on its own\n\n",
+	}
+	rnd := rand.New(rand.NewSource(1))
+	path, dir := home(t, ""), project(t)
+	records, err := RecordPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n := range 1500 {
+		if err := os.RemoveAll(records); err != nil {
+			t.Fatal(err)
+		}
+		var user []string
+		for _, i := range rnd.Perm(len(theirs))[:rnd.Intn(len(theirs)+1)] {
+			user = append(user, theirs[i])
+		}
+		want := decode(t, "model = \"x\"\n"+strings.Join(user, ""))
+		onRecord, brokenBefore := rnd.Intn(2) == 0, rnd.Intn(3) == 0
+		if onRecord {
+			writeFile(t, path, "")
+			apply(t, path, dir, both())
+		}
+		pieces := []string{begin, context7 + "\n", squadai + "\n", end}
+		for _, piece := range user {
+			pieces = slices.Insert(pieces, rnd.Intn(len(pieces)+1), piece)
+		}
+		if brokenBefore {
+			pieces = append([]string{squadai + "\n", end}, pieces...)
+		}
+		doc := strings.Join(append([]string{"model = \"x\"\n"}, pieces...), "\n")
+
+		writeFile(t, path, doc)
+		p := apply(t, path, dir, both())
+		if servers := serversIn(t, p.Next); servers["context7"] == nil || servers["squadai"] == nil {
+			t.Fatalf("%d: a server is missing\nfrom:\n%s\nto:\n%s", n, doc, p.Next)
+		}
+		remove(t, path, dir)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := decode(t, string(data)); !reflect.DeepEqual(got, want) {
+			t.Fatalf("%d, on record %v: got %v\nwant %v\nfrom:\n%s\nto:\n%s", n, onRecord, got, want, doc, data)
+		}
+	}
+}
+
+func TestPlanFor_AC_2_ACommentBelowTheOlderBlockStays(t *testing.T) {
+	path := home(t, squadai+"\n\n# my note\n\n[tui]\ntheme = \"dark\"\n"+end+"\n"+begin+context7+"\n\n"+squadai+"\n"+end)
+	dir := project(t)
+	if p := apply(t, path, dir, both()); strings.Count(p.Next, "# my note") != 1 || strings.Count(p.Next, "[mcp_servers.squadai]") != 1 {
+		t.Errorf("after an update:\n%s", p.Next)
+	}
 }
