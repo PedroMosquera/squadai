@@ -26,7 +26,7 @@ type initResult struct {
 	MCPServers    []string        `json:"mcp_servers"`
 	Plugins       []string        `json:"plugins"`
 	PolicyCreated bool            `json:"policy_created"`
-	BackupID      string          `json:"backup_id,omitempty"` // of what --force replaced
+	BackupID      string          `json:"backup_id,omitempty"` // of what --force or --merge replaced
 }
 
 // RunInit creates .squadai/project.json and optionally .squadai/policy.json
@@ -163,6 +163,7 @@ func RunInit(args []string, stdout io.Writer) (err error) {
 			fmt.Fprintln(stdout, "                 replaces goes to a backup first. Name the MCP servers and plugins to")
 			fmt.Fprintln(stdout, "                 keep with --mcp and --plugins.")
 			fmt.Fprintln(stdout, "  --merge        Re-run init, merging new config on top of existing (preserves user customizations).")
+			fmt.Fprintln(stdout, "                 Says which values of project.json differ from what it finds, and backs up what it changes.")
 			fmt.Fprintln(stdout, "  --json         Output the init result as JSON instead of human-readable text.")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "Examples:")
@@ -296,7 +297,7 @@ func RunInit(args []string, stdout io.Writer) (err error) {
 	}
 
 	keepReplaced := func() (string, error) { return "", nil }
-	if force && homeDir != "" {
+	if (force || merge) && homeDir != "" {
 		if keepReplaced, err = backupSetup(homeDir, projectDir); err != nil {
 			return fmt.Errorf("nothing was changed, because the current setup cannot be backed up first: %w", err)
 		}
@@ -341,6 +342,8 @@ func RunInit(args []string, stdout io.Writer) (err error) {
 			return fmt.Errorf("write project config: %w", err)
 		}
 		fmt.Fprintf(humanOut, "  merged  %s\n", relPath(projectDir, projectPath))
+		reportMerge(humanOut, existing, proj, meta)
+		meta = proj.Meta
 	} else {
 		// New or force: build fresh config.
 		proj = buildSmartProjectConfig(meta, selectedAdapters, meth, mcpSelections, pluginSelections, modelTier)

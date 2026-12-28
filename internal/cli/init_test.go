@@ -1443,8 +1443,9 @@ func TestRunInit_Merge_OverridesMethodologyWhenExplicit(t *testing.T) {
 	}
 }
 
-// TestRunInit_Merge_UpdatesMeta verifies that --merge re-detects and updates Meta.
-func TestRunInit_Merge_UpdatesMeta(t *testing.T) {
+// TestRunInit_Merge_KeepsTheLanguage verifies that --merge keeps the language of
+// project.json when it detects another one.
+func TestRunInit_Merge_KeepsTheLanguage(t *testing.T) {
 	dir := t.TempDir()
 	orig, err := os.Getwd()
 	if err != nil {
@@ -1491,8 +1492,8 @@ func TestRunInit_Merge_UpdatesMeta(t *testing.T) {
 		t.Fatalf("load project after merge: %v", err)
 	}
 
-	if proj.Meta.Language != "Go" {
-		t.Errorf("Meta.Language = %q, want %q (should be updated by merge)", proj.Meta.Language, "Go")
+	if proj.Meta.Language != "python" {
+		t.Errorf("Meta.Language = %q, want %q (should be kept by merge)", proj.Meta.Language, "python")
 	}
 }
 
@@ -1801,8 +1802,9 @@ func TestMergeProjectConfigs_MapIsolation(t *testing.T) {
 	}
 }
 
-// TestMergeProjectConfigs_MetaAlwaysUpdated verifies Version and Meta come from fresh.
-func TestMergeProjectConfigs_MetaAlwaysUpdated(t *testing.T) {
+// TestMergeProjectConfigs_KeepsMeta verifies that Version comes from fresh and
+// Meta stays.
+func TestMergeProjectConfigs_KeepsMeta(t *testing.T) {
 	existing := &domain.ProjectConfig{
 		Version:    1,
 		Adapters:   map[string]domain.AdapterConfig{},
@@ -1821,11 +1823,8 @@ func TestMergeProjectConfigs_MetaAlwaysUpdated(t *testing.T) {
 	if result.Version != 2 {
 		t.Errorf("Version = %d, want 2 (always from fresh)", result.Version)
 	}
-	if result.Meta.Language != "Go" {
-		t.Errorf("Meta.Language = %q, want %q (always from fresh)", result.Meta.Language, "Go")
-	}
-	if result.Meta.Name != "new-project" {
-		t.Errorf("Meta.Name = %q, want %q (always from fresh)", result.Meta.Name, "new-project")
+	if result.Meta.Language != "python" || result.Meta.Name != "old-project" {
+		t.Errorf("Meta = %+v, want the existing one", result.Meta)
 	}
 }
 

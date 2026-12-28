@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"maps"
@@ -158,7 +159,8 @@ func buildSmartProjectConfig(meta domain.ProjectMeta, adapters []domain.Adapter,
 // preserving user customizations while adding newly-detected items.
 //
 // Merge rules:
-//   - Version, Meta: always taken from fresh (latest version, re-detected metadata)
+//   - Version: always taken from fresh
+//   - Meta: existing values are kept, missing ones are filled in from fresh
 //   - Adapters, Components, Skills, MCP, Plugins: map-merge — new keys from fresh are
 //     added, but existing keys are never overwritten (user customizations preserved)
 //   - Methodology: if methodologyExplicit is true, overwrite from fresh; otherwise preserve
@@ -170,9 +172,8 @@ func buildSmartProjectConfig(meta domain.ProjectMeta, adapters []domain.Adapter,
 func mergeProjectConfigs(existing, fresh *domain.ProjectConfig, methodologyExplicit bool, modelTierExplicit bool) *domain.ProjectConfig {
 	result := *existing
 
-	// Always overwrite version and meta from fresh.
 	result.Version = fresh.Version
-	result.Meta = fresh.Meta
+	result.Meta = mergeMeta(existing.Meta, fresh.Meta)
 	if fresh.Preset != "" {
 		result.Preset = fresh.Preset
 	}
@@ -278,6 +279,58 @@ func mergeProjectConfigs(existing, fresh *domain.ProjectConfig, methodologyExpli
 	}
 
 	return &result
+}
+
+// mergeMeta fills in what mine leaves open. The commands that belong to a
+// language come only with that language.
+func mergeMeta(mine, found domain.ProjectMeta) domain.ProjectMeta {
+	mine.Name = cmp.Or(mine.Name, found.Name)
+	if mine.Language != "" && !strings.EqualFold(mine.Language, found.Language) {
+		return mine
+	}
+	mine.Language = cmp.Or(mine.Language, found.Language)
+	if len(mine.Languages) == 0 {
+		mine.Languages = found.Languages
+	}
+	mine.Framework = cmp.Or(mine.Framework, found.Framework)
+	mine.TestCommand = cmp.Or(mine.TestCommand, found.TestCommand)
+	mine.BuildCommand = cmp.Or(mine.BuildCommand, found.BuildCommand)
+	mine.LintCommand = cmp.Or(mine.LintCommand, found.LintCommand)
+	mine.PackageManager = cmp.Or(mine.PackageManager, found.PackageManager)
+	return mine
+}
+
+// reportMerge names the values that stay although the project looks different
+// now, and the tools that were added.
+func reportMerge(out io.Writer, existing, merged *domain.ProjectConfig, found domain.ProjectMeta) {
+	mine, kept := merged.Meta, false
+	for _, v := range []struct{ name, mine, found string }{
+		{"name", mine.Name, found.Name},
+		{"language", mine.Language, found.Language},
+		{"languages", strings.Join(mine.Languages, ", "), strings.Join(found.Languages, ", ")},
+		{"framework", mine.Framework, found.Framework},
+		{"test_command", mine.TestCommand, found.TestCommand},
+		{"build_command", mine.BuildCommand, found.BuildCommand},
+		{"lint_command", mine.LintCommand, found.LintCommand},
+		{"package_manager", mine.PackageManager, found.PackageManager},
+	} {
+		if v.mine != "" && v.found != "" && !strings.EqualFold(v.mine, v.found) {
+			fmt.Fprintf(out, "  kept    %s %q (found %q)\n", v.name, v.mine, v.found)
+			kept = true
+		}
+	}
+	if kept {
+		fmt.Fprintln(out, "          To use what was found, change it under \"meta\" in .squadai/project.json.")
+	}
+	var added []string
+	for name := range merged.Adapters {
+		if _, before := existing.Adapters[name]; !before {
+			added = append(added, name)
+		}
+	}
+	if slices.Sort(added); len(added) > 0 {
+		fmt.Fprintf(out, "  added   %s (for a tool that SquadAI should leave out, set \"enabled\": false in .squadai/project.json)\n", strings.Join(added, ", "))
+	}
 }
 
 func isZeroMemoryConfig(c domain.MemoryConfig) bool {
