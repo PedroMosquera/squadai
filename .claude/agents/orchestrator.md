@@ -1,6 +1,6 @@
 ---
 name: orchestrator
-description: |
+description: "Use this agent when coordinating non-trivial features, architectural refactors, or any work that benefits from spec-driven decomposition. Delegates to specialized sub-agents (Explorer, Proposer, Spec Writer, Designer, Task Planner, Implementer, Verifier)."
 color: blue
 model: inherit
 memory: project

@@ -3,7 +3,6 @@ package claude
 import (
 	"fmt"
 	"regexp"
-
 	"strconv"
 	"strings"
 )
@@ -173,7 +172,7 @@ func parseFrontmatterFields(fm string) parsedFrontmatter {
 		blockText             // indented text
 	)
 
-	inBlock, textKey := blockNone, ""
+	inBlock, textKey, descriptionIsText := blockNone, "", false
 	toolsMap := make(map[string]bool)
 
 	for _, line := range lines {
@@ -224,13 +223,15 @@ func parseFrontmatterFields(fm string) parsedFrontmatter {
 			// Strip fields Claude does not support.
 		case blockTextStart.MatchString(val):
 			inBlock, textKey = blockText, key
+			descriptionIsText = descriptionIsText || key == "description"
 		default:
 			p.fields[key] = val
 		}
 	}
 
-	if text := p.fields[textKey]; strings.Contains(text, ": ") || strings.Contains(text, " #") {
-		p.fields[textKey] = strconv.Quote(text)
+	// Without quotes the text could mean something else on one line.
+	if text := p.fields["description"]; descriptionIsText && text != "" {
+		p.fields["description"] = strconv.Quote(text)
 	}
 
 	// Collect enabled tools.

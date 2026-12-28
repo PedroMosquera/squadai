@@ -669,9 +669,15 @@ func TestApply_AC_2_TakesTheModelOutWithoutARecordOfTheFiles(t *testing.T) {
 }
 
 func TestApply_AC_1_AC_3_ClaudeCodeGetsTheDescriptionOfEveryRole(t *testing.T) {
-	for _, version := range append([]string{"0.11.1-conventional"}, olderProjects...) {
+	for _, version := range append([]string{"0.11.1-conventional", "0.11.1-conventional without a record"}, olderProjects...) {
 		t.Run(version, func(t *testing.T) {
+			version, noRecord := strings.CutSuffix(version, " without a record")
 			project := projectFrom(t, version)
+			if noRecord {
+				if err := os.Remove(filepath.Join(project, ".squadai", "managed.json")); err != nil {
+					t.Fatal(err)
+				}
+			}
 			newMachineWithEveryTool(t)
 			t.Chdir(project)
 			if out := applyOutput(t); strings.Contains(out, "keep ") {

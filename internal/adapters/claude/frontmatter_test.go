@@ -435,11 +435,14 @@ func TestRoleColor_UnknownRole_ReturnsBlue(t *testing.T) {
 
 func TestTranslateFrontmatter_AC_1_BlockTextBecomesOneLine(t *testing.T) {
 	for name, c := range map[string]struct{ in, want string }{
-		"literal":            {"description: |\n  Use this agent\n  for work (all of it).\nmode: primary\n", "description: Use this agent for work (all of it).\ncolor:"},
-		"folded":             {"description: >\n  One\n  two\n", "description: One two\ncolor:"},
-		"without line break": {"description: |-\n  One\n  two\n", "description: One two\ncolor:"},
-		"blank line inside":  {"description: |\n  One\n\n  two\n", "description: One two\ncolor:"},
+		"literal":            {"description: |\n  Use this agent\n  for work (all of it).\nmode: primary\n", "description: \"Use this agent for work (all of it).\"\ncolor:"},
+		"folded":             {"description: >\n  One\n  two\n", "description: \"One two\"\ncolor:"},
+		"without line break": {"description: |-\n  One\n  two\n", "description: \"One two\"\ncolor:"},
+		"blank line inside":  {"description: |\n  One\n\n  two\n", "description: \"One two\"\ncolor:"},
 		"text with a colon":  {"description: |\n  Use: one\n  tools: none\nmax_turns: 3\n", "description: \"Use: one tools: none\"\ncolor:"},
+		"a list sign first":  {"description: |\n  [a] one\n  two:\n", "description: \"[a] one two:\"\ncolor:"},
+		"other text after":   {"description: |\n  Use: one\neffort: >\n  high\n", "description: \"Use: one\"\ncolor:"},
+		"on one line":        {"description: One two\n", "description: One two\ncolor:"},
 		"nothing below":      {"description: |\nmode: primary\n", "name: x\ncolor:"},
 	} {
 		t.Run(name, func(t *testing.T) {
