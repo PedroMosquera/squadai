@@ -18,13 +18,21 @@ var namesFiles = map[string]bool{"skills": true, "commands": true, "agents": tru
 
 const copilot = domain.ComponentID("copilot")
 
-// LeaveOut moves items that would write outside their folder or read outside the
-// project to cfg.LeftOut, since a cloned repository can bring them.
+// LeaveOut moves items that cannot be used to cfg.LeftOut: those that would write
+// outside their folder or read outside the project, since a cloned repository can
+// bring them, and servers with nothing to start, which tools refuse.
 func LeaveOut(cfg *domain.MergedConfig, projectDir string) {
 	leaveOutNames(cfg, domain.ComponentSkills, "skill", cfg.Skills, func(domain.SkillDef) (on, file bool) { return true, true })
 	leaveOutNames(cfg, domain.ComponentCommands, "command", cfg.Commands, func(domain.CommandDef) (on, file bool) { return true, true })
 	leaveOutNames(cfg, domain.ComponentAgents, "agent", cfg.Agents, func(domain.AgentDef) (on, file bool) { return true, true })
 	leaveOutNames(cfg, domain.ComponentPlugins, "plugin", cfg.Plugins, func(p domain.PluginDef) (on, file bool) { return p.Enabled, p.InstallMethod == "skill_files" })
+
+	for _, name := range slices.Sorted(maps.Keys(cfg.MCP)) {
+		if def := cfg.MCP[name]; def.Enabled && shortServer(def) && cfg.Components[string(domain.ComponentMCP)].Enabled {
+			delete(cfg.MCP, name)
+			cfg.LeftOut = append(cfg.LeftOut, domain.LeftOutItem{Component: domain.ComponentMCP, Name: name, Why: fmt.Sprintf("MCP server %q has no command and no url", name)})
+		}
+	}
 
 	unreadable := func(component domain.ComponentID, name, label, field, file string) bool {
 		if component != copilot && !cfg.Components[string(component)].Enabled {

@@ -226,7 +226,7 @@ func Merge(user *domain.UserConfig, project *domain.ProjectConfig, policy *domai
 		for name, def := range policy.Required.MCP {
 			field := fmt.Sprintf("mcp.%s", name)
 			if _, isLocked := locked[field]; isLocked {
-				if _, exists := merged.MCP[name]; exists {
+				if mine, exists := merged.MCP[name]; exists && !(shortServer(def) && mine.Enabled == def.Enabled) {
 					merged.Violations = append(merged.Violations,
 						fmt.Sprintf("field %q locked by policy", field))
 				}
@@ -234,14 +234,14 @@ func Merge(user *domain.UserConfig, project *domain.ProjectConfig, policy *domai
 			if merged.MCP == nil {
 				merged.MCP = make(map[string]domain.MCPServerDef)
 			}
-			merged.MCP[name] = def
+			merged.MCP[name] = completeServer(def, merged.MCP[name])
 		}
 
 		// Apply required plugins, overriding project plugins for locked definitions.
 		for name, def := range policy.Required.Plugins {
 			field := fmt.Sprintf("plugins.%s", name)
 			if _, isLocked := locked[field]; isLocked {
-				if _, exists := merged.Plugins[name]; exists {
+				if mine, exists := merged.Plugins[name]; exists && !(shortPlugin(def) && mine.Enabled == def.Enabled) {
 					merged.Violations = append(merged.Violations,
 						fmt.Sprintf("field %q locked by policy", field))
 				}
@@ -249,7 +249,7 @@ func Merge(user *domain.UserConfig, project *domain.ProjectConfig, policy *domai
 			if merged.Plugins == nil {
 				merged.Plugins = make(map[string]domain.PluginDef)
 			}
-			merged.Plugins[name] = def
+			merged.Plugins[name] = completePlugin(def, merged.Plugins[name])
 		}
 
 		// Claude config locked-field handling. Currently only one knob is
@@ -285,6 +285,7 @@ func Merge(user *domain.UserConfig, project *domain.ProjectConfig, policy *domai
 		emitClaudeAvailableModels(merged, policy)
 	}
 
+	completeFromCatalog(merged)
 	merged.PersonalAdapters, merged.PersonalComponents = personalEntries(merged, project, policy)
 	usePlainLineEndings(merged)
 	return merged

@@ -309,7 +309,9 @@ func validateCommandDefs(commands map[string]domain.CommandDef) []string {
 // validateMCPDefs checks that MCP server definitions have required fields.
 func validateMCPDefs(mcpServers map[string]domain.MCPServerDef) []string {
 	var issues []string
+	catalog := domain.DefaultMCPServers()
 	for name, def := range mcpServers {
+		def = completeServer(def, catalog[name])
 		if def.Type == "" {
 			issues = append(issues, fmt.Sprintf("MCP server %q must have a type", name))
 		} else {
@@ -479,7 +481,9 @@ func validateTeamRoles(team map[string]domain.TeamRole) []string {
 // that no plugin's excludes_methodology matches the current methodology.
 func validatePluginDefs(plugins map[string]domain.PluginDef, methodology domain.Methodology) []string {
 	var issues []string
+	catalog := domain.DefaultPlugins()
 	for name, def := range plugins {
+		def = completePlugin(def, catalog[name])
 		if def.InstallMethod == "" {
 			issues = append(issues, fmt.Sprintf("plugin %q must have an install_method", name))
 		} else {

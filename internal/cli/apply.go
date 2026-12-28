@@ -754,7 +754,7 @@ func leftOutNote(cfg *domain.MergedConfig) string {
 	if len(cfg.LeftOut) == 0 {
 		return ""
 	}
-	note := "Note: some items of the setup are left out, what SquadAI wrote for them before stays:"
+	note := "Note: some items of the setup are left out. Files that SquadAI wrote for them before stay:"
 	for _, item := range cfg.LeftOut {
 		note += "\n  " + item.Why
 	}

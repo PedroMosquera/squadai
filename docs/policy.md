@@ -133,6 +133,10 @@ The following fields can be locked by policy:
 | `adapters.codex.enabled` | Whether Codex adapter is active |
 | `components.memory.enabled` | Whether memory component is installed |
 | `copilot.instructions_template` | Which copilot instructions template is used |
+| `mcp.<name>` | An MCP server |
+| `plugins.<name>` | A plugin |
+
+A required server without a `command` and a `url`, or a required plugin without an `install_method`, only says whether it is on. The rest comes from `.squadai/project.json`, or from SquadAI's catalog when the project does not have it. To fix the command too, write the whole server in the policy or limit it with `allowed.mcp_servers`. A server that is in neither place is left out, and `apply` and `verify` say so.
 
 ## How Locking Works
 
