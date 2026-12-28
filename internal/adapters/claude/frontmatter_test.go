@@ -432,3 +432,24 @@ func TestRoleColor_UnknownRole_ReturnsBlue(t *testing.T) {
 		t.Errorf("roleColor(unknown) = %q, want \"blue\"", got)
 	}
 }
+
+func TestTranslateFrontmatter_AC_1_BlockTextBecomesOneLine(t *testing.T) {
+	for name, c := range map[string]struct{ in, want string }{
+		"literal":            {"description: |\n  Use this agent\n  for work (all of it).\nmode: primary\n", "description: Use this agent for work (all of it).\ncolor:"},
+		"folded":             {"description: >\n  One\n  two\n", "description: One two\ncolor:"},
+		"without line break": {"description: |-\n  One\n  two\n", "description: One two\ncolor:"},
+		"blank line inside":  {"description: |\n  One\n\n  two\n", "description: One two\ncolor:"},
+		"text with a colon":  {"description: |\n  Use: one\n  tools: none\nmax_turns: 3\n", "description: \"Use: one tools: none\"\ncolor:"},
+		"nothing below":      {"description: |\nmode: primary\n", "name: x\ncolor:"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := TranslateFrontmatter("---\n"+c.in+"---\nBody.\n", "x", "project")
+			if err != nil || !strings.Contains(got, c.want) {
+				t.Errorf("err %v, want %q in:\n%s", err, c.want, got)
+			}
+			if name == "text with a colon" && !strings.Contains(got, "maxTurns: 3\n") {
+				t.Errorf("the field after the text is lost:\n%s", got)
+			}
+		})
+	}
+}

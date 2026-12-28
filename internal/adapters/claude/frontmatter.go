@@ -2,6 +2,8 @@ package claude
 
 import (
 	"fmt"
+	"regexp"
+
 	"strconv"
 	"strings"
 )
@@ -148,11 +150,14 @@ type parsedFrontmatter struct {
 	memoryPaths  []string          // items from a memory: list block (absent when scalar)
 }
 
+var blockTextStart = regexp.MustCompile(`^[|>][-+0-9]*$`)
+
 // parseFrontmatterFields parses the frontmatter YAML block into a structured result.
-// Handles three kinds of block fields:
+// Handles four kinds of block fields:
 //   - tools: (bool map)   → toolsEnabled / totalTools
 //   - skills: (list)      → skills
 //   - memory: (list)      → memoryPaths (only when the value is a list, not a scalar)
+//   - text after | or >   → one line in fields
 //
 // All other scalar fields are collected in fields. mode and permission are stripped.
 func parseFrontmatterFields(fm string) parsedFrontmatter {
@@ -165,9 +170,10 @@ func parseFrontmatterFields(fm string) parsedFrontmatter {
 		blockTools            // key: bool map
 		blockSkills           // - item list
 		blockMemory           // - item list
+		blockText             // indented text
 	)
 
-	inBlock := blockNone
+	inBlock, textKey := blockNone, ""
 	toolsMap := make(map[string]bool)
 
 	for _, line := range lines {
@@ -191,6 +197,8 @@ func parseFrontmatterFields(fm string) parsedFrontmatter {
 				p.skills = append(p.skills, strings.TrimPrefix(trimmed, "- "))
 			case blockMemory:
 				p.memoryPaths = append(p.memoryPaths, strings.TrimPrefix(trimmed, "- "))
+			case blockText:
+				p.fields[textKey] = strings.TrimSpace(p.fields[textKey] + " " + trimmed)
 			}
 			continue
 		}
@@ -214,9 +222,15 @@ func parseFrontmatterFields(fm string) parsedFrontmatter {
 			inBlock = blockMemory
 		case key == "mode" || key == "permission":
 			// Strip fields Claude does not support.
+		case blockTextStart.MatchString(val):
+			inBlock, textKey = blockText, key
 		default:
 			p.fields[key] = val
 		}
+	}
+
+	if text := p.fields[textKey]; strings.Contains(text, ": ") || strings.Contains(text, " #") {
+		p.fields[textKey] = strconv.Quote(text)
 	}
 
 	// Collect enabled tools.

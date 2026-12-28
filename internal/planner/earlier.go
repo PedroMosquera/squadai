@@ -70,6 +70,13 @@ var earlierPhrases = strings.NewReplacer(
 
 	"- Search project memory first (`/memory-search`, or ask `@librarian`) before\n  exploring the codebase.",
 	"- Search project memory first (`squadai memory search`) before exploring the\n  codebase.",
+
+	// Versions up to 0.11.2 lost the description of Claude Code's orchestrator, so
+	// the three that it has now count as none.
+	"\ndescription: Use this agent when coordinating features, bug fixes, or refactors that benefit from test-driven decomposition. Delegates to specialized sub-agents (Brainstormer, Planner, Implementer, Reviewer, Debugger).\n", "\ndescription: |\n",
+	"\ndescription: Use this agent when coordinating non-trivial features, architectural refactors, or any work that benefits from spec-driven decomposition. Delegates to specialized sub-agents (Explorer, Proposer, Spec Writer, Designer, Task Planner, Implementer, Verifier).\n", "\ndescription: |\n",
+	"\ndescription: Use this agent when coordinating features, bug fixes, or enhancements that benefit from structured delegation but don't require formal spec authoring. Delegates to Implementer, Reviewer, and Tester sub-agents.\n", "\ndescription: |\n",
+
 	"SPEC COMPLIANCE VERIFICATION..", "SPEC COMPLIANCE VERIFICATION.",
 	"- Do NOT fix code issues yourself; report them as findings\n",
 	"- Do NOT fix code or write tests: report them as findings for a permitted writer\n- Never use shell commands (heredoc, redirect) to write or create files\n",
