@@ -93,6 +93,25 @@ func roleModel(path, text string) string {
 	return ""
 }
 
+// ModelsTakenOut returns the roles for OpenCode and Pi that actions leave without the
+// model they name, by model. Call it after Plan and before the actions run.
+func (p *Planner) ModelsTakenOut(actions []domain.PlannedAction) map[string][]string {
+	taken := map[string][]string{}
+	for _, a := range actions {
+		if a.Component != domain.ComponentAgents || openCodeOrPi(a.TargetPath) == "" {
+			continue
+		}
+		before, after, err := p.RenderAction(a, p.whole.homeDir, p.whole.projectDir)
+		if err != nil || roleModel(a.TargetPath, string(after)) != "" {
+			continue
+		}
+		if model := roleModel(a.TargetPath, string(before)); model != "" {
+			taken[model] = append(taken[model], a.TargetPath)
+		}
+	}
+	return taken
+}
+
 // openCodeOrPi returns the tool that a role is for, or "" when it is another one.
 func openCodeOrPi(path string) domain.AgentID {
 	switch filepath.Base(filepath.Dir(filepath.Dir(path))) {

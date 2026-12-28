@@ -30,23 +30,19 @@ type wholeFiles struct {
 	// for OpenCode or Pi. It writes one only when the setup names it.
 	gives map[string]string
 	// differs lists the values that only the earlier setup has. tookEarlier says
-	// that they decided about a file, and tookModels that newerModels did.
-	differs                 []string
-	newerModels             bool // see modelsFromCatalog
-	tookEarlier, tookModels bool
+	// that they decided about a file.
+	differs     []string
+	tookEarlier bool
+	newerModels bool // see modelsFromCatalog
 }
 
 // EarlierValues returns the values that Plan took for the setup's own earlier
 // ones to tell SquadAI's roles from the user's, or nil when it needed none.
 func (p *Planner) EarlierValues() []string {
-	var values []string
-	if p.whole != nil && p.whole.tookEarlier {
-		values = slices.Clone(p.whole.differs)
+	if p.whole == nil || !p.whole.tookEarlier {
+		return nil
 	}
-	if p.whole != nil && p.whole.tookModels {
-		values = append(values, "a newer model than the version that wrote it had")
-	}
-	return values
+	return slices.Clone(p.whole.differs)
 }
 
 // WhyKeep returns why the file at path, which SquadAI writes as a whole, must
@@ -233,7 +229,6 @@ func (w *wholeFiles) recognizes(path string, data []byte, created bool) bool {
 		if w.gives[digest] != "" || !w.newerModels {
 			return false
 		}
-		w.tookModels = true
 	}
 	w.tookEarlier = w.tookEarlier || !w.own[digest]
 	return true
@@ -261,9 +256,7 @@ func (w *wholeFiles) texts(setup *domain.MergedConfig) map[string]bool {
 			w.render(setup, method, func(a domain.PlannedAction, text []byte, model string) {
 				digest := w.digest(a.TargetPath, text)
 				own[digest] = true
-				if !slices.Contains(newerDefaults, w.gives[digest]) {
-					w.gives[digest] = model
-				}
+				w.gives[digest] = model
 				if def, custom := setup.Skills[skills.CustomName(a)]; custom && a.Component == domain.ComponentSkills {
 					for _, earlier := range earlierSkills(def.Description, string(text)) {
 						own[w.digest(a.TargetPath, earlier)] = true

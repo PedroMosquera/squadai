@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -483,8 +485,8 @@ func TestApply_AC_2_TakesOutANewerModelThatTheSetupGave(t *testing.T) {
 			if strings.Contains(out, "keep ") {
 				t.Errorf("apply kept files that hold nothing of the user's:\n%s", out[strings.Index(out, "Apply complete"):])
 			}
-			if says := strings.Contains(out, "the roles show a newer model"); says != (name != "a profile") {
-				t.Errorf("apply says that it took the models for a setting: %v\n%s", says, out[strings.Index(out, "Apply complete"):])
+			if says := strings.Contains(out, "claude-fable-5-2: .opencode/agents/debugger.md, "); says != (name != "a profile") {
+				t.Errorf("apply says that it took the models out: %v\n%s", says, out[strings.Index(out, "Apply complete"):])
 			}
 			for role, model := range roleModels(t, project, ".opencode", ".pi") {
 				if (model != "") != (name == "a profile" && !strings.HasSuffix(role, "/orchestrator.md")) {
@@ -507,6 +509,92 @@ func TestApply_AC_2_TakesOutANewerModelThatTheSetupGave(t *testing.T) {
 	})
 }
 
+func TestApply_AC_2_SaysOnceWhichModelsItTakesOut(t *testing.T) {
+	const role, small = ".opencode/agents/implementer.md", "anthropic/claude-haiku-5-5"
+	for name, setUp := range map[string]func(t *testing.T, home, project string){
+		"nothing edited": func(*testing.T, string, string) {},
+		"nothing edited, with Windows line endings": func(*testing.T, string, string) {},
+		"set by hand to what a models.json names": func(t *testing.T, home, project string) {
+			giveModel(t, project, small, role)
+			writeUserFile(t, filepath.Join(home, ".squadai", "models.json"), `{"schema_version":1,"adapters":{"opencode":{"tiers":{"standard":"`+small+`"}}}}`)
+		},
+		"set by hand to the tier of the setup": func(t *testing.T, _, project string) {
+			giveModel(t, project, small, role)
+			editProject(t, project, func(cfg map[string]any) { object(cfg, "models", "overrides")["tdd.implementer"] = "cheap" })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			project := projectFrom(t, "0.10.0-tdd")
+			home := newMachineWithEveryTool(t)
+			t.Chdir(project)
+			setUp(t, home, project)
+			before := roleModels(t, project, ".opencode", ".pi")
+			if strings.HasSuffix(name, "Windows line endings") {
+				rewrite(t, project, func(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") }, ".opencode/agents/*.md", ".pi/agents/*.md")
+			}
+			var dry bytes.Buffer
+			if err := RunApply([]string{"--dry-run"}, &dry); err != nil {
+				t.Fatal(err)
+			}
+			first, second := applyOutput(t), applyOutput(t)
+			taken := map[string][]string{}
+			for file := range before {
+				if !modelLine.MatchString(readFile(t, filepath.Join(project, strings.Replace(file, "/", "/agents/", 1)))) {
+					taken[before[file]] = append(taken[before[file]], strings.Replace(file, "/", "/agents/", 1))
+				}
+			}
+			if taken[before[".opencode/implementer.md"]] == nil {
+				t.Fatal("precondition: the role loses its model")
+			}
+			var list strings.Builder
+			for _, model := range slices.Sorted(maps.Keys(taken)) {
+				slices.Sort(taken[model])
+				fmt.Fprintf(&list, "\n  %s: %s", model, strings.Join(taken[model], ", "))
+			}
+			backup, _, _ := strings.Cut(first[strings.Index(first, "Backup: ")+len("Backup: "):], "\n")
+			for name, out := range map[string]string{"dry run": dry.String(), "apply": first} {
+				if !strings.Contains(out, "of their own:"+list.String()+"\n  To give") || strings.Contains(out, "Backup "+backup+" has the files") != (name == "apply") {
+					t.Errorf("%s: want the files by model:%s\ngot:\n%s", name, &list, out[strings.LastIndex(out, "\n  skip"):])
+				}
+			}
+			if strings.Contains(second, "model of your session") {
+				t.Errorf("the next apply says it again:\n%s", second)
+			}
+		})
+	}
+}
+
+func TestApply_AC_2_TheNoteOnModelsIsAboutRolesOnly(t *testing.T) {
+	_, project := setUpTeam(t)
+	command := map[string]any{"description": "Ship it", "template": "Ship.", "model": "openai/gpt-6.2-sol"}
+	editProject(t, project, func(cfg map[string]any) { object(cfg, "commands")["ship"] = command })
+	applyOutput(t)
+	file := filepath.Join(project, ".opencode", "commands", "ship.md")
+	if !modelLine.MatchString(readFile(t, file)) {
+		t.Fatalf("precondition: the command names a model:\n%s", readFile(t, file))
+	}
+	delete(command, "model")
+	editProject(t, project, func(cfg map[string]any) { object(cfg, "commands")["ship"] = command })
+	if out := applyOutput(t); modelLine.MatchString(readFile(t, file)) || strings.Contains(out, "of your session") {
+		t.Errorf("the command:\n%s\napply says:\n%s", readFile(t, file), out[strings.Index(out, "Apply complete"):])
+	}
+}
+
+func TestApply_AC_2_WithJSONTheNoteOnModelsGoesToStderr(t *testing.T) {
+	project := projectFrom(t, "0.10.0-tdd")
+	newMachineWithEveryTool(t)
+	t.Chdir(project)
+	var out bytes.Buffer
+	said := captureStderr(t, func() {
+		if err := RunApply([]string{"--json"}, &out); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !json.Valid(out.Bytes()) || !strings.Contains(said, "claude-sonnet-5-5: .opencode/agents/brainstormer.md") {
+		t.Errorf("stderr:\n%s\nstdout is JSON: %v", said, json.Valid(out.Bytes()))
+	}
+}
+
 func TestApply_AC_2_DeletesARoleOfTheSetupWithANewerModel(t *testing.T) {
 	project := projectFrom(t, "0.10.0-tdd")
 	newMachineWithEveryTool(t)
@@ -520,8 +608,8 @@ func TestApply_AC_2_DeletesARoleOfTheSetupWithANewerModel(t *testing.T) {
 	readFile(t, helper)
 	forgetContents(t, project)
 	editProject(t, project, switchOff("adapters", "opencode"))
-	if out := applyOutput(t); strings.Contains(out, "keep ") {
-		t.Errorf("apply kept files that hold nothing of the user's:\n%s", out[strings.Index(out, "Apply complete"):])
+	if out := applyOutput(t); strings.Contains(out, "keep ") || strings.Contains(out, "of your session") {
+		t.Errorf("apply kept files that hold nothing of the user's, or says that a role it deletes changes its model:\n%s", out[strings.Index(out, "Apply complete"):])
 	}
 	if _, err := os.Stat(helper); !os.IsNotExist(err) {
 		t.Errorf("the role stays: %v", err)

@@ -415,6 +415,12 @@ Your order can still switch SquadAI's rules off, or the other way round:
 - With both `bash` and `shell` in the file, put your exceptions in the one that comes last. OpenCode 2 reads SquadAI's rules there after everything in the first one.
 - OpenCode reads your global `opencode.json` before the project's. If a `deny` for commands like `rm` or `sudo` is only in the global file, SquadAI's `ask` in the project file comes later and wins. Repeat the `deny` in the project file.
 
+**OpenCode ends a session with "Unexpected server error"**
+
+Roles made with 0.11.1 or earlier name a Claude model from Anthropic, and OpenCode 1 cannot start such a role without an Anthropic account. Update SquadAI and run `squadai apply`. The roles then use the model of your session, and `apply` lists each one with the model it had.
+
+If the output says that a role stays as you have it, the role still names its old model. This happens after 0.9.0 and 0.10.0 when you named a model of another provider in `project.json` or `models.json` before the update. If you changed nothing else in that file, delete it and run `squadai apply` again.
+
 **A permission rule of mine is gone after remove**
 
 `remove` takes out only the entries SquadAI added to `permissions` (`.claude/settings.json`), `permission` (`opencode.json`) and `files.readonlyInclude` (`.vscode/settings.json`), and keeps your own. A project applied with an older SquadAI release has no record of which entries SquadAI added (its `.squadai/managed.json` has no `managed_paths` for the file). For those projects, `remove` strips every entry that matches one of SquadAI's exactly, same rule and same value, and keeps the rest. A rule you wrote that is identical to one of SquadAI's is removed with it, and re-running apply first does not change that. Restore it from the backup `remove` reports:
