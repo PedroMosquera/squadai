@@ -7,7 +7,8 @@ import (
 )
 
 // Versions 0.9.0 and 0.10.0 recorded that they created a file, but not what
-// they wrote. Later versions record it, so nothing has to be added here for them.
+// they wrote. Later versions do, so an entry for them counts only when that record
+// is lost.
 
 // earlierPhrases turns what those versions wrote in a role into the words of
 // this version. Change the new side together with a template or a model.
@@ -25,6 +26,45 @@ var earlierPhrases = strings.NewReplacer(
 	"Use Claude Sonnet 4 for complex tasks and architecture decisions. Use GPT-4.1-mini for quick edits and simple fixes.",
 	"Use a mid-tier model for everyday work. Move up to the most capable model for architecture decisions and hard debugging, and down to the cheapest for quick edits.",
 
+	"search memory: `/memory-search <query>`.\nAfter significant work, capture decisions: `/memory-add <note>`.",
+	"search memory: `squadai memory search \"<query>\"`.\nAfter significant work, capture decisions: `squadai memory add \"<note>\"`.",
+	"**For deeper research:**\n"+
+		"The `@librarian` agent is available for multi-query investigation. Invoke it\n"+
+		"with a plain query: `@librarian what do we know about <topic>`.\n"+
+		"\n",
+	"",
+	"and incidents. Sub-agents should use it as follows:\n"+
+		"\n"+
+		"**Before any research, planning, or implementation task:**\n"+
+		"Delegate to @librarian to search memory for relevant prior decisions, ADRs,\n"+
+		"runbooks, or context. Pass findings as context to other agents.\n"+
+		"\n"+
+		"**After any non-trivial task:**\n"+
+		"Delegate to @librarian again with a summary of decisions made, asking it to\n"+
+		"propose new memory entries. @librarian writes drafts to `docs/memory/_inbox/`;\n"+
+		"the user runs `squadai memory promote` to accept them.\n"+
+		"\n"+
+		"**Available slash commands:**\n"+
+		"- `/memory-search <query>`: search and return ranked snippets\n"+
+		"- `/memory-add <note>`: add a new entry to the inbox\n"+
+		"- `/memory-reindex`: regenerate the index after manual edits\n"+
+		"- `/memory-promote`: promote inbox drafts to permanent topic folders",
+	"and incidents. Use it as follows:\n"+
+		"\n"+
+		"**Before any research, planning, or implementation task:**\n"+
+		"Run `squadai memory search \"<query>\"` for relevant prior decisions, ADRs,\n"+
+		"runbooks, or context. Pass findings as context to other agents.\n"+
+		"\n"+
+		"**After any non-trivial task:**\n"+
+		"Run `squadai memory add \"<note>\"` to capture decisions and learnings. Notes\n"+
+		"land in `docs/memory/_inbox/` as drafts; the user runs `squadai memory promote`\n"+
+		"to accept them.\n"+
+		"\n"+
+		"**After manual edits under `docs/memory/`:**\n"+
+		"Run `squadai memory reindex` to keep the search index current.",
+
+	"- Search project memory first (`/memory-search`, or ask `@librarian`) before\n  exploring the codebase.",
+	"- Search project memory first (`squadai memory search`) before exploring the\n  codebase.",
 	"SPEC COMPLIANCE VERIFICATION..", "SPEC COMPLIANCE VERIFICATION.",
 	"- Do NOT fix code issues yourself; report them as findings\n",
 	"- Do NOT fix code or write tests: report them as findings for a permitted writer\n- Never use shell commands (heredoc, redirect) to write or create files\n",
@@ -33,7 +73,7 @@ var earlierPhrases = strings.NewReplacer(
 )
 
 // earlierTexts holds the digests of the skills, commands and workflows that
-// versions up to 0.10.0 shipped with other words than 0.11.0.
+// versions up to 0.11.1 shipped with other words than this one.
 var earlierTexts = map[string]bool{
 	"8b0f90c4344f7447c2d861a509d21d80": true, // agents/squadai-manager
 	"583897f3ddde16a7f6938ba507d78e7c": true, // commands/memory-promote
@@ -53,6 +93,7 @@ var earlierTexts = map[string]bool{
 	"1056e9ad2ba9601299049186a6c9390c": true, // skills/squadai-init-playbook
 	"3d92909761046f79d2e44d2d77d97fca": true, // skills/squadai-init-playbook
 	"a640d46ce31c41df7307890b0b159542": true, // skills/squadai-init-playbook
+	"06635cd8ad4f4e84bd16eea833f6999d": true, // skills/squadai-init-playbook
 	"164604472177894f5618b93f08f244cb": true, // skills/testing
 	"9afbeecff1ed07dcb7f91f3def95765e": true, // skills/subagent-driven-development
 	"4c5009da27b95d87144c4baf097a998c": true, // skills/systematic-debugging

@@ -19,9 +19,9 @@ func TestUnifiedProtocol_PerAdapter(t *testing.T) {
 		agentID      domain.AgentID
 		wantContains []string
 	}{
-		{domain.AgentOpenCode, []string{"docs/memory/", "/memory-search", "@librarian", "Never skip memory-search"}},
-		{domain.AgentClaudeCode, []string{"docs/memory/", "/memory-search", "@librarian", "Never skip memory-search"}},
-		{domain.AgentID("unknown"), []string{"docs/memory/", "squadai memory search", "@librarian", "Never skip"}},
+		{domain.AgentOpenCode, []string{"docs/memory/", "squadai memory search", "Never skip"}},
+		{domain.AgentClaudeCode, []string{"docs/memory/", "/memory-search", "Never skip memory-search"}},
+		{domain.AgentID("unknown"), []string{"docs/memory/", "squadai memory search", "Never skip"}},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.agentID), func(t *testing.T) {
@@ -55,7 +55,7 @@ func TestContentForAgentID_Scopes(t *testing.T) {
 		{name: "default scope is full protocol", scope: "", mode: "", hasFull: true},
 		{name: "project scope is full protocol", scope: ScopeProject, mode: "", hasFull: true},
 		{name: "summary scope is stub", scope: ScopeSummary, mode: "", isStub: true},
-		{name: "full scope adds librarian workflow", scope: ScopeFull, mode: "", hasFull: true},
+		{name: "full scope adds the promote workflow", scope: ScopeFull, mode: "", hasFull: true},
 		{name: "summary mode overrides project scope", scope: ScopeProject, mode: "summary", isStub: true},
 		{name: "summary mode overrides full scope", scope: ScopeFull, mode: "summary", isStub: true},
 	}
@@ -70,7 +70,7 @@ func TestContentForAgentID_Scopes(t *testing.T) {
 				t.Errorf("expected full protocol, got:\n%s", content)
 			}
 			if tt.scope == ScopeFull && tt.mode == "" && !strings.Contains(content, "Full-scope workflow") {
-				t.Error("full scope should append the librarian/promote workflow paragraph")
+				t.Error("full scope should append the search/promote workflow paragraph")
 			}
 			if tt.scope == ScopeProject && !strings.Contains(content, "docs/memory/") && !tt.isStub {
 				t.Error("project scope should carry the unified protocol")

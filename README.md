@@ -273,9 +273,9 @@ The `squadai` entry is pre-checked in the wizard. Deselect it there, or pass `--
 
 ## Per-project refinement (`/squadai-init`)
 
-Agent files installed by `squadai apply` contain placeholder blocks. `/squadai-init` is a command you run inside your AI agent to fill those placeholders with project-specific context: the repo layout, which roles matter most, custom instructions per role.
+Agent files installed by `squadai apply` contain placeholder blocks. `/squadai-init` is a command you run in Claude Code to fill those placeholders with project-specific context: the repo layout, which roles matter most, custom instructions per role.
 
-Agents remind you when the refinement is stale (for example after a major refactor). To refresh it, run `/squadai-init` in your agent again.
+Agents remind you when the refinement is stale (for example after a major refactor). To refresh it, run `/squadai-init` again.
 
 ---
 
@@ -284,14 +284,14 @@ Agents remind you when the refinement is stale (for example after a major refact
 Agents lose context between sessions. New configs default to local project memory, with `docs/memory/` as the shared format agents read and write: indexed notes organized by topic.
 
 ```sh
-# From inside your agent
+# From inside Claude Code
 /memory-search authentication    # find prior decisions
 /memory-add "switched to JWT, see docs/adr/012.md"   # capture a decision
 /memory-promote                  # graduate inbox drafts to permanent storage
 ```
 
 ```sh
-# From the CLI (for scripting or CI)
+# From the CLI (every other agent uses these, and so do scripts and CI)
 squadai memory search authentication
 squadai memory add "switched to JWT"
 squadai memory status

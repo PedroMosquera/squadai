@@ -43,8 +43,8 @@ const (
 
 // memoryProtocolSubagentStub is the short memory-protocol block injected into
 // subagent files. Subagents only need the two daily-use commands; the full
-// protocol (librarian, promote, etc.) lives in the orchestrator.
-const memoryProtocolSubagentStub = "## Project Memory Protocol\n\nBefore starting work, search memory: `/memory-search <query>`.\nAfter significant work, capture decisions: `/memory-add <note>`."
+// protocol (promote, reindex, etc.) lives in the orchestrator.
+const memoryProtocolSubagentStub = "## Project Memory Protocol\n\nBefore starting work, search memory: `squadai memory search \"<query>\"`.\nAfter significant work, capture decisions: `squadai memory add \"<note>\"`."
 
 // Options controls optional behavior of the agents installer.
 type Options struct {

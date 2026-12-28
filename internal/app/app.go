@@ -458,6 +458,8 @@ func buildCommandRegistry() helpOutput {
 				Group:       groupDaily,
 				Description: "Show project configuration summary.",
 				Flags: []cmdFlag{
+					{Name: "--fix", Type: "bool", Description: "Run 'squadai apply' to fix the health issues found"},
+					{Name: "--daily", Type: "bool", Description: "Show the daily-driver dashboard summary"},
 					{Name: "--json", Type: "bool", Description: "Output status as JSON"},
 				},
 			},
@@ -508,7 +510,9 @@ func buildCommandRegistry() helpOutput {
 				Subcommands: []cmdEntry{
 					{Name: "add", Description: "Save a note to docs/memory/_inbox/."},
 					{Name: "search", Description: "Search indexed memory notes.", Flags: []cmdFlag{{Name: "--json", Type: "bool", Description: "Output results as JSON"}}},
-					{Name: "promote", Description: "Move an inbox note to categorized memory with frontmatter."},
+					{Name: "promote", Description: "Move an inbox note to categorized memory with frontmatter.", Flags: []cmdFlag{
+						{Name: "--category", Type: "string", Description: "Topic folder to move the note to (asks when left out)"},
+					}},
 					{Name: "reindex", Description: "Rebuild the search index from docs/memory/."},
 					{Name: "gc", Description: "Archive stale unreferenced notes.", Flags: []cmdFlag{
 						{Name: "--older-than", Type: "duration", Description: "Age threshold (default 180d)"},

@@ -34,8 +34,8 @@ func TestTemplateForAdapter_OpenCode(t *testing.T) {
 	if !strings.Contains(content, "docs/memory/") {
 		t.Error("OpenCode template should reference the docs/memory store")
 	}
-	if !strings.Contains(content, "/memory-search") {
-		t.Error("OpenCode template should reference /memory-search")
+	if !strings.Contains(content, "squadai memory search") {
+		t.Error("OpenCode template should mention the squadai memory CLI")
 	}
 }
 

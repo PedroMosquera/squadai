@@ -142,10 +142,6 @@ Pass any findings as context before implementing or planning.
 Use `/memory-add <note>` to capture decisions, key learnings, or incidents
 while they are fresh. Notes land in `docs/memory/_inbox/` as drafts.
 
-**For deeper research:**
-The `@librarian` agent is available for multi-query investigation. Invoke it
-with a plain query: `@librarian what do we know about <topic>`.
-
 **Periodically:**
 Use `/memory-promote` to graduate inbox drafts into permanent topic folders.
 The `docs/memory/_inbox/` folder holds unprocessed notes. Keep it tidy.
