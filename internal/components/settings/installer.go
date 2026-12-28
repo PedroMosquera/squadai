@@ -318,8 +318,8 @@ func (i *Installer) merge(agent domain.AgentID, projectDir, path string, policy 
 	return m, problem
 }
 
-// keepWhatWouldLose makes it a conflict when a rule that only the user has would
-// lose to a weaker one in another section, which no place in the file can prevent.
+// keepWhatWouldLose makes it a conflict when a rule that only the user has would lose
+// to a weaker one in another section or in a role, which no place in the file can prevent.
 func (m *merge) keepWhatWouldLose(agent domain.AgentID, projectDir, path string, policy domain.ApplyPolicy) error {
 	was, err := fileutil.ReadFileKeyOrder(projectDir, path)
 	if err != nil {
@@ -329,24 +329,51 @@ func (m *merge) keepWhatWouldLose(agent domain.AgentID, projectDir, path string,
 	if err != nil {
 		return err
 	}
-	for _, set := range managed.RuleSets(m.existing) {
+	overlay, err := managed.OwnPaths(projectDir, path, "permission", m.existing["permission"])
+	if err != nil {
+		return err
+	}
+	for _, set := range managed.RuleSets(m.doc) {
 		key := set[0]
 		if m.parts.Conflicts[key] != nil || policy.AllowOverride(path, key) {
 			continue
 		}
-		before, next := was, order
-		for _, name := range set {
-			before, next = before.Child(name), next.Child(name)
-		}
-		if permissions.Lifts(valueAt(m.existing, set), before, valueAt(m.doc, set), next, m.onRecord(set)) {
+		if permissions.Lifts(m.read(m.existing, was, set, overlay), m.read(m.doc, order, set, overlay)) {
 			m.parts.Refuse(key, m.doc[key])
-			m.doc[key] = m.existing[key]
+			if m.doc[key] = m.existing[key]; m.existing[key] == nil {
+				delete(m.doc, key)
+			}
 			if key == "permission" {
 				m.rules = nil
+			}
+			if order, err = m.order(agent, projectDir, path, m.doc); err != nil {
+				return err
 			}
 		}
 	}
 	return nil
+}
+
+// read returns the rules of doc that count where those at path set do: for a role the ones
+// for all roles come first. overlay are those that another component wrote for all.
+func (m merge) read(doc map[string]any, order *fileutil.KeyOrder, set []string, overlay [][]string) (sets []permissions.RuleSet) {
+	places := [][]string{nil}
+	if role := set[:len(set)-1]; len(role) > 0 {
+		places = append(places, role)
+	}
+	for _, place := range places {
+		at := order
+		for _, name := range place {
+			at = at.Child(name)
+		}
+		tools, rules := append(slices.Clone(place), "tools"), append(slices.Clone(place), "permission")
+		sets = append(sets, permissions.RuleSet{
+			Tools: valueAt(doc, tools), Rules: valueAt(doc, rules), Order: at,
+			OwnTools: m.onRecord(tools), OwnRules: m.onRecord(rules),
+		})
+	}
+	sets[0].OwnRules = append(sets[0].OwnRules, treeOf(overlay))
+	return sets
 }
 
 // onRecord returns what the record says about the rule set at path set: what the
@@ -395,7 +422,8 @@ func (m merge) order(agent domain.AgentID, projectDir, path string, doc map[stri
 				}
 				from.Remove(path[len(path)-1])
 				placed := moved.Clone()
-				if placeRules(placed, rules, own, shared, overlay); !permissions.Lifts(rules, stays, rules, placed, record) {
+				placeRules(placed, rules, own, shared, overlay)
+				if !permissions.Lifts(oneSet(rules, stays, record), oneSet(rules, placed, record)) {
 					*at = *moved
 				}
 			}
@@ -403,6 +431,12 @@ func (m merge) order(agent domain.AgentID, projectDir, path string, doc map[stri
 		}
 	}
 	return order, nil
+}
+
+func oneSet(rules any, order *fileutil.KeyOrder, own []any) []permissions.RuleSet {
+	in := &fileutil.KeyOrder{}
+	*in.Child("permission") = *order
+	return []permissions.RuleSet{{Rules: rules, Order: in, OwnRules: own}}
 }
 
 // movesRules reports whether a rule that the file at path has gets another place.

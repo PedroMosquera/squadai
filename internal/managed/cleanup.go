@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -306,6 +307,9 @@ func ForgetKeys(projectRoot, path string, keys ...string) error {
 		delete(entry.ManagedEntries, k)
 		delete(entry.EntryFields, k)
 		delete(entry.ManagedPaths, k)
+		if reflect.DeepEqual(entry.Settings[k], settingsRecord{}) {
+			delete(entry.Settings, k)
+		}
 	}
 	if len(entry.ManagedKeys)+len(entry.Settings) == 0 {
 		delete(doc.ManagedFiles, rel)

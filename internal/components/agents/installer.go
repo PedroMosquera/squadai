@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -63,6 +64,7 @@ type Installer struct {
 	adapters   map[domain.AgentID]domain.Adapter // adapters registered during Plan, used in Apply
 	opts       Options
 	catalog    *modelcatalog.Catalog // lazily loaded model catalog for role→model resolution
+	earlier    bool                  // see RenderEarlier
 }
 
 // modelCatalog returns the model catalog for role→model resolution, loading
@@ -756,6 +758,14 @@ func (i *Installer) RenderContent(action domain.PlannedAction) (string, error) {
 	}
 }
 
+// RenderEarlier renders a role for OpenCode as versions up to 0.11.0 wrote it, with tools
+// switched on in its front matter.
+func (i *Installer) RenderEarlier(action domain.PlannedAction) (string, error) {
+	earlier := *i
+	earlier.earlier = true
+	return earlier.RenderContent(action)
+}
+
 // renderNativeAgentContent computes the content for a native agent file.
 func (i *Installer) renderNativeAgentContent(action domain.PlannedAction) (string, error) {
 	if i.config == nil {
@@ -1139,12 +1149,26 @@ func sortedTeamRoles(m map[string]domain.TeamRole) []string {
 // maybeTranslateContent translates the rendered agent content to the adapter-native
 // frontmatter format. For Claude Code, this converts OpenCode-style YAML frontmatter
 // to Claude's native format (name, color, model, memory fields; stripped mode field).
-// For all other adapters the content is returned unchanged.
 func (i *Installer) maybeTranslateContent(agentID domain.AgentID, roleName, content string) (string, error) {
-	if agentID != domain.AgentClaudeCode {
-		return content, nil
+	switch {
+	case agentID == domain.AgentClaudeCode:
+		return claude.TranslateFrontmatter(content, roleName, "project")
+	case agentID == domain.AgentOpenCode && !i.earlier:
+		return withoutToolsOn(content), nil
 	}
-	return claude.TranslateFrontmatter(content, roleName, "project")
+	return content, nil
+}
+
+var (
+	toolOn  = regexp.MustCompile(`(?m)^  \w+: true\n`)
+	noTools = regexp.MustCompile(`(?m)^tools:\n([^ ])`)
+)
+
+// withoutToolsOn returns a role of SquadAI's without the tools that its front matter
+// switches on. OpenCode has them on anyway, and would put this over a deny of the user.
+func withoutToolsOn(role string) string {
+	front := frontMatter(role)
+	return noTools.ReplaceAllString(toolOn.ReplaceAllString(front, ""), "$1") + role[len(front):]
 }
 
 func containsStr(slice []string, s string) bool {
