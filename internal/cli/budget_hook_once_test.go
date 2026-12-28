@@ -93,6 +93,29 @@ func TestBudgetHook_AC_5_EachBudgetHasItsOwnWarning(t *testing.T) {
 	}
 }
 
+func TestBudgetHook_AC_5_EqualLimitsStillHaveTwoWarnings(t *testing.T) {
+	seedHookProject(t, map[string]any{"daily_token_budget": 1000}, 0)
+	for _, kind := range []string{"session", "daily"} {
+		if !firstWarning("claude", budgetHookInput{SessionID: "s1"}, budgetFinding{Kind: kind, Limit: 1000}, time.Now()) {
+			t.Errorf("no warning for the %s budget", kind)
+		}
+	}
+}
+
+func TestBudgetHook_AC_5_ASessionIDCannotLeaveTheFolderOfTheMarkers(t *testing.T) {
+	payload := with(t, seedHookProject(t, map[string]any{"daily_token_budget": 1000, "enforcement": "warn"}, 1500), "session_id", "../../../other")
+	if got := says(t, "claude", payload, "Stop", "Stop"); got[0] == "" || got[1] != "" {
+		t.Errorf("answers = %q, want one warning", got)
+	}
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(cache, "squadai")); err != nil || len(entries) != 1 || entries[0].Name() != "budget-hook" {
+		t.Errorf("the cache folder has %v (%v), want only budget-hook", entries, err)
+	}
+}
+
 func TestBudgetHook_AC_5_AHigherLimitHasItsOwnWarning(t *testing.T) {
 	payload := seedHookProject(t, map[string]any{"daily_token_budget": 1000, "enforcement": "warn"}, 1500)
 	first := says(t, "claude", payload, "UserPromptSubmit")

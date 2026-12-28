@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/PedroMosquera/squadai/internal/assets"
 	"github.com/PedroMosquera/squadai/internal/cli"
 	"github.com/PedroMosquera/squadai/internal/components/agents"
 )
@@ -94,6 +95,18 @@ func TestInstalledTexts_AC_7_SendNobodyToARoleThatTheToolDoesNotGet(t *testing.T
 	}
 }
 
+func TestMemoryTexts_AC_7_NameNoRole(t *testing.T) {
+	files, err := fs.Glob(assets.FS, "memory/*.md")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("precondition: there are texts, got %v (%v)", files, err)
+	}
+	for _, file := range files {
+		if m := roleMention.FindStringSubmatch(assets.MustRead(file)); m != nil {
+			t.Errorf("%s names @%s, and not every tool that reads it has that role", file, m[1])
+		}
+	}
+}
+
 var refinementTarget = regexp.MustCompile("(?m)^\\| `[^|]*\\| (?:native|solo) \\|(.*)\\|$")
 
 func TestInstalledTexts_AC_7_ThePlaybookNamesFilesWithARefinementBlock(t *testing.T) {
@@ -156,6 +169,8 @@ func TestInstalledTexts_AC_7_NameOnlySlashCommandsThatTheToolGets(t *testing.T) 
 
 var commandMention = regexp.MustCompile("(?m)(?:`|^\\s*|\\$ )squadai ([a-z][a-z-]*)((?: +[^`\\n]*)?)")
 
+var plainWord = regexp.MustCompile("^[a-z][a-z-]*$")
+
 func TestInstalledTexts_AC_7_NameOnlyCommandsAndFlagsThatExist(t *testing.T) {
 	commands := map[string]cmdEntry{}
 	for _, c := range buildCommandRegistry().Commands {
@@ -172,7 +187,12 @@ func TestInstalledTexts_AC_7_NameOnlyCommandsAndFlagsThatExist(t *testing.T) {
 						t.Errorf("%s names the command %q, which does not exist: %s", path, m[1], strings.TrimSpace(m[0]))
 						continue
 					}
-					for _, word := range strings.Fields(m[2]) {
+					words := strings.Fields(strings.Trim(m[2], "`.,)"))
+					if len(command.Subcommands) > 0 && len(words) > 0 && plainWord.MatchString(words[0]) &&
+						!slices.ContainsFunc(command.Subcommands, func(s cmdEntry) bool { return s.Name == words[0] }) {
+						t.Errorf("%s names %q of %q, which does not exist", path, words[0], m[1])
+					}
+					for _, word := range words {
 						flag, _, _ := strings.Cut(strings.Trim(word, "`.,)"), "=")
 						if strings.HasPrefix(flag, "--") && !hasFlag(command, flag) {
 							t.Errorf("%s names %s of %q, which does not exist", path, flag, m[1])

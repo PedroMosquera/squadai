@@ -43,8 +43,8 @@ func MentionsOwned(data []byte) bool {
 
 // BudgetHooks returns the Claude Code hook entries that enforce usage inside
 // the session, or nil when enforcement is unset or off or no token budget is
-// set. block and ask guard every tool call; warn reports once per prompt and
-// at the end of each turn, because a warning on every tool call is noise.
+// set. block and ask guard every tool call. warn has entries for prompts and the
+// end of a turn only, because it has nothing to refuse.
 func BudgetHooks(usage domain.UsageConfig) domain.HooksConfig {
 	if usage.DailyTokenBudget <= 0 && usage.SessionTokenBudget <= 0 {
 		return nil
