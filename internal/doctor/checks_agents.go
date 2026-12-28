@@ -62,6 +62,7 @@ func (d *Doctor) runAgents(ctx context.Context) []CheckResult {
 		results = append(results, pass(catAgents, agentID, msg, binPath))
 
 		// Per-agent feature checks.
+		results = append(results, d.checkCodexConfig(adapter)...)
 		if adapter.ID() == domain.AgentClaudeCode {
 			results = append(results, d.checkAgentTeams())
 			results = append(results, d.checkHooks()...)

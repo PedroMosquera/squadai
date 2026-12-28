@@ -89,7 +89,11 @@ func (p Plan) fill(projectDir string, servers map[string]string) (Plan, error) {
 	p.Unknown = map[string][]string{}
 	wrote := p.wrote(servers)
 	want := p.resolve(servers, wrote)
-	p.Clashes = p.clashes(want)
+	wanted := map[string]map[string]any{}
+	for name, table := range want {
+		wanted[name] = serverIn(table)
+	}
+	p.Clashes = p.clashes(wanted)
 	maps.DeleteFunc(want, func(name, _ string) bool { return p.Clashes[name] != "" })
 
 	leftovers := map[string]string{}

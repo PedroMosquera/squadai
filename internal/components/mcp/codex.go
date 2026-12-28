@@ -45,7 +45,7 @@ func (i *Installer) tomlPlan(agent domain.AgentID, path string) (codexconfig.Pla
 		notes = append(notes, fmt.Sprintf("Codex keeps your own %s server from %s, so SquadAI left its own out.", name, path))
 	}
 	for _, name := range slices.Sorted(maps.Keys(p.Clashes)) {
-		notes = append(notes, fmt.Sprintf("%s SquadAI left its own out, for all projects. To have it, give the one there another name and run 'squadai apply' again.", clashText(name, p.Clashes[name])))
+		notes = append(notes, fmt.Sprintf("%s. SquadAI left its own out, for all projects. To have it, give the one there another name and run 'squadai apply' again.", codexconfig.Clash(name, p.Clashes[name])))
 	}
 	for _, name := range slices.Sorted(maps.Keys(p.Replaced)) {
 		notes = append(notes, fmt.Sprintf("Codex has one %s server for all projects: SquadAI's own one replaces the one that %s set up. Settings that you add to it in %s stay.", name, p.Replaced[name], path))
@@ -76,10 +76,6 @@ func (i *Installer) tomlPlan(agent domain.AgentID, path string) (codexconfig.Pla
 		notes = append(notes, leftOutNote(name, path, p.Dropped[name]))
 	}
 	return p, notes, err
-}
-
-func clashText(name, file string) string {
-	return fmt.Sprintf("Codex does not start in a project with two %s servers of a different kind, one with a command and one with a URL, and %s has the other one.", name, file)
 }
 
 func (i *Installer) planTOMLConfigFile(adapter domain.Adapter, targetPath string) ([]domain.PlannedAction, error) {
@@ -161,7 +157,7 @@ func (i *Installer) verifyTOMLConfigFile(adapter domain.Adapter, targetPath stri
 	case !p.Current():
 		current.Message = "MCP server block does not match expected state: " + targetPath
 		for _, name := range slices.Sorted(maps.Keys(p.Clashes)) {
-			current.Message += ". " + clashText(name, p.Clashes[name])
+			current.Message += ". " + codexconfig.Clash(name, p.Clashes[name])
 		}
 	}
 	if current.Message != "" {
