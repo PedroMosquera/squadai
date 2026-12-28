@@ -149,7 +149,8 @@ type removeResult struct {
 	Deleted  []string `json:"deleted"`
 	Stripped []string `json:"stripped"`
 	// Kept files hold something from SquadAI, but the user changed them, SquadAI
-	// cannot tell its part from the user's, or a link leads out of the project.
+	// cannot tell its part from the user's, or a link leads out of the project. The
+	// links that the user put into .squadai are here too.
 	Kept []string `json:"kept"`
 	// Instructions are the files whose project instructions go too.
 	Instructions []string `json:"instructions"`
@@ -296,14 +297,15 @@ func RunRemove(args []string, stdout io.Writer) error {
 	result, stay := summarize(removals)
 
 	backupDir := backup.ResolveBackupDir(mergedCfg.Paths.BackupDir, homeDir)
-	setup, setupStays, err := setupToRemove(homeDir, projectDir, backupDir)
+	setup, links, setupStays, err := setupToRemove(homeDir, projectDir, backupDir)
 	if err != nil {
 		return err
 	}
 	if len(setup) > 0 && slices.ContainsFunc(removals, func(r removal) bool { return r.link != "" }) {
-		setup, setupStays = nil, []string{filepath.Join(projectDir, ".squadai") + " (it says what is left: replace the link, then run 'squadai remove --force' again)"}
+		setup, links, setupStays = nil, nil, []string{filepath.Join(projectDir, ".squadai") + " (it says what is left: replace the link, then run 'squadai remove --force' again)"}
 	}
 	stay = append(stay, setupStays...)
+	result.Kept = append(result.Kept, links...)
 	if dryRun {
 		result.DryRun = true
 		deleted := slices.Clone(result.Deleted)
@@ -363,12 +365,12 @@ func RunRemove(args []string, stdout io.Writer) error {
 
 	for _, path := range setup {
 		if err := os.RemoveAll(path); err != nil {
-			return fmt.Errorf("remove the setup: %w", err)
+			return fmt.Errorf("remove the setup: %w (to undo what is done already, run: squadai restore %s)", err, backupID)
 		}
 	}
-	if len(setupStays) == 0 {
+	if dir := filepath.Join(projectDir, ".squadai"); !isLink(dir) {
 		// Fails when something is left in it, which is what we want.
-		_ = os.Remove(filepath.Join(projectDir, ".squadai"))
+		_ = os.Remove(dir)
 	}
 	result.Deleted = slices.Concat(result.Deleted, setup, removedDirs)
 	stay = append(stay, removeGitHooks(projectDir, false, &result)...)
@@ -425,36 +427,90 @@ var setupOfProject = []string{
 }
 
 // setupToRemove returns what remove deletes of .squadai: all of it, unless it
-// holds the backups or the user's own files. stays says what it cannot touch.
-func setupToRemove(homeDir, projectDir, backupDir string) (paths, stays []string, err error) {
+// holds the backups or the user's own files. links are the user's and stay, and
+// stays says why something stays.
+func setupToRemove(homeDir, projectDir, backupDir string) (paths, links, stays []string, err error) {
 	dir := filepath.Join(projectDir, ".squadai")
 	if _, err := os.Lstat(dir); os.IsNotExist(err) {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	project, err := os.Stat(projectDir)
 	if err != nil {
-		return nil, nil, fmt.Errorf("read the project folder: %w", err)
+		return nil, nil, nil, fmt.Errorf("read the project folder: %w", err)
 	}
 	home, err := os.Stat(homeDir)
 	atHome := err == nil && os.SameFile(project, home)
-	switch {
-	case isLink(dir):
-		return nil, []string{dir + " (it is a link of yours, delete it and what it leads to if you do not need them)"}, nil
-	case !atHome && !insideDir(realPath(dir), realPath(backupDir)):
-		return []string{dir}, nil, nil
+	if isLink(dir) {
+		return nil, nil, []string{dir + " (it is a link of yours, delete it and what it leads to if you do not need them)"}, nil
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, nil, fmt.Errorf("list .squadai directory: %w", err)
+		return nil, nil, nil, fmt.Errorf("list .squadai directory: %w", err)
 	}
+	whole := !atHome
 	for _, entry := range entries {
-		path := filepath.Join(dir, entry.Name())
-		if atHome && !slices.Contains(setupOfProject, entry.Name()) || insideDir(realPath(path), realPath(backupDir)) {
+		path, ours := filepath.Join(dir, entry.Name()), slices.Contains(setupOfProject, entry.Name())
+		if atHome && !ours || insideDir(realPath(path), realPath(backupDir)) {
+			whole = false
 			continue
 		}
-		paths = append(paths, path)
+		if ours && isLink(path) {
+			target, err := os.Readlink(path)
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("list .squadai directory: %w", err)
+			}
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(dir, target)
+			}
+			paths = append(paths, path)
+			if _, err := os.Stat(path); err == nil {
+				stays = append(stays, fmt.Sprintf("%s (the link %s led to it)", target, path))
+			}
+			continue
+		}
+		deleted, inside, err := withoutLinks(path)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("list .squadai directory: %w", err)
+		}
+		paths, links = append(paths, deleted...), append(links, inside...)
 	}
-	return paths, nil, nil
+	for _, link := range links {
+		stays = append(stays, link+" (it is a link of yours)")
+	}
+	if whole && len(links) == 0 {
+		paths = []string{dir}
+	}
+	return paths, links, stays, nil
+}
+
+// withoutLinks returns what to delete of path so that the links in it stay, with the
+// folders they are in.
+func withoutLinks(path string) (deleted, links []string, err error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	switch {
+	case info.Mode()&os.ModeSymlink != 0:
+		return nil, []string{path}, nil
+	case !info.IsDir():
+		return []string{path}, nil, nil
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, entry := range entries {
+		below, kept, err := withoutLinks(filepath.Join(path, entry.Name()))
+		if err != nil {
+			return nil, nil, err
+		}
+		deleted, links = append(deleted, below...), append(links, kept...)
+	}
+	if len(links) == 0 {
+		return []string{path}, nil, nil
+	}
+	return deleted, links, nil
 }
 
 // realPath follows the links in the part of path that exists.
@@ -860,7 +916,7 @@ func removeEmptyManagedDirs(projectDir string, deletedPaths []string) []string {
 	return removed
 }
 
-// settingsFiles lists the regular files under dir, or none when dir is missing.
+// settingsFiles lists the files and links under dir, or none when dir is missing.
 func settingsFiles(dir string) ([]string, error) {
 	var files []string
 	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
@@ -870,7 +926,7 @@ func settingsFiles(dir string) ([]string, error) {
 			}
 			return err
 		}
-		if entry.Type().IsRegular() {
+		if entry.Type().IsRegular() || entry.Type()&fs.ModeSymlink != 0 {
 			files = append(files, path)
 		}
 		return nil
