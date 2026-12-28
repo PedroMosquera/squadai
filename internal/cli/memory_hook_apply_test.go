@@ -87,7 +87,7 @@ func TestRunApply_CaptureOnStopInstallsBesideBudgetAndUserStopHooksAndScansClean
 	runApplyOK(t)
 
 	cmds := stopHookCommands(t, project)
-	for _, want := range []string{"./notify.sh", "squadai budget-hook --event Stop", "squadai memory-hook --event Stop"} {
+	for _, want := range []string{"./notify.sh", "squadai budget-hook --event Stop; exit 0", "squadai memory-hook --event Stop; exit 0"} {
 		found := false
 		for _, c := range cmds {
 			found = found || c == want
@@ -133,7 +133,7 @@ func TestRunApply_CaptureOnStopOffInstallsNothingAndRemovesEarlierInstall(t *tes
 	if hasMemoryHook(cmds) {
 		t.Errorf("turning capture_on_stop off left the memory hook: %q", cmds)
 	}
-	if len(cmds) != 1 || cmds[0] != "squadai budget-hook --event Stop" {
+	if len(cmds) != 1 || cmds[0] != "squadai budget-hook --event Stop; exit 0" {
 		t.Errorf("Stop hooks %q, want the default budget hook kept", cmds)
 	}
 }
