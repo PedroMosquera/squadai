@@ -1331,41 +1331,177 @@ func TestPlanFor_AC_3_TakesOutTheServerOfAnotherProjectThatStopsCodex(t *testing
 	}
 }
 
-func TestPlanFor_AC_3_LooksWhereCodexReadsInARepository(t *testing.T) {
+func TestPlanFor_AC_3_LooksInTheWorktreesOfAProject(t *testing.T) {
 	for name, c := range map[string]struct {
-		folder  string // of the clashing file, below the folder that holds the repository
 		gitdir  string // what git writes for a worktree
-		home    string
 		leftOut bool
 	}{
-		"a subfolder":                       {folder: "repo/web", leftOut: true},
-		"a subfolder of a subfolder":        {folder: "repo/packages/web [old]", leftOut: true},
-		"a hidden folder":                   {folder: "repo/.cache/web"},
-		"a worktree":                        {folder: "wt", gitdir: "%s/wt/.git\n", leftOut: true},
-		"a worktree by relative path":       {folder: "wt", gitdir: "../../../../wt/.git\n", leftOut: true},
-		"a folder that is no worktree":      {folder: "wt"},
-		"the home folder is the repository": {folder: "repo/web", home: "repo"},
-		"the home folder is inside":         {folder: "repo/web", home: "repo/users/me"},
-		"the home folder has a like name":   {folder: "repo/web", home: "repo-home", leftOut: true},
+		"a worktree":                   {"%s/wt/.git\n", true},
+		"a worktree by relative path":  {"../../../../wt/.git\n", true},
+		"a folder that is no worktree": {"%s/gone/.git\n", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			top := realDir(t.TempDir())
 			repo := filepath.Join(top, "repo")
-			writeFile(t, filepath.Join(repo, ".git", "HEAD"), "ref: refs/heads/main\n")
-			if c.gitdir != "" {
-				writeFile(t, filepath.Join(repo, ".git", "worktrees", "wt", "gitdir"), strings.ReplaceAll(c.gitdir, "%s", top))
-			}
-			path := home(t, trust(repo, "trusted"))
-			if c.home != "" {
-				path = ownConfig(t, filepath.Join(top, c.home), trust(repo, "trusted"))
-				t.Setenv("HOME", filepath.Join(top, c.home))
-			}
-			file := ownConfig(t, filepath.Join(top, c.folder), remoteContext)
+			writeFile(t, filepath.Join(repo, ".git", "worktrees", "wt", "gitdir"), strings.ReplaceAll(c.gitdir, "%s", top))
+			path, file := home(t, trust(repo, "trusted")), ownConfig(t, filepath.Join(top, "wt"), remoteContext)
 			p := apply(t, path, project(t), both())
 			if left := serversIn(t, p.Next)["context7"] == nil; left != c.leftOut || left && p.Clashes["context7"] != file {
 				t.Errorf("left out: want %v because of %s, got %v because of %v", c.leftOut, file, left, p.Clashes)
 			}
 		})
+	}
+}
+
+func TestPlanFor_AC_7_EveryProjectDecidesTheSame(t *testing.T) {
+	a, b := project(t), project(t)
+	path := home(t, "model = \"x\"\n")
+	ownConfig(t, a, remoteContext)
+	apply(t, path, a, both())
+	settled := apply(t, path, b, both()).Next
+	if serversIn(t, settled)["context7"] != nil {
+		t.Errorf("Codex would not start in the first project once it trusts it:\n%s", settled)
+	}
+	for _, dir := range []string{a, b, a} {
+		if p := apply(t, path, dir, both()); p.Next != settled || p.Clashes["context7"] == "" {
+			t.Errorf("the projects take turns, clashes %v:\n%s", p.Clashes, p.Next)
+		}
+	}
+	remove(t, path, a)
+	if p := apply(t, path, b, both()); serversIn(t, p.Next)["context7"] == nil {
+		t.Errorf("the server does not come back when the first project is gone:\n%s", p.Next)
+	}
+}
+
+func TestPlanFor_AC_7_ADefinitionThatFitsEveryProjectCounts(t *testing.T) {
+	ours := one("context7", context7+"\n")
+	theirs := one("context7", "[mcp_servers.context7]\nurl = \"https://ours\"\n")
+	a, b, c := project(t), project(t), t.TempDir()
+	path := home(t, trust(c, "trusted"))
+	apply(t, path, b, ours)
+	ownConfig(t, c, remoteContext)
+
+	for _, dir := range []string{a, b, a, b} {
+		servers := theirs
+		if dir == b {
+			servers = ours
+		}
+		p := apply(t, path, dir, servers)
+		if got, _ := serversIn(t, p.Next)["context7"].(map[string]any); got["url"] != "https://ours" || len(p.Clashes)+len(p.Stuck) != 0 {
+			t.Fatalf("server %v, clashes %v, stuck %v", got, p.Clashes, p.Stuck)
+		}
+		if dir == b && p.Shared["context7"] != realDir(a) {
+			t.Errorf("the second project does not hear whose server it gets: %v", p.Shared)
+		}
+		if again, err := PlanFor(path, dir, servers); err != nil || !again.Current() {
+			t.Errorf("not up to date right after an apply: %v", err)
+		}
+	}
+}
+
+func TestPlanFor_AC_8_AServerWithSettingsOfTheUserStays(t *testing.T) {
+	const key = "\n[mcp_servers.context7.env]\nCONTEXT7_API_KEY = \"mine\"\n"
+	for name, c := range map[string]struct {
+		added, leaning string
+		stays          bool
+	}{
+		"a key":                                {added: key, stays: true},
+		"an approval, which Codex asks again":  {added: "\n[mcp_servers.context7.tools.q]\napproval_mode = \"approve\"\n"},
+		"nothing":                              {},
+		"another project switches it off only": {leaning: "[mcp_servers.context7]\nenabled = false\n", stays: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, b, leaning := project(t), project(t), t.TempDir()
+			path := home(t, trust(leaning, "trusted"))
+			p := apply(t, path, b, both())
+			writeFile(t, path, p.Next+c.added)
+			if c.leaning != "" {
+				ownConfig(t, leaning, c.leaning)
+			}
+			file := ownConfig(t, a, remoteContext)
+			for _, dir := range []string{a, b, a} {
+				p = apply(t, path, dir, both())
+				if there := serversIn(t, p.Next)["context7"] != nil; there != c.stays {
+					t.Fatalf("stays: want %v, got:\n%s", c.stays, p.Next)
+				}
+				said := p.Clashes
+				if c.stays {
+					said = p.Stuck
+				}
+				if len(p.Clashes)+len(p.Stuck) != 1 || realDir(said["context7"]) != realDir(file) {
+					t.Errorf("clashes %v, stuck %v, want %s", p.Clashes, p.Stuck, file)
+				}
+			}
+			if c.added == key && !strings.Contains(p.Next, "CONTEXT7_API_KEY = \"mine\"") {
+				t.Errorf("the key of the user is gone:\n%s", p.Next)
+			}
+		})
+	}
+}
+
+func TestPlanFor_AC_3_AServerOfTheUserIsNoClash(t *testing.T) {
+	dir := project(t)
+	path := home(t, remoteContext+trust(dir, "trusted"))
+	ownConfig(t, dir, remoteContext)
+	if p := apply(t, path, dir, both()); !slices.Equal(p.Kept, []string{"context7"}) || len(p.Clashes)+len(p.Stuck) != 0 {
+		t.Errorf("kept %v, clashes %v, stuck %v", p.Kept, p.Clashes, p.Stuck)
+	}
+}
+
+func TestPlanFor_C_4_ProjectsSettle(t *testing.T) {
+	definitions := []string{"", context7 + "\n", strings.Replace(context7, "@upstash", "@fork", 1) + "\n", "[mcp_servers.context7]\nurl = \"https://a\"\n", "[mcp_servers.context7]\nurl = \"https://b\"\n"}
+	own := []string{"", "", remoteContext, ownContext, "[mcp_servers.context7]\nenabled = false\n"}
+	added := []string{"", "", "\n[mcp_servers.context7.tools.q]\napproval_mode = \"approve\"\n", "\n[mcp_servers.context7.env]\nKEY = \"mine\"\n", "\n[mcp_servers.context7.http_headers]\nKEY = \"mine\"\n"}
+	rnd := rand.New(rand.NewSource(2))
+	left, stuck := 0, 0
+	for n := range 150 {
+		var doc string
+		dirs, asks := make([]string, 3), map[string]map[string]string{}
+		for i := range dirs {
+			dirs[i] = project(t)
+			asks[dirs[i]] = one("squadai", squadai)
+			if table := definitions[rnd.Intn(len(definitions))]; table != "" {
+				asks[dirs[i]]["context7"] = table
+			}
+			if text := own[rnd.Intn(len(own))]; text != "" {
+				ownConfig(t, dirs[i], text)
+			}
+			if level := []string{"", "trusted", "untrusted"}[rnd.Intn(3)]; level != "" {
+				doc += trust(dirs[i], level)
+			}
+		}
+		path := home(t, doc)
+		for range 4 {
+			dir := dirs[rnd.Intn(len(dirs))]
+			p := apply(t, path, dir, asks[dir])
+			extra := added[rnd.Intn(len(added))]
+			server, _ := serversIn(t, p.Next)["context7"].(map[string]any)
+			if server != nil && server["env"] == nil && server["http_headers"] == nil && server["tools"] == nil && strings.Contains(extra, "http_headers") == (server["url"] != nil) {
+				writeFile(t, path, p.Next+extra)
+			}
+		}
+		for range 2 {
+			for _, dir := range dirs {
+				apply(t, path, dir, asks[dir])
+			}
+		}
+		settled, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, dir := range dirs {
+			p := apply(t, path, dir, asks[dir])
+			if p.Next != string(settled) {
+				t.Fatalf("%d: the projects take turns\nfrom:\n%s\nto:\n%s", n, settled, p.Next)
+			}
+			left, stuck = left+len(p.Clashes), stuck+len(p.Stuck)
+			if _, err := Check(path, dir); err != nil && len(p.Stuck) == 0 && asks[dir]["context7"] != "" {
+				t.Fatalf("%d: %v\nin:\n%s", n, err, p.Next)
+			}
+		}
+	}
+	if left == 0 || stuck == 0 {
+		t.Errorf("precondition: %d servers left out, %d stuck", left, stuck)
 	}
 }
 

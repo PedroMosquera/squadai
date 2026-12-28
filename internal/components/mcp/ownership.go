@@ -77,14 +77,14 @@ func (m serverMerge) says() string {
 			out += domain.OneLine(fmt.Sprintf(", keeping your %s in %s", strings.Join(k.fields, " and "), k.name))
 		}
 	}
-	return withoutServers(own) + out
+	return withoutServers(own, "you have your own") + out
 }
 
-func withoutServers(kept []string) string {
-	if len(kept) == 0 {
+func withoutServers(names []string, why string) string {
+	if len(names) == 0 {
 		return ""
 	}
-	return domain.OneLine(", without " + strings.Join(kept, " and ") + " (you have your own)")
+	return domain.OneLine(", without " + strings.Join(names, " and ") + " (" + why + ")")
 }
 
 // desiredServers returns the configured servers in the adapter's schema,

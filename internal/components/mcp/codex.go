@@ -87,6 +87,9 @@ func (i *Installer) planTOMLConfigFile(adapter domain.Adapter, targetPath string
 	for _, name := range slices.Sorted(maps.Keys(p.Shared)) {
 		i.notes = append(i.notes, fmt.Sprintf("Codex has one %s server for all projects, and keeps the one that %s set up. To change it, change the setup of both projects and run 'squadai apply' in each. Settings that you add to it in %s stay.", name, p.Shared[name], targetPath))
 	}
+	for _, name := range slices.Sorted(maps.Keys(p.Stuck)) {
+		i.notes = append(i.notes, fmt.Sprintf("%s. SquadAI left its own in %s, because you added settings to it, or another project only changes a setting of it. Give one of the two another name.", codexconfig.Clash(name, p.Stuck[name]), targetPath))
+	}
 	action := domain.PlannedAction{
 		ID:         fmt.Sprintf("%s-mcp", adapter.ID()),
 		Agent:      adapter.ID(),
@@ -94,7 +97,7 @@ func (i *Installer) planTOMLConfigFile(adapter domain.Adapter, targetPath string
 		Action:     domain.ActionUpdate,
 		TargetPath: targetPath,
 	}
-	without := withoutServers(slices.Sorted(slices.Values(slices.Concat(p.Kept, slices.Collect(maps.Keys(p.Clashes))))))
+	without := withoutServers(p.Kept, "you have your own") + withoutServers(slices.Sorted(maps.Keys(p.Clashes)), "Codex would not start in a project with another one")
 	switch {
 	case p.Problem != nil:
 		action.Action = domain.ActionSkip
