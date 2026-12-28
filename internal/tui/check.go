@@ -56,7 +56,7 @@ func (m Model) runChecks() tea.Cmd {
 		}
 		out.findings = append(out.findings, files...)
 
-		d := doctor.New(homeDir, workingDir(), adapters, enabledServers(homeDir))
+		d := doctor.New(homeDir, workingDir(), adapters, cli.EnabledServers(homeDir, workingDir()))
 		out.doctor, out.err = d.Run(context.Background(), doctor.Options{})
 		for _, r := range out.doctor {
 			out.findings = append(out.findings, finding{status: r.Status, text: strings.ReplaceAll(r.Message, " \u2014 ", ": "), fix: r.FixHint})
@@ -198,22 +198,6 @@ func verifyFindings() ([]finding, error) {
 	return out, nil
 }
 
-// enabledServers returns the curated MCP servers this project uses, so nobody
-// is told to fix a server they did not choose.
-func enabledServers(homeDir string) []domain.CuratedMCPServer {
-	cfg, err := cli.LoadAndMerge(homeDir, workingDir())
-	if err != nil {
-		return nil
-	}
-	var out []domain.CuratedMCPServer
-	for _, s := range domain.DefaultMCPCatalog() {
-		if cfg.MCP[s.Name].Enabled {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
 func fixable(results []doctor.CheckResult) int {
 	n := 0
 	for _, r := range results {
@@ -227,7 +211,7 @@ func fixable(results []doctor.CheckResult) int {
 func (m Model) runDoctorFix() tea.Cmd {
 	homeDir, adapters, results := m.homeDir, m.adapters, m.check.doctor
 	return func() tea.Msg {
-		d := doctor.New(homeDir, workingDir(), adapters, enabledServers(homeDir))
+		d := doctor.New(homeDir, workingDir(), adapters, cli.EnabledServers(homeDir, workingDir()))
 		var done doctorFixDone
 		for _, r := range d.Fix(context.Background(), results) {
 			if r.Err != nil {

@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -114,23 +115,17 @@ func buildSmartProjectConfig(meta domain.ProjectMeta, adapters []domain.Adapter,
 		proj.Components[string(domain.ComponentCommands)] = domain.ComponentConfig{Enabled: true}
 	}
 
-	// Always include recommended MCP servers; filter to selections if provided.
-	allMCP := DefaultMCPServers()
-	if len(mcpSelections) > 0 {
-		filtered := make(map[string]domain.MCPServerDef, len(mcpSelections))
-		selSet := make(map[string]bool, len(mcpSelections))
-		for _, s := range mcpSelections {
-			selSet[s] = true
-		}
-		for name, def := range allMCP {
-			if selSet[name] {
-				filtered[name] = def
+	// Without a choice, only the servers that start on their own: one that needs
+	// Docker or a token fails in every session until somebody sets it up.
+	if len(mcpSelections) == 0 {
+		for _, s := range domain.DefaultMCPCatalog() {
+			if s.PreChecked {
+				mcpSelections = append(mcpSelections, s.Name)
 			}
 		}
-		proj.MCP = filtered
-	} else {
-		proj.MCP = allMCP
 	}
+	proj.MCP = DefaultMCPServers()
+	maps.DeleteFunc(proj.MCP, func(name string, _ domain.MCPServerDef) bool { return !slices.Contains(mcpSelections, name) })
 	// Without servers it says so: SquadAI only takes out what the setup switches
 	// off, not what it leaves open.
 	proj.Components[string(domain.ComponentMCP)] = domain.ComponentConfig{Enabled: len(proj.MCP) > 0}

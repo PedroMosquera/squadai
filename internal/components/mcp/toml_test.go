@@ -589,3 +589,25 @@ func TestRenderTOMLServers_CatalogServerWithoutForwardEnvGetsCatalogVars(t *test
 		t.Errorf("project.json written before forward_env existed must still forward the catalog token; got\n%s", got)
 	}
 }
+
+func TestRenderTOMLServers_AC_3_ASetupOfAnOlderVersionGetsTheNameThatSentryReads(t *testing.T) {
+	command := []string{"npx", "-y", "@sentry/mcp-server@0.42.0"}
+	for name, tc := range map[string]struct {
+		command, forward []string
+		want             string
+	}{
+		"as an older version wrote it": {command, []string{"SENTRY_AUTH_TOKEN"}, `env_vars = ["SENTRY_ACCESS_TOKEN"]`},
+		"without a list":               {command, nil, `env_vars = ["SENTRY_ACCESS_TOKEN"]`},
+		"a list of the user's own":     {command, []string{"SENTRY_AUTH_TOKEN", "SENTRY_HOST"}, `env_vars = ["SENTRY_AUTH_TOKEN", "SENTRY_HOST"]`},
+		"a server of the user's own":   {[]string{"my-sentry"}, []string{"SENTRY_AUTH_TOKEN"}, `env_vars = ["SENTRY_AUTH_TOKEN"]`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := renderTOMLServers("mcp_servers", map[string]domain.MCPServerDef{
+				"sentry": {Type: "local", Command: tc.command, ForwardEnv: tc.forward, Enabled: true},
+			})
+			if !strings.Contains(got, tc.want+"\n") && !strings.HasSuffix(got, tc.want) {
+				t.Errorf("got\n%s\nwant %s", got, tc.want)
+			}
+		})
+	}
+}

@@ -2,8 +2,10 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/config"
@@ -16,10 +18,13 @@ const catMCP = "MCP Servers"
 // (`squadai mcp-server`), which gets a warn-only PATH check.
 const selfMCPServerName = "squadai"
 
-// runMCP checks each entry in the MCP catalog.
+// runMCP checks each server that the Doctor was given.
 func (d *Doctor) runMCP(_ context.Context) []CheckResult {
+	if err := d.setupError(); err != nil {
+		return []CheckResult{fail(catMCP, "mcp", err.Error(), "", "Fix the file, then run 'squadai doctor' again")}
+	}
 	if len(d.catalog) == 0 {
-		return []CheckResult{skip(catMCP, "mcp", "no MCP servers in catalog")}
+		return []CheckResult{skip(catMCP, "mcp", "found no MCP server of SquadAI's catalog in the setup")}
 	}
 
 	var results []CheckResult
@@ -28,6 +33,30 @@ func (d *Doctor) runMCP(_ context.Context) []CheckResult {
 	}
 	results = append(results, d.checkConsoleRegistered())
 	return results
+}
+
+// setupError says that the config files cannot be read, or returns nil.
+func (d *Doctor) setupError() error {
+	_, err := config.LoadUser(d.homeDir)
+	if err == nil || errors.Is(err, domain.ErrConfigNotFound) {
+		_, _, err = config.LoadForMerge(d.projectDir)
+	}
+	if err != nil {
+		return fmt.Errorf("the setup cannot be read, so its MCP servers are not checked: %w", err)
+	}
+	return nil
+}
+
+// noServerCheck says why there is no check of the MCP server name, or returns nil
+// when SquadAI knows no such server.
+func (d *Doctor) noServerCheck(name string) error {
+	if err := d.setupError(); err != nil {
+		return err
+	}
+	if slices.ContainsFunc(domain.DefaultMCPCatalog(), func(s domain.CuratedMCPServer) bool { return strings.EqualFold(s.Name, name) }) {
+		return fmt.Errorf("the setup does not use the MCP server %q, so there is nothing to check", name)
+	}
+	return nil
 }
 
 // checkConsoleRegistered nudges projects created before the SquadAI MCP
@@ -66,7 +95,7 @@ func (d *Doctor) checkMCPServer(server CuratedMCPServer) CheckResult {
 				return fail(catMCP, name,
 					fmt.Sprintf("%s — %s not set", name, envVar),
 					"",
-					fmt.Sprintf("Set the %s environment variable", envVar))
+					missingTokenHint(name, envVar))
 			}
 			return warn(catMCP, name,
 				fmt.Sprintf("%s — %s not set (server will start but auth may fail)", name, envVar),
@@ -82,7 +111,7 @@ func (d *Doctor) checkMCPServer(server CuratedMCPServer) CheckResult {
 				return fail(catMCP, name,
 					fmt.Sprintf("%s — %s not set", name, envVar),
 					"",
-					fmt.Sprintf("Set the %s environment variable", envVar))
+					missingTokenHint(name, envVar))
 			}
 			return warn(catMCP, name,
 				fmt.Sprintf("%s — %s not set (server will start but auth may fail)", name, envVar),
@@ -120,6 +149,10 @@ func (d *Doctor) checkMCPServer(server CuratedMCPServer) CheckResult {
 	}
 
 	return pass(catMCP, name, fmt.Sprintf("%s — ready", name), d.mcpDetail(server))
+}
+
+func missingTokenHint(name, envVar string) string {
+	return fmt.Sprintf("Set the %s environment variable. If you do not use %s, set \"enabled\": false for it in .squadai/project.json and run squadai apply", envVar, name)
 }
 
 // checkNodeVersionForMCP checks whether the installed Node version meets the

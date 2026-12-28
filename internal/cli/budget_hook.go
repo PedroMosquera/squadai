@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
+	"time"
 
+	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
 )
 
@@ -28,17 +31,19 @@ type budgetHookInput struct {
 // Codex hooks share and the Pi extension translates:
 //
 //   - within budget, or enforcement unset or off: exit 0, no output (allow)
-//   - over budget under warn, and on Stop under any enforcement: exit 0 with a
-//     JSON systemMessage; PreToolUse stays silent under warn
+//   - over budget under warn: exit 0 with a JSON systemMessage, once per session
+//     for each budget, the daily one again each day; PreToolUse stays silent
+//   - over budget on Stop under any other enforcement: exit 0 with a systemMessage
 //   - over budget under ask, on PreToolUse: exit 0 with permissionDecision "ask"
 //   - over budget under block, on PreToolUse or UserPromptSubmit: an
 //     exitcode.HookBlock error, which main.go turns into exit 2 with the
-//     reason on stderr
+//     reason on stderr. A prompt in Claude Code gets the decision as JSON too,
+//     because the command that apply writes under warn always ends with exit 0
 //
 // Every other failure exits 1, which Claude Code treats as non-blocking
 // unless the entry sets onFailure "block". Under codex, ask acts as warn, and
-// usage comes from ccusage; without it the hook allows and warns once per
-// session. Otherwise it reads only the project config and local transcripts, as
+// usage comes from ccusage; without it the hook allows and says so, see
+// warnNoUsageSource. Otherwise it reads only the project config and local transcripts, as
 // far back as the set budgets need; no network.
 func RunBudgetHook(args []string, stdin io.Reader, stdout io.Writer) error {
 	event, harness := "", "claude"
@@ -99,10 +104,19 @@ func RunBudgetHook(args []string, stdin io.Reader, stdout io.Writer) error {
 
 	daily := harnessUsage(harness, homeDir, projectDir, usage, in)
 	if daily == nil {
-		return warnNoUsageSourceOnce(stdout, harness, in.SessionID)
+		return warnNoUsageSource(stdout, harness, in.SessionID, onlyWarns(usage, harness))
 	}
 
-	reason := overBudgetReason(evaluateBudgets(usage, daily))
+	report := evaluateBudgets(usage, daily)
+	if onlyWarns(usage, harness) {
+		if event == "PreToolUse" {
+			return nil
+		}
+		report.Findings = slices.DeleteFunc(report.Findings, func(f budgetFinding) bool {
+			return f.Over && !firstWarning(harness, in, f, time.Now())
+		})
+	}
+	reason := overBudgetReason(report)
 	if reason == "" {
 		return nil
 	}
@@ -111,19 +125,27 @@ func RunBudgetHook(args []string, stdin io.Reader, stdout io.Writer) error {
 		// A Stop "block" keeps Claude working, the opposite of a budget stop.
 		return writeHookJSON(stdout, map[string]any{"systemMessage": "squadai: " + reason})
 	case usage.Enforcement == "block":
+		if harness == "claude" && event == "UserPromptSubmit" {
+			if err := writeHookJSON(stdout, map[string]any{"decision": "block", "reason": "squadai: " + reason}); err != nil {
+				return err
+			}
+		}
 		return exitcode.ErrBudgetHookBlock(reason)
-	// Codex rejects permissionDecision "ask", so ask acts as warn there.
-	case usage.Enforcement == "ask" && event == "PreToolUse" && harness != "codex":
+	case usage.Enforcement == "ask" && event == "PreToolUse":
 		return writeHookJSON(stdout, map[string]any{"hookSpecificOutput": map[string]any{
 			"hookEventName":            "PreToolUse",
 			"permissionDecision":       "ask",
 			"permissionDecisionReason": reason,
 		}})
-	case event == "PreToolUse":
-		return nil
 	default:
 		return writeHookJSON(stdout, map[string]any{"systemMessage": "squadai: " + reason})
 	}
+}
+
+// onlyWarns reports whether passing a budget has no consequence but a message.
+// Codex rejects permissionDecision "ask", so ask acts as warn there.
+func onlyWarns(usage domain.UsageConfig, harness string) bool {
+	return usage.Enforcement == "warn" || usage.Enforcement == "ask" && harness == "codex"
 }
 
 // hookProjectDir prefers CLAUDE_PROJECT_DIR, the project root Claude Code

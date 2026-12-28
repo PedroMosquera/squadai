@@ -12,7 +12,6 @@ tools:
   bash: true
   write: true
   edit: true
-model: anthropic/claude-sonnet-5-6
 ---
 
 # sdd Orchestrator

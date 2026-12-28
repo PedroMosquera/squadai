@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -335,8 +336,8 @@ func TestDefaultMCPCatalog_SentryRequiresAuth(t *testing.T) {
 		if !s.RequiresAuth {
 			t.Error("sentry server: RequiresAuth should be true")
 		}
-		if len(s.AuthEnvVars) == 0 || s.AuthEnvVars[0] != "SENTRY_AUTH_TOKEN" {
-			t.Errorf("sentry server: AuthEnvVars = %v, want [SENTRY_AUTH_TOKEN]", s.AuthEnvVars)
+		if want := []string{"SENTRY_ACCESS_TOKEN"}; !slices.Equal(s.AuthEnvVars, want) || !slices.Equal(s.RequiredEnvVars, want) {
+			t.Errorf("sentry server: AuthEnvVars = %v and RequiredEnvVars = %v, want %v, the name that the server reads", s.AuthEnvVars, s.RequiredEnvVars, want)
 		}
 		if s.SetupURL == "" {
 			t.Error("sentry server: SetupURL should not be empty")

@@ -17,7 +17,7 @@ const (
 
 // Memory scopes supported by context profiles. "project" ("" defaults to it)
 // installs the full protocol; "summary" installs the short stub; "full" adds
-// the librarian/promote workflow paragraph on top of the protocol. Scope
+// the search/promote workflow paragraph on top of the protocol. Scope
 // "none" disables the component entirely and never reaches this installer.
 const (
 	ScopeNone    = "none"
@@ -29,11 +29,11 @@ const (
 // ProtocolStub is the condensed memory protocol used for the "summary" memory
 // scope and for budget-fitter summary mode. It intentionally matches the
 // sub-agent stub the agents installer injects into native sub-agent files.
-const ProtocolStub = "## Project Memory Protocol\n\nBefore starting work, search memory: `/memory-search <query>`.\nAfter significant work, capture decisions: `/memory-add <note>`."
+const ProtocolStub = "## Project Memory Protocol\n\nBefore starting work, search memory: `squadai memory search \"<query>\"`.\nAfter significant work, capture decisions: `squadai memory add \"<note>\"`."
 
 // fullScopeExtra is appended to the protocol for the "full" memory scope. It
-// spells out the librarian/promote workflow for teams that lean on memory.
-const fullScopeExtra = "**Full-scope workflow.** Treat memory as a first-class deliverable: delegate\nopen questions to `@librarian` before planning, and after each work session\nreview `docs/memory/_inbox/` and run `/memory-promote` (or\n`squadai memory promote`) so accepted notes graduate into topic folders."
+// spells out the search/promote workflow for teams that lean on memory.
+const fullScopeExtra = "**Full-scope workflow.** Treat memory as a first-class deliverable: search\nit for every open question before planning, and after each work session review\n`docs/memory/_inbox/` and run `squadai memory promote` so accepted notes\ngraduate into topic folders."
 
 // Options controls optional memory installer behavior.
 type Options struct {

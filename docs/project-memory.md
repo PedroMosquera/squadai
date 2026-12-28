@@ -8,7 +8,7 @@ project notes across sessions.
 During a session, capture a decision:
     squadai memory add "Decision: chose Bubble Tea over tview for TUI"
 
-Or use the slash command from inside your AI assistant:
+Or use the slash command, which Claude Code has:
     /memory-add Decision: chose Bubble Tea over tview for TUI
 
 ## Workflow
@@ -24,8 +24,6 @@ Before a significant session, search for prior context:
 
     squadai memory search <topic>
     /memory-search <topic>
-
-The `@librarian` agent can also be invoked by the orchestrator for richer lookups.
 
 ### 3. Promote inbox items
 Periodically move raw notes to categorized directories:

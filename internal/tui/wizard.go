@@ -609,7 +609,7 @@ func (m Model) buildInitArgs() []string {
 		args = append(args, "--preset="+string(preset))
 	}
 	if m.mcpSelections != nil {
-		// Without the flag init adds every recommended server.
+		// Without the flag init adds its default servers.
 		servers := selectedKeys(m.mcpSelections)
 		if len(servers) == 0 {
 			servers = []string{"none"}

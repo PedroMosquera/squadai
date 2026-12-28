@@ -98,6 +98,23 @@ Each role has:
 - **`mode`** -- always `"subagent"` in V2.
 - **`skill_ref`** -- path to the embedded skill that defines the role's workflow (e.g., `tdd/brainstorming`). The orchestrator has no skill_ref; it uses the orchestrator template instead.
 
+### Models of the roles
+
+In OpenCode and Pi a role uses the model of the session, whatever provider it comes from. In Claude Code it does too (`model: inherit`). To give a role in OpenCode or Pi a model of its own, name one that your account has:
+
+```json
+{
+  "models": {
+    "profiles": {
+      "review": { "tier": "premium", "adapters": { "opencode": "openai/gpt-6.2-sol" } }
+    },
+    "overrides": { "tdd.reviewer": "review" }
+  }
+}
+```
+
+The key under `overrides` is `<methodology>.<role>`, and the `tier` is what the role gets in Cursor. A tier of `opencode` or `pi` counts too when your `~/.squadai/models.json` or the project's `.squadai/models.json` names a model of another provider for it. In Cursor, roles name the model of their tier.
+
 You can customize roles by editing the `"team"` key directly. Add roles, change descriptions, or swap skill references. The planner re-renders all agent files on the next `apply`.
 
 ---
@@ -198,7 +215,7 @@ Each agent receives MCP configuration through a different mechanism:
 
 ### Selecting MCP Servers
 
-By default, all recommended servers are included. Use `--mcp` to select specific ones:
+By default, `init` includes `squadai` and `context7`, which need no token. The other servers of the catalog are one flag away: `github` needs Docker and a token, `sentry` needs a token, and `sequential-thinking` and `memory` start without either. A project that already has a setup keeps its servers: `init --merge` takes none away, and `init --force` starts over with the default or with what `--mcp` names. Use `--mcp` to select specific ones:
 
 ```sh
 # Include only context7
@@ -738,9 +755,9 @@ squadai init [--methodology=<tdd|sdd|conventional>] [--mcp=<csv>] [--plugins=<cs
 | Flag | Description |
 |------|-------------|
 | `--methodology=<tdd\|sdd\|conventional>` | Set the development methodology. Generates team composition and enables agents/commands components. |
-| `--mcp=<csv>` | Comma-separated MCP server IDs to enable. Omit to include all recommended servers. |
+| `--mcp=<csv>` | Comma-separated MCP server IDs to enable. Omit for `squadai` and `context7`, use `none` for no server. |
 | `--plugins=<csv>` | Comma-separated plugin IDs to enable. Omit to skip plugin installation. |
-| `--model-tier=<balanced\|performance\|starter\|manual>` | Set compatibility model defaults for generated agent config. |
+| `--model-tier=<balanced\|performance\|starter\|manual>` | Set compatibility model defaults for generated agent config. Roles for Claude Code, OpenCode and Pi use the model of the session instead, see [Models of the roles](#models-of-the-roles). |
 | `--agents=<csv>` | Configure only the listed detected agents; OpenCode is always included. |
 | `--preset=<name>` | Use `solo-minimal`, `solo-power`, `team-standard`, `enterprise-locked`, or compatibility presets `full-squad`, `lean`, `custom`. |
 | `--with-policy` | Also create `.squadai/policy.json` with a starter template. |

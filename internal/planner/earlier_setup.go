@@ -50,10 +50,9 @@ func metaValues(m *domain.ProjectMeta) []*string {
 // placeholder stands for the value of a setting. No setting can contain it.
 func placeholder(i int) string { return "\x00" + strconv.Itoa(i) + "\x00" }
 
-// earlierSetup returns the setup that all roles without a record agree on, and
+// earlierSetup returns the setup that roles, those without a record, agree on, and
 // its values that differ from the present one, or nil when there is none.
-func (w *wholeFiles) earlierSetup() (*domain.MergedConfig, []string) {
-	roles := w.rolesWithoutRecord()
+func (w *wholeFiles) earlierSetup(roles map[string]string) (*domain.MergedConfig, []string) {
 	if len(roles) == 0 {
 		return nil, nil
 	}
@@ -61,6 +60,7 @@ func (w *wholeFiles) earlierSetup() (*domain.MergedConfig, []string) {
 
 	meta, scope := make([]agreement, len(metaNames)), agreement{}
 	for path, text := range roles {
+		text = w.plainText(path, []byte(text))
 		pattern := closest(patterns[path], text)
 		for i := range meta {
 			if value, shown := shownValue(pattern, text, i); shown {
@@ -116,7 +116,7 @@ func (w *wholeFiles) rolesWithoutRecord() map[string]string {
 			continue
 		}
 		if component == domain.ComponentAgents {
-			roles[path] = w.plainText(path, data)
+			roles[path] = string(data)
 		}
 	}
 	return roles
@@ -132,7 +132,7 @@ func (w *wholeFiles) rolePatterns() map[string][]string {
 	setup.ActiveContextProfile = nil
 	patterns := map[string][]string{}
 	for _, method := range methods {
-		w.render(&setup, method, func(a domain.PlannedAction, text []byte) {
+		w.render(&setup, method, func(a domain.PlannedAction, text []byte, _ string) {
 			if a.Component == domain.ComponentAgents {
 				patterns[a.TargetPath] = append(patterns[a.TargetPath], w.plainText(a.TargetPath, text))
 			}

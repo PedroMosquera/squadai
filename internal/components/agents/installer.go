@@ -43,8 +43,8 @@ const (
 
 // memoryProtocolSubagentStub is the short memory-protocol block injected into
 // subagent files. Subagents only need the two daily-use commands; the full
-// protocol (librarian, promote, etc.) lives in the orchestrator.
-const memoryProtocolSubagentStub = "## Project Memory Protocol\n\nBefore starting work, search memory: `/memory-search <query>`.\nAfter significant work, capture decisions: `/memory-add <note>`."
+// protocol (promote, reindex, etc.) lives in the orchestrator.
+const memoryProtocolSubagentStub = "## Project Memory Protocol\n\nBefore starting work, search memory: `squadai memory search \"<query>\"`.\nAfter significant work, capture decisions: `squadai memory add \"<note>\"`."
 
 // Options controls optional behavior of the agents installer.
 type Options struct {
@@ -64,7 +64,7 @@ type Installer struct {
 	adapters   map[domain.AgentID]domain.Adapter // adapters registered during Plan, used in Apply
 	opts       Options
 	catalog    *modelcatalog.Catalog // lazily loaded model catalog for role→model resolution
-	earlier    bool                  // see RenderEarlier
+	earlier    *earlierForm          // see RenderEarlier
 }
 
 // modelCatalog returns the model catalog for role→model resolution, loading
@@ -231,12 +231,7 @@ func (i *Installer) planNativeAgents(adapter domain.Adapter, homeDir, projectDir
 	if err != nil {
 		return nil, fmt.Errorf("render orchestrator template: %w", err)
 	}
-	// Inject resolved model for orchestrator role.
-	if role, ok := i.config.Team["orchestrator"]; ok {
-		orchestratorContent = injectModelIntoFrontmatter(orchestratorContent,
-			model.ResolveRoleModelFor(i.config, methodology, "orchestrator", role.Model,
-				adapter.ID(), i.modelCatalog(homeDir, projectDir)))
-	}
+	orchestratorContent = i.withModel(orchestratorContent, methodology, "orchestrator", adapter.ID(), i.modelCatalog(homeDir, projectDir))
 
 	a, err := i.planNativeAgentFile(adapter, projectDir, agentsDir, "orchestrator", orchestratorContent)
 	if err != nil {
@@ -267,12 +262,7 @@ func (i *Installer) planNativeAgents(adapter domain.Adapter, homeDir, projectDir
 		if renderErr != nil {
 			return nil, fmt.Errorf("render sub-agent template %s: %w", roleName, renderErr)
 		}
-		// Inject resolved model for this role.
-		if role, ok := i.config.Team[roleName]; ok {
-			rendered = injectModelIntoFrontmatter(rendered,
-				model.ResolveRoleModelFor(i.config, methodology, roleName, role.Model,
-					adapter.ID(), i.modelCatalog(homeDir, projectDir)))
-		}
+		rendered = i.withModel(rendered, methodology, roleName, adapter.ID(), i.modelCatalog(homeDir, projectDir))
 
 		a, err := i.planNativeAgentFile(adapter, projectDir, agentsDir, roleName, rendered)
 		if err != nil {
@@ -282,6 +272,19 @@ func (i *Installer) planNativeAgents(adapter domain.Adapter, homeDir, projectDir
 	}
 
 	return actions, nil
+}
+
+// withModel returns the role with the model that the setup gives it, if any.
+func (i *Installer) withModel(content, methodology, roleName string, id domain.AgentID, cat *modelcatalog.Catalog) string {
+	role, ok := i.config.Team[roleName]
+	if !ok {
+		return content
+	}
+	resolve := model.ResolveRoleModelFor
+	if i.earlier != nil {
+		resolve = model.CatalogRoleModel
+	}
+	return injectModelIntoFrontmatter(content, resolve(i.config, methodology, roleName, role.Model, id, cat))
 }
 
 // planNativeAgentFile produces a single PlannedAction for a native agent file.
@@ -608,12 +611,7 @@ func (i *Installer) verifyTeamAgents(adapter domain.Adapter, homeDir, projectDir
 		if err != nil {
 			return nil, fmt.Errorf("render orchestrator for verify: %w", err)
 		}
-		// Inject model for orchestrator.
-		if role, ok := i.config.Team["orchestrator"]; ok {
-			orchestratorRendered = injectModelIntoFrontmatter(orchestratorRendered,
-				model.ResolveRoleModelFor(i.config, methodology, "orchestrator", role.Model,
-					adapter.ID(), i.modelCatalog(homeDir, projectDir)))
-		}
+		orchestratorRendered = i.withModel(orchestratorRendered, methodology, "orchestrator", adapter.ID(), i.modelCatalog(homeDir, projectDir))
 		orchestratorContent, err := i.maybeTranslateContent(adapter.ID(), "orchestrator", orchestratorRendered)
 		if err != nil {
 			return nil, fmt.Errorf("translate orchestrator for verify: %w", err)
@@ -635,12 +633,7 @@ func (i *Installer) verifyTeamAgents(adapter domain.Adapter, homeDir, projectDir
 			if renderErr != nil {
 				return nil, fmt.Errorf("render %s for verify: %w", roleName, renderErr)
 			}
-			// Inject model for this role.
-			if role, ok := i.config.Team[roleName]; ok {
-				rendered = injectModelIntoFrontmatter(rendered,
-					model.ResolveRoleModelFor(i.config, methodology, roleName, role.Model,
-						adapter.ID(), i.modelCatalog(homeDir, projectDir)))
-			}
+			rendered = i.withModel(rendered, methodology, roleName, adapter.ID(), i.modelCatalog(homeDir, projectDir))
 			translated, transErr := i.maybeTranslateContent(adapter.ID(), roleName, rendered)
 			if transErr != nil {
 				return nil, fmt.Errorf("translate %s for verify: %w", roleName, transErr)
@@ -758,12 +751,25 @@ func (i *Installer) RenderContent(action domain.PlannedAction) (string, error) {
 	}
 }
 
-// RenderEarlier renders a role for OpenCode as versions up to 0.11.0 wrote it, with tools
-// switched on in its front matter.
-func (i *Installer) RenderEarlier(action domain.PlannedAction) (string, error) {
-	earlier := *i
-	earlier.earlier = true
-	return earlier.RenderContent(action)
+// earlierForm is what the roles for OpenCode and Pi had in the front matter once:
+// a model up to 0.11.1 and, for OpenCode, tools switched on up to 0.11.0.
+type earlierForm struct{ toolsOn bool }
+
+// RenderEarlier renders a role for OpenCode or Pi as versions up to 0.11.1 wrote it.
+func (i *Installer) RenderEarlier(action domain.PlannedAction) ([]string, error) {
+	var out []string
+	for _, form := range []earlierForm{{toolsOn: true}, {}} {
+		earlier := *i
+		earlier.earlier = &form
+		text, err := earlier.RenderContent(action)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(out, text) {
+			out = append(out, text)
+		}
+	}
+	return out, nil
 }
 
 // renderNativeAgentContent computes the content for a native agent file.
@@ -791,12 +797,7 @@ func (i *Installer) renderNativeAgentContent(action domain.PlannedAction) (strin
 	if err != nil {
 		return "", fmt.Errorf("render team agent template %s: %w", roleName, err)
 	}
-	// Inject resolved model for this role.
-	if role, ok := i.config.Team[roleName]; ok {
-		rendered = injectModelIntoFrontmatter(rendered,
-			model.ResolveRoleModelFor(i.config, methodology, roleName, role.Model,
-				action.Agent, i.modelCatalogForApply()))
-	}
+	rendered = i.withModel(rendered, methodology, roleName, action.Agent, i.modelCatalogForApply())
 	translated, err := i.maybeTranslateContent(action.Agent, roleName, rendered)
 	if err != nil {
 		return "", fmt.Errorf("translate frontmatter for %s: %w", roleName, err)
@@ -1153,7 +1154,7 @@ func (i *Installer) maybeTranslateContent(agentID domain.AgentID, roleName, cont
 	switch {
 	case agentID == domain.AgentClaudeCode:
 		return claude.TranslateFrontmatter(content, roleName, "project")
-	case agentID == domain.AgentOpenCode && !i.earlier:
+	case agentID == domain.AgentOpenCode && (i.earlier == nil || !i.earlier.toolsOn):
 		return withoutToolsOn(content), nil
 	}
 	return content, nil

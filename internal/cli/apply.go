@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -331,7 +333,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			}
 		}
 		writeLeftAlone(stdout, actions)
-		for _, note := range []string{replacedNote(actions, ""), earlierValuesNote(p), leftOutNote(merged)} {
+		for _, note := range []string{replacedNote(actions, ""), sessionModelNote(p.ModelsTakenOut(actions), projectDir, ""), earlierValuesNote(p), leftOutNote(merged)} {
 			if note != "" {
 				fmt.Fprintln(stdout, note)
 			}
@@ -393,6 +395,8 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	if err := writeGoneNotes(&gone, projectDir, actions); err != nil {
 		return err
 	}
+
+	modelsTakenOut := p.ModelsTakenOut(actions)
 
 	// Create backup store for apply safety.
 	backupDir := backup.ResolveBackupDir(merged.Paths.BackupDir, homeDir)
@@ -524,7 +528,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			return fmt.Errorf("marshal apply report: %w", err)
 		}
 		fmt.Fprintln(stdout, string(data))
-		for _, note := range append([]string{replacedNote(actions, report.BackupID), earlierValuesNote(p), leftOutNote(merged)}, hookNotes...) {
+		for _, note := range append([]string{replacedNote(actions, report.BackupID), sessionModelNote(modelsTakenOut, projectDir, report.BackupID), earlierValuesNote(p), leftOutNote(merged)}, hookNotes...) {
 			if note != "" && report.Success {
 				fmt.Fprintln(warnings, note)
 			}
@@ -594,6 +598,9 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 				fmt.Fprintln(stdout, "Note: "+note+".")
 			}
 		}
+	}
+	if note := sessionModelNote(modelsTakenOut, projectDir, report.BackupID); note != "" {
+		fmt.Fprintln(stdout, note)
 	}
 	if note := earlierValuesNote(p); note != "" {
 		fmt.Fprintln(stdout, note)
@@ -712,8 +719,33 @@ func earlierValuesNote(p *planner.Planner) string {
 	if len(values) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("Note: every role shows %s, so SquadAI takes it for an earlier setting and updates the roles. "+
+	return fmt.Sprintf("Note: the roles show %s, so SquadAI takes it for an earlier setting and updates the roles. "+
 		"If you changed it yourself, your roles are in the backup that apply makes before it updates them.", strings.Join(values, ", "))
+}
+
+// sessionModelNote names the roles whose model apply takes out, or returns "".
+// backupID is empty for a dry run.
+func sessionModelNote(taken map[string][]string, projectDir, backupID string) string {
+	if len(taken) == 0 {
+		return ""
+	}
+	note := "Note: these roles for OpenCode and Pi use the model of your session from now on, not one of their own:"
+	for _, model := range slices.Sorted(maps.Keys(taken)) {
+		files := make([]string, 0, len(taken[model]))
+		for _, path := range taken[model] {
+			if rel, err := filepath.Rel(projectDir, path); err == nil {
+				path = filepath.ToSlash(rel)
+			}
+			files = append(files, path)
+		}
+		slices.Sort(files)
+		note += "\n  " + model + ": " + strings.Join(files, ", ")
+	}
+	note += "\n  To give a role a model again, name it in project.json: https://github.com/PedroMosquera/squadai/blob/main/docs/v2-guide.md#models-of-the-roles"
+	if backupID != "" {
+		note += "\n  Backup " + backupID + " has the files as they were."
+	}
+	return note
 }
 
 // leftOutNote names the items of the setup that are not used and why, or

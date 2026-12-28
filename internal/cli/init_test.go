@@ -488,7 +488,7 @@ func TestRunInit_MCPSummaryPrinted_AC_1_C_1(t *testing.T) {
 		want  []string
 	}{
 		{"none", []string{"--mcp=none"}, "", []string{}},
-		{"default", nil, "", []string{"context7", "github", "memory", "sentry", "sequential-thinking", "squadai"}},
+		{"default", nil, "", []string{"context7", "squadai"}},
 		{"one", []string{"--mcp=context7"}, "", []string{"context7"}},
 		{"force", []string{"--force", "--mcp=none"}, custom, []string{}},
 		{"force-recover", []string{"--force", "--mcp=context7"}, `{"mcp":`, []string{"context7"}},
@@ -835,9 +835,8 @@ func TestBuildSmartProjectConfig_MCPFlag_EmptySelectionUsesDefaults(t *testing.T
 	meta := domain.ProjectMeta{Language: "Go"}
 	proj := buildSmartProjectConfig(meta, nil, "", nil, nil, domain.ModelTierBalanced)
 
-	defaults := DefaultMCPServers()
-	if len(proj.MCP) != len(defaults) {
-		t.Errorf("empty mcp selection should use all defaults: got %d, want %d", len(proj.MCP), len(defaults))
+	if got, want := slices.Sorted(maps.Keys(proj.MCP)), []string{"context7", "squadai"}; !slices.Equal(got, want) {
+		t.Errorf("without a selection the servers are %v, want %v", got, want)
 	}
 }
 

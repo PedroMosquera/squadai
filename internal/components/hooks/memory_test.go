@@ -32,8 +32,8 @@ func TestMemoryHooks_StopEntryOnlyWhenCaptureOnStop(t *testing.T) {
 		t.Errorf("MemoryHooks(false) = %+v, want nothing", got)
 	}
 	got := MemoryHooks(true)
-	if len(got) != 1 || !hasCommand(stopCommands(got), "squadai memory-hook --event Stop") {
-		t.Fatalf("MemoryHooks(true) = %+v, want exactly one Stop entry running squadai memory-hook --event Stop", got)
+	if len(got) != 1 || !hasCommand(stopCommands(got), "squadai memory-hook --event Stop; exit 0") {
+		t.Fatalf("MemoryHooks(true) = %+v, want exactly one Stop entry running squadai memory-hook", got)
 	}
 	if e := got["Stop"][0].Hooks[0]; e.Timeout <= 0 || e.OnFailure != "" {
 		t.Errorf("Stop entry = %+v, want a timeout and no onFailure (a broken capture hook must not keep Claude working)", e)
@@ -54,7 +54,7 @@ func TestApply_MemoryStopHookSitsBesideBudgetStopAndUserStopHook(t *testing.T) {
 
 	_, got := readHooks(t, dir)
 	cmds := stopCommands(got)
-	for _, want := range []string{"./notify.sh", "squadai budget-hook --event Stop", "squadai memory-hook --event Stop"} {
+	for _, want := range []string{"./notify.sh", "squadai budget-hook --event Stop; exit 0", "squadai memory-hook --event Stop; exit 0"} {
 		if !hasCommand(cmds, want) {
 			t.Errorf("Stop hooks %q, missing %q", cmds, want)
 		}
@@ -71,7 +71,7 @@ func TestApply_CaptureOffRemovesAnEarlierMemoryHookOnly(t *testing.T) {
 		},
 	})
 	applyDesired(t, dir, WithMemoryHooks(nil, true))
-	if _, before := readHooks(t, dir); !hasCommand(stopCommands(before), "squadai memory-hook --event Stop") {
+	if _, before := readHooks(t, dir); !hasCommand(stopCommands(before), "squadai memory-hook --event Stop; exit 0") {
 		t.Fatalf("precondition: memory hook not installed, Stop hooks %q", stopCommands(before))
 	}
 

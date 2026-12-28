@@ -1084,12 +1084,10 @@ func TestApplyTeamNative_OrchestratorHasFullMemoryProtocol(t *testing.T) {
 		t.Fatalf("read orchestrator: %v", err)
 	}
 	content := string(data)
-	// Full protocol includes @librarian and /memory-promote references.
-	if !strings.Contains(content, "@librarian") {
-		t.Error("orchestrator should contain full memory protocol with @librarian reference")
-	}
-	if !strings.Contains(content, "/memory-promote") {
-		t.Error("orchestrator should contain full memory protocol with /memory-promote reference")
+	for _, command := range []string{"squadai memory promote", "squadai memory reindex"} {
+		if !strings.Contains(content, command) {
+			t.Errorf("the orchestrator should have the full memory protocol, with %q", command)
+		}
 	}
 }
 
@@ -1114,15 +1112,13 @@ func TestApplyTeamNative_SubagentHasMemoryStub_NotFullProtocol(t *testing.T) {
 		t.Fatalf("read implementer: %v", err)
 	}
 	content := string(data)
-	// Subagent gets stub: has /memory-search and /memory-add but NOT @librarian or /memory-promote.
-	if !strings.Contains(content, "/memory-search") {
-		t.Error("subagent stub should contain /memory-search command")
-	}
-	if !strings.Contains(content, "/memory-add") {
-		t.Error("subagent stub should contain /memory-add command")
-	}
-	if strings.Contains(content, "@librarian") {
-		t.Error("subagent should NOT contain full protocol @librarian reference")
+	for command, want := range map[string]bool{
+		"squadai memory search": true, "squadai memory add": true,
+		"squadai memory promote": false, "squadai memory reindex": false,
+	} {
+		if strings.Contains(content, command) != want {
+			t.Errorf("a role has the short memory protocol: %q in it = %v, want %v", command, !want, want)
+		}
 	}
 }
 

@@ -218,8 +218,8 @@ func TestApply_KeepsAChangeThatLooksLikeAnotherVersionOrTier(t *testing.T) {
 	mine := map[string]string{}
 	for file, edit := range map[string]func(string) string{
 		".cursor/agents/implementer.md":   swap("claude-sonnet-5-6", "claude-sonnet-5-5"),
-		".opencode/agents/implementer.md": swap("claude-sonnet-5-6", "claude-fable-5-1"),
-		".pi/agents/verifier.md":          swap("claude-fable-5-2", "claude-fable-5-1"),
+		".opencode/agents/implementer.md": swap("\n---\n", "\nmodel: anthropic/claude-sonnet-5-6\n---\n"), // what 0.11.1 writes
+		".pi/agents/verifier.md":          swap("\n---\n", "\nmodel: anthropic/claude-fable-5-1\n---\n"),
 		".cursor/agents/orchestrator.md":  withoutGuidance,
 	} {
 		old := readFile(t, filepath.Join(project, file))
@@ -419,7 +419,7 @@ func TestApply_RecordsRolesOfAToolThatIsNotOnThisMachine(t *testing.T) {
 				editProject(t, project, makeCheck)
 			}
 			first := applyOutput(t)
-			if said := strings.Contains(first, `every role shows test command "go test ./..."`); said != editedFirst {
+			if said := strings.Contains(first, `the roles show test command "go test ./..."`); said != editedFirst {
 				t.Errorf("apply says which earlier setting it took: %v, want %v\n%s", said, editedFirst, first)
 			}
 			recordFits(t, project)

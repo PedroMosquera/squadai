@@ -57,8 +57,8 @@ phase, not the full output.
 
 ## Context Discipline
 
-- Search project memory first (`/memory-search`, or ask `@librarian`) before
-  exploring the codebase.
+- Search project memory first (`squadai memory search`) before exploring the
+  codebase.
 - At 60% of your context, delegate the remaining phases.
 - After each sub-agent, record a summary < 10 lines (implementer → files
   changed + test count; reviewer → issues + status; tester → test count +

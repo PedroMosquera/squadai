@@ -17,6 +17,11 @@ const budgetHookPrefix = "squadai budget-hook "
 // Code's 600s default; under block, onFailure turns the timeout into a block.
 const budgetHookTimeout = 10
 
+// quietly ends the command of a hook that never refuses anything. The settings
+// are committed, and without it a teammate who has no squadai sees every prompt
+// and every turn fail. It has to be valid in sh and in PowerShell 5.1.
+const quietly = "; exit 0"
+
 func ownedCommand(cmd string) bool {
 	return strings.HasPrefix(cmd, budgetHookPrefix) || strings.HasPrefix(cmd, memoryHookPrefix)
 }
@@ -38,8 +43,8 @@ func MentionsOwned(data []byte) bool {
 
 // BudgetHooks returns the Claude Code hook entries that enforce usage inside
 // the session, or nil when enforcement is unset or off or no token budget is
-// set. block and ask guard every tool call; warn reports once per prompt and
-// at the end of each turn, because a warning on every tool call is noise.
+// set. block and ask guard every tool call. warn has entries for prompts and the
+// end of a turn only, because it has nothing to refuse.
 func BudgetHooks(usage domain.UsageConfig) domain.HooksConfig {
 	if usage.DailyTokenBudget <= 0 && usage.SessionTokenBudget <= 0 {
 		return nil
@@ -56,6 +61,9 @@ func BudgetHooks(usage domain.UsageConfig) domain.HooksConfig {
 	out := domain.HooksConfig{}
 	for _, ev := range events {
 		e := domain.HookEntry{Type: "command", Command: budgetHookPrefix + "--event " + ev, Timeout: budgetHookTimeout}
+		if usage.Enforcement == "warn" {
+			e.Command += quietly
+		}
 		// onFailure has no effect on Stop, and Stop never blocks on budget.
 		if usage.Enforcement == "block" && ev != "Stop" {
 			e.OnFailure = "block"

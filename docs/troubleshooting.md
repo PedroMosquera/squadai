@@ -241,6 +241,20 @@ echo "${GITHUB_PERSONAL_ACCESS_TOKEN:+set}"
 
 Older versions of squadai wrote `npx -y @modelcontextprotocol/server-github`, which npm no longer supports. Re-run `squadai apply` and the `github` entry squadai manages is replaced; servers you added yourself are left alone.
 
+**A server that you do not use fails in every session**
+
+Setups made with 0.11.1 or earlier switched on all six servers of the catalog unless `--mcp` said otherwise. `github` and `sentry` fail until they have a token. Switch off the ones you do not use in `.squadai/project.json`:
+
+```json
+{
+  "mcp": {
+    "sentry": { "enabled": false }
+  }
+}
+```
+
+Keep the other keys of the entry as they are, and run `squadai apply`. It takes the server out of every agent's config.
+
 **Adding a custom MCP server**
 
 Add the server to `.squadai/project.json`:
@@ -400,6 +414,12 @@ Your order can still switch SquadAI's rules off, or the other way round:
 - Put an exception such as `"./.env.example": "allow"` inside `read`. Under a top-level `"*"` that comes before `read`, SquadAI's `deny` for `./.env*` applies later and wins.
 - With both `bash` and `shell` in the file, put your exceptions in the one that comes last. OpenCode 2 reads SquadAI's rules there after everything in the first one.
 - OpenCode reads your global `opencode.json` before the project's. If a `deny` for commands like `rm` or `sudo` is only in the global file, SquadAI's `ask` in the project file comes later and wins. Repeat the `deny` in the project file.
+
+**OpenCode ends a session with "Unexpected server error"**
+
+Roles made with 0.11.1 or earlier name a Claude model from Anthropic, and OpenCode 1 cannot start such a role without an Anthropic account. Update SquadAI and run `squadai apply`. The roles then use the model of your session, and `apply` lists each one with the model it had.
+
+If the output says that a role stays as you have it, the role still names its old model. This happens after 0.9.0 and 0.10.0 when you named a model of another provider in `project.json` or `models.json` before the update. If you changed nothing else in that file, delete it and run `squadai apply` again.
 
 **A permission rule of mine is gone after remove**
 

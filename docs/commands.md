@@ -53,7 +53,8 @@ New configs include these local control-plane blocks:
 
 With `--mcp=<csv>`:
 - Comma-separated list of MCP server IDs to enable (e.g., `context7`)
-- Omit to include all recommended servers
+- Omit for `squadai` and `context7`, which need no token. `github`, `sentry`, `sequential-thinking` and `memory` are there when you name them, and `none` stands for no server
+- An existing setup keeps its servers with `--merge`. With `--force` it gets the default or what you name
 
 With `--plugins=<csv>`:
 - Comma-separated list of plugin IDs to enable (e.g., `code-review`)
@@ -703,7 +704,7 @@ The table below is for Claude Code. Codex and Pi differences follow it.
 |---------------|-------------|-------------|
 | `block` | `PreToolUse`, `UserPromptSubmit`, `Stop` | Tool calls and prompts are refused (exit 2) with the exceeded budget as the reason. Entries carry `onFailure: "block"`, so a hook that cannot start or times out also refuses (Claude Code 2.1.295 or later). |
 | `ask` | `PreToolUse`, `UserPromptSubmit`, `Stop` | Claude Code asks before each tool call. Prompts get a warning. |
-| `warn` | `UserPromptSubmit`, `Stop` | A warning is shown once per prompt and at the end of each turn. Nothing is refused. |
+| `warn` | `UserPromptSubmit`, `Stop` | A warning is shown once per session for each budget, on the prompt or at the end of the turn where it is passed first. In a session that stays open for days, the daily budget warns once each day. Nothing is refused. |
 
 `Stop` never blocks: in Claude Code a blocking `Stop` hook keeps Claude working, the opposite of what a budget wants. It only warns.
 
@@ -721,7 +722,7 @@ Under `block`, every tool call and prompt is also refused while the hook cannot 
 
 The agent cannot repair the file, because its own tool calls are refused. Install `squadai`, or fix the file in an editor; `squadai status` names the file it cannot read. To get working before that, delete the `squadai budget-hook` entries from `.claude/settings.json` or `.codex/hooks.json`. The next `squadai apply` adds them back.
 
-Each entry runs `squadai budget-hook --event <name>`, an internal command that reads the hook input on stdin. It needs `squadai` on the `PATH` Claude Code runs hooks with. It reads only the project config and local transcripts, makes no network calls, and has a 10 second timeout.
+Each entry runs `squadai budget-hook --event <name>`, an internal command that reads the hook input on stdin. It needs `squadai` on the `PATH` Claude Code runs hooks with. Under `warn` the entry ends with `; exit 0`, so a teammate without `squadai` works on without an error, and without the warning. Under `ask` they see a failed hook on every tool call, and under `block` every tool call is refused. After you change `enforcement`, run `apply` so that the entries match it. It reads only the project config and local transcripts, remembers in your cache folder (`squadai/budget-hook`) which session it has warned, makes no network calls, and has a 10 second timeout.
 
 ### Codex
 
@@ -729,9 +730,10 @@ Each entry runs `squadai budget-hook --event <name>`, an internal command that r
 
 - `block` installs `PreToolUse`, `UserPromptSubmit` and `Stop`. The `PreToolUse` and `UserPromptSubmit` entries carry `onFailure: "block"`, so a hook that cannot start or times out also refuses (Codex 0.173.0 or later; older versions ignore the field and let the action through).
 - `apply` says so when it changes these hooks, because Codex then skips them until each teammate trusts them again under `/hooks`.
-- `ask` behaves like `warn` (`UserPromptSubmit`, `Stop`). Codex rejects `permissionDecision: "ask"` from a hook.
+- `ask` behaves like `warn` (`UserPromptSubmit`, `Stop`), with one warning per session for each budget. Codex rejects `permissionDecision: "ask"` from a hook.
+- A teammate who trusts these hooks and has no `squadai` sees them fail. Codex skips hooks that nobody trusted, without a message.
 - Codex runs project hooks only after you trust the project and then review and trust each new or changed hook in Codex. squadai does not write that trust for you.
-- Usage comes from `ccusage codex session --json --offline` ([ccusage](https://github.com/ccusage/ccusage)), because the Codex session log format is not documented. ccusage reports no project directory, so the daily budget counts every Codex session with activity in the last 24 hours, in full, across all projects. The session budget counts the current session. Without `ccusage` on the `PATH` (or if it fails or exceeds 5 seconds), the hook allows everything and warns once per session that the budget is not enforced.
+- Usage comes from `ccusage codex session --json --offline` ([ccusage](https://github.com/ccusage/ccusage)), because the Codex session log format is not documented. ccusage reports no project directory, so the daily budget counts every Codex session with activity in the last 24 hours, in full, across all projects. The session budget counts the current session. Without `ccusage` on the `PATH` (or if it fails or exceeds 5 seconds), the hook allows everything and says that the budget is not enforced: once per session under `block`, and once a month under `warn` and `ask`.
 
 ### Pi
 
@@ -745,7 +747,7 @@ Each entry runs `squadai budget-hook --event <name>`, an internal command that r
 
 - Under `block`, a hook that cannot run refuses, like `onFailure: "block"`.
 - Under `ask`, Pi asks for confirmation before each tool call, and refuses when there is no UI to ask with (print and JSON modes).
-- Under `warn`, the extension skips tool calls and warns on prompts and at the end of each run. In print and JSON modes, warnings and reasons go to stderr.
+- Under `warn`, the extension skips tool calls and warns once per session for each budget (for the daily one once each day), on a prompt or at the end of a run. In print and JSON modes, warnings and reasons go to stderr.
 - Pi loads project extensions only for a trusted project (`/trust`, or `--approve` for one run).
 - Usage comes from Pi's own session files. The daily budget counts this project's Pi usage in the last 24 hours, from the directory holding the current session file, so a custom `--session-dir` works. The session budget counts the current session file.
 - The file is rewritten when `enforcement` changes and deleted when it is unset. Do not edit it.
@@ -776,7 +778,7 @@ The hook stays silent, and Claude stops normally, when:
 - Claude is already continuing because of a `Stop` hook (`stop_hook_active`),
 - the session was already asked. A marker per session id is kept under `~/.squadai/memory-hook/` for 30 days.
 
-Like `budget-hook`, it needs `squadai` on the `PATH` the harness runs hooks with, reads only the project config and the session transcript, and has a 10 second timeout.
+Like `budget-hook`, it needs `squadai` on the `PATH` the harness runs hooks with. Without it, Claude Code goes on without a message. It reads only the project config and the session transcript, and has a 10 second timeout.
 
 ### Codex
 

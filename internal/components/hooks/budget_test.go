@@ -66,6 +66,9 @@ func TestBudgetHooks_WarnOnlyReportsAndNeverFailsClosed(t *testing.T) {
 		if e.OnFailure != "" {
 			t.Errorf("%s onFailure = %q under warn, want unset", ev, e.OnFailure)
 		}
+		if want := "squadai budget-hook --event " + ev + "; exit 0"; e.Command != want {
+			t.Errorf("%s runs %q, want %q", ev, e.Command, want)
+		}
 	}
 }
 

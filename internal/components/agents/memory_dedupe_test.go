@@ -200,7 +200,7 @@ func TestNativeAgents_ProfileScope(t *testing.T) {
 			section := marker.ExtractSection(content, memorySectionID)
 			switch {
 			case tt.orchestratorFull:
-				if !strings.Contains(section, "@librarian") {
+				if !strings.Contains(section, "squadai memory promote") {
 					t.Errorf("expected full protocol, got:\n%s", section)
 				}
 			case tt.orchestratorStub:

@@ -70,10 +70,10 @@ subdirectory.` Always declare which files were actually read.
 | Adapter | Delegation | Target |
 |---|---|---|
 | `opencode` | native | every `.md` under `.opencode/agents/` |
-| `claude-code` | native | every `.md` under `.claude/agents/` (else root `CLAUDE.md`) |
-| `cursor` | native | `.cursor/rules/squadai.md` |
-| `vscode-copilot` | solo | `.github/copilot-instructions.md` |
-| `windsurf` | solo | `.windsurf/rules/squadai.md` |
+| `claude-code` | native | every `.md` under `.claude/agents/` (else root `AGENTS.md`) |
+| `cursor` | native | every `.md` under `.cursor/agents/` |
+| `pi` | native | every `.md` under `.pi/agents/` |
+| `vscode-copilot`, `windsurf`, `codex` | solo | root `AGENTS.md` |
 
 Locate the `<!-- squadai:refinement -->` / `<!-- /squadai:refinement -->`
 block in each target. **If markers are absent, skip the file with a logged

@@ -176,11 +176,10 @@ Delegates to the same command handlers used by CLI.
 ## Shipped subsystems
 
 ### Squad Refinement (`/squadai-init`)
-An in-agent slash command that reads the repository and refines installed agent/skill/command
+A Claude Code slash command that reads the repository and refines installed agent/skill/command
 templates per-codebase. State is tracked in `.squadai/.squad-refined` (JSON) by the
 `internal/squadrefine/` package, which handles drift detection and nudge throttling.
 
 ### Project Memory (`internal/memory/`)
 An indexed `docs/memory/` tree with `_inbox/`, `decisions/`, `learnings/`, and `incidents/`
-buckets. CLI: `squadai memory add|search|promote|reindex|status`. Librarian agent searches memory
-before planning. Per-adapter protocol injection (`<!-- squadai:memory-protocol -->` marker blocks).
+buckets. CLI: `squadai memory add|search|promote|reindex|status`. Per-adapter protocol injection (`<!-- squadai:memory-protocol -->` marker blocks).
