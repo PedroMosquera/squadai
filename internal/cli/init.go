@@ -389,20 +389,11 @@ func RunInit(args []string, stdout io.Writer) (err error) {
 	writeInitFile(humanOut, projectDir, standardsPath, standardsContent, force)
 
 	// Write starter skill files.
-	skillFiles := []struct {
-		name string
-		path string
-	}{
-		{"skills/shared/code-review/SKILL.md", filepath.Join(projectDir, config.ProjectConfigDir, "skills", "code-review.md")},
-		{"skills/shared/testing/SKILL.md", filepath.Join(projectDir, config.ProjectConfigDir, "skills", "testing.md")},
-		{"skills/shared/pr-description/SKILL.md", filepath.Join(projectDir, config.ProjectConfigDir, "skills", "pr-description.md")},
-		{"skills/shared/find-skills/SKILL.md", filepath.Join(projectDir, config.ProjectConfigDir, "skills", "find-skills.md")},
-	}
-	skillNames := make([]string, 0, len(skillFiles))
-	for _, sf := range skillFiles {
-		content := assets.MustRead(sf.name)
-		writeInitFile(humanOut, projectDir, sf.path, content, force)
-		skillNames = append(skillNames, sf.name)
+	skillNames := make([]string, 0, len(starterSkills))
+	for _, skill := range starterSkills {
+		asset := "skills/shared/" + skill + "/SKILL.md"
+		writeInitFile(humanOut, projectDir, filepath.Join(projectDir, config.ProjectConfigDir, "skills", skill+".md"), assets.MustRead(asset), force)
+		skillNames = append(skillNames, asset)
 	}
 
 	// Write .gitignore suggestion file.

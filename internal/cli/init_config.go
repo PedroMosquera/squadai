@@ -394,13 +394,16 @@ func selectMultiStandards(languages []string) string {
 	return strings.Join(parts, "\n\n---\n\n")
 }
 
+// starterSkills are the skills that init writes into .squadai/skills.
+var starterSkills = []string{"code-review", "testing", "pr-description", "find-skills"}
+
 // backupSetup backs up the files that init --force writes. The function that it
 // returns is for afterwards: it gives the id of the backup, or drops the backup when
 // no file has changed. In a new project there is nothing to back up.
 func backupSetup(homeDir, projectDir string) (func() (string, error), error) {
 	dir := filepath.Join(projectDir, config.ProjectConfigDir)
 	paths := []string{config.ProjectConfigPath(projectDir), filepath.Join(dir, ".gitignore-suggestion"), filepath.Join(dir, "templates", "team-standards.md")}
-	for _, skill := range []string{"code-review", "testing", "pr-description", "find-skills"} {
+	for _, skill := range starterSkills {
 		paths = append(paths, filepath.Join(dir, "skills", skill+".md"))
 	}
 	present := false

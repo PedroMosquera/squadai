@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -103,5 +104,38 @@ func TestRunInit_AC_8_NamesTheBackupWhenItFailsHalfway(t *testing.T) {
 	restoreOutput(t, id[1])
 	if readFile(t, setup) != mine {
 		t.Error("the backup does not have the setup")
+	}
+}
+
+func TestRunInit_AC_8_ForceBacksUpEveryFileThatItWrites(t *testing.T) {
+	_, project := setUpTeam(t)
+	written := func() string {
+		var out bytes.Buffer
+		if err := RunInit([]string{"--force"}, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	mine := map[string]string{}
+	for line := range strings.Lines(written()) {
+		if file, ok := strings.CutPrefix(strings.TrimSpace(line), "overwritten "); ok {
+			mine[filepath.Join(project, file)] = "mine\n"
+		}
+	}
+	if len(mine) < 6 {
+		t.Fatalf("precondition: init --force writes the templates and skills, got %v", mine)
+	}
+	mine[filepath.Join(project, ".squadai", "project.json")] = `{"version":1}`
+	for path, text := range mine {
+		writeUserFile(t, path, text)
+	}
+	written()
+	if err := RunRestore([]string{newestBackup(t)}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range mine {
+		if got := readFile(t, path); got != want {
+			t.Errorf("%s was not in the backup, it holds %.40q", path, got)
+		}
 	}
 }
