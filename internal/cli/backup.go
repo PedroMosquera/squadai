@@ -280,7 +280,8 @@ func RunBackupList(args []string, stdout io.Writer) error {
 			fmt.Fprintln(stdout, "Usage: squadai backup list [--json]")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "List all available backup snapshots. Shows the backup ID, the command that created")
-			fmt.Fprintln(stdout, "the backup (apply or manual), the number of files captured, and the status.")
+			fmt.Fprintln(stdout, "the backup (apply, remove, restore, init or manual), the number of files")
+			fmt.Fprintln(stdout, "captured, and the status.")
 			fmt.Fprintln(stdout, "Use the ID with 'squadai restore <id>' to roll back to a specific snapshot.")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "Flags:")
@@ -298,16 +299,7 @@ func RunBackupList(args []string, stdout io.Writer) error {
 		return fmt.Errorf("resolve home directory: %w", err)
 	}
 
-	merged, err := loadAndMerge(homeDir, "")
-	if err != nil {
-		// If no project config, use default backup dir.
-		merged = &domain.MergedConfig{
-			Paths: domain.PathsConfig{BackupDir: "~/.squadai/backups"},
-		}
-	}
-
-	backupDir := backup.ResolveBackupDir(merged.Paths.BackupDir, homeDir)
-	store := backup.NewStore(backupDir)
+	store := backupStore(homeDir)
 	manifests, err := store.List()
 	if err != nil {
 		return fmt.Errorf("list backups: %w", err)
@@ -334,6 +326,16 @@ func RunBackupList(args []string, stdout io.Writer) error {
 			m.ID, m.Command, len(m.AffectedFiles), m.Status)
 	}
 	return nil
+}
+
+// backupStore returns the backups of this machine, also when the settings of the user
+// cannot be read.
+func backupStore(homeDir string) *backup.Store {
+	dir := "~/.squadai/backups"
+	if merged, err := loadAndMerge(homeDir, ""); err == nil {
+		dir = merged.Paths.BackupDir
+	}
+	return backup.NewStore(backup.ResolveBackupDir(dir, homeDir))
 }
 
 // RunRestore restores files from a backup.
@@ -383,15 +385,7 @@ func RunRestore(args []string, stdout io.Writer) error {
 		return fmt.Errorf("resolve home directory: %w", err)
 	}
 
-	merged, err := loadAndMerge(homeDir, "")
-	if err != nil {
-		merged = &domain.MergedConfig{
-			Paths: domain.PathsConfig{BackupDir: "~/.squadai/backups"},
-		}
-	}
-
-	backupDir := backup.ResolveBackupDir(merged.Paths.BackupDir, homeDir)
-	store := backup.NewStore(backupDir)
+	store := backupStore(homeDir)
 
 	manifest, err := store.Get(backupID)
 	if err != nil {

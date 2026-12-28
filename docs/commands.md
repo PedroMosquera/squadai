@@ -62,6 +62,7 @@ With `--plugins=<csv>`:
 With `--force`:
 - Overwrites existing template and skill files
 - Overwrites `project.json` if it already exists
+- Backs up what it replaces first, and says how to undo it. With `--json` the backup is `backup_id`
 
 Existing files are never overwritten without `--force`. The command reports `exists` for files that are already present.
 
