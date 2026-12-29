@@ -184,7 +184,7 @@ func (i *Installer) mergeServers(agent domain.AgentID, path, projectDir string, 
 		record, known := fields[name]
 		override := slices.Contains(overrides, rootKey) || slices.Contains(overrides, serverKey(rootKey, name))
 		same := isMap && sameStart(have, want)
-		claimed := owned[name] && (!known || same || isMap && record.Started(have))
+		claimed := owned[name] && (!known || same || isMap && (record.Started(have) || record.LacksStart(have)))
 		lost := !recorded && same && namesVersion(have) && namesVersion(want) && cfg.sameValues(have, want)
 
 		merged := want
