@@ -304,6 +304,12 @@ func TestInstaller_AC_6_SaysThatARuleWithADotAndASlashMatchesNoFile(t *testing.T
 		"a deny":                     {oldRead + `,"./private/**":"deny"`, `"private/**"`},
 		"SquadAI's own rule changed": {others + `,"./.env*":"allow"`, ""},
 		"the twin of SquadAI's rule": {oldRead + `,"./secrets/**":"ask"`, ""},
+		"everything":                 {oldRead + `,"./*":"allow"`, ""},
+		"everything below":           {`"./**":"allow",` + oldRead, ""},
+		"a folder with .env files":   {oldRead + `,"./src/*":"allow"`, ""},
+		"a deny of a folder":         {oldRead + `,"./src/*":"deny"`, `"src/*"`},
+		"nothing behind the slash":   {oldRead + `,"./":"allow"`, ""},
+		"two of them":                {oldRead + `,"././x":"deny"`, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := olderProject(t, `{"permission":{"read":{`+tc.read+`}}}`, [][]string{{"read", oldEnv}})

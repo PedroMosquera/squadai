@@ -266,8 +266,8 @@ func chosenByUser(doc map[string]any, agent domain.AgentID) []string {
 type weakRule struct {
 	name string
 	is   any
-	// instead says which rule of SquadAI's it stands for, or how to write an idle one,
-	// if that is not one of SquadAI's.
+	// instead says which rule of SquadAI's it stands for, or how to write an idle one
+	// where that is safe to say.
 	instead string
 	idle    bool // it matches no file
 }
@@ -328,7 +328,7 @@ func overruling(key string, rules []rule, overlay map[string]any) []weakRule {
 				continue
 			}
 			idle := weakRule{name: key + "." + later.section + " " + jsonNote(later.glob), idle: true}
-			if wanted(rule{section: later.section, glob: glob}) == nil {
+			if without := (rule{later.section, glob, later.effect}); wanted(without) == nil && !opensMore(without, overlay) {
 				idle.instead = jsonNote(glob)
 			}
 			found = append(found, idle)
@@ -352,6 +352,21 @@ func overruling(key string, rules []rule, overlay map[string]any) []weakRule {
 		found = append(found, weakRule{name: key + "." + later.section + " " + jsonNote(later.glob), is: later.effect, instead: instead})
 	}
 	return found
+}
+
+// opensMore reports whether r would lift a rule of overlay for more than an exception
+// from it, or matches no file either.
+func opensMore(r rule, overlay map[string]any) bool {
+	if r.glob == "" || strings.HasPrefix(r.glob, "./") {
+		return true
+	}
+	for glob, effect := range openCodeSection(overlay[r.section], &fileutil.KeyOrder{}) {
+		own, _ := effect.(string)
+		if r.lifts(rule{r.section, glob, own}) && !Covers(glob, r.glob) {
+			return true
+		}
+	}
+	return false
 }
 
 func planDescription(agent domain.AgentID, doc map[string]any, order *fileutil.KeyOrder) string {
