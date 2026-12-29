@@ -281,18 +281,19 @@ func (f *file) mainTable(name string) *table {
 }
 
 // added names what the user added to or changed in the server name since SquadAI
-// wrote it as table. Codex adds tools when the user approves one, so they do not count.
+// wrote it as table. A tool that is only approved does not count: Codex asks again.
 func (f *file) added(name, table string) []string {
 	was := serverIn(table)
 	var fields []string
 	for key, value := range serverIn(f.serverText(name, f.mainTable(name))) {
-		if key == "tools" || reflect.DeepEqual(value, was[key]) {
+		if reflect.DeepEqual(value, was[key]) {
 			continue
 		}
 		parts, _ := value.(map[string]any)
 		had, _ := was[key].(map[string]any)
 		for part, v := range parts {
-			if !reflect.DeepEqual(v, had[part]) {
+			approval := key == "tools" && reflect.DeepEqual(v, map[string]any{"approval_mode": "approve"})
+			if !approval && !reflect.DeepEqual(v, had[part]) {
 				fields = append(fields, key+"."+part)
 			}
 		}

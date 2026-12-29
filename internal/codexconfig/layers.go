@@ -51,6 +51,9 @@ func worktreeConfigs(dir string) []string {
 	links, _ := fs.Glob(root, ".git/worktrees/*/gitdir")
 	var paths []string
 	for _, link := range links {
+		if info, err := fs.Stat(root, link); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
 		data, err := fs.ReadFile(root, link)
 		if err != nil {
 			continue

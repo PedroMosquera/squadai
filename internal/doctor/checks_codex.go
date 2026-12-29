@@ -23,5 +23,5 @@ func (d *Doctor) checkCodexConfig(adapter domain.Adapter) []CheckResult {
 		return []CheckResult{fail(catAgents, "codex-config", fmt.Sprintf("Codex does not start with %s: %v", path, err), "",
 			"Run 'squadai apply', which repairs what SquadAI wrote. If this stays, change the file yourself")}
 	}
-	return []CheckResult{pass(catAgents, "codex-config", "Codex can read "+path, "")}
+	return []CheckResult{pass(catAgents, "codex-config", "no problem found in "+path, "")}
 }

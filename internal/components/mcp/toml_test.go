@@ -1,6 +1,8 @@
 package mcp
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -400,6 +402,57 @@ func TestVerifyTOML_FailsOnDrift(t *testing.T) {
 	}
 	if !foundFailure {
 		t.Errorf("expected mcp-toml-servers-current failure after tamper, got %+v", results)
+	}
+}
+
+func TestVerifyTOML_AC_4_NamesAClashThatApplyCannotSolve(t *testing.T) {
+	home, project, other := t.TempDir(), t.TempDir(), t.TempDir()
+	config := filepath.Join(home, ".codex", "config.toml")
+	write := func(path, text string) {
+		t.Helper()
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte(text), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(config, fmt.Sprintf("[projects.%q]\ntrust_level = \"trusted\"\n", other))
+	clashes := func() (found []domain.VerifyResult) {
+		t.Helper()
+		inst := New(tomlTestServers())
+		actions, err := inst.Plan(codex.New(), home, project)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if actions[0].Action != domain.ActionSkip {
+			if err := inst.Apply(actions[0]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		results, err := inst.Verify(codex.New(), home, project)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range results {
+			if !r.Passed {
+				t.Errorf("%s fails right after an apply: %s", r.Check, r.Message)
+			}
+			if r.Check == "mcp-toml-clash" {
+				found = append(found, r)
+			}
+		}
+		return found
+	}
+	if found := clashes(); len(found) != 0 {
+		t.Errorf("nothing clashes yet: %+v", found)
+	}
+	data, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(config, string(data)+"\n[mcp_servers.context7.env]\nCONTEXT7_API_KEY = \"mine\"\n")
+	theirs := filepath.Join(other, ".codex", "config.toml")
+	write(theirs, "[mcp_servers.context7]\nurl = \"https://a.b\"\n")
+	if found := clashes(); len(found) != 1 || !strings.Contains(found[0].Message, theirs) || found[0].Severity != domain.SeverityWarning {
+		t.Errorf("want one warning that names %s, got %+v", theirs, found)
 	}
 }
 
