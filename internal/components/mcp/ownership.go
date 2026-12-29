@@ -184,13 +184,14 @@ func (i *Installer) mergeServers(agent domain.AgentID, path, projectDir string, 
 		record, known := fields[name]
 		override := slices.Contains(overrides, rootKey) || slices.Contains(overrides, serverKey(rootKey, name))
 		same := isMap && sameStart(have, want)
-		claimed := owned[name] && (!known || same || isMap && record.Started(have))
+		claimed := owned[name] && (!known || same || isMap && (record.Started(have) || record.LacksStart(have)))
 		lost := !recorded && same && namesVersion(have) && namesVersion(want) && cfg.sameValues(have, want)
 
 		merged := want
-		conflict, moved := false, !codexconfig.SameServer(name, have, want, i.offers(name, want))
+		startsNothing := len(codexconfig.StartOf(have)) == 0
+		conflict, moved := false, !startsNothing && !codexconfig.SameServer(name, have, want, i.offers(name, want))
 		switch {
-		case current[name] == nil:
+		case current[name] == nil, isMap && len(have) == 0:
 			claimed = true
 		case !owned[name] && reflect.DeepEqual(have, want):
 			continue

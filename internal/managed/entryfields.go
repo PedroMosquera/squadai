@@ -27,10 +27,18 @@ const keptDigests = 8
 type EntryFields map[string][]string
 
 // Started reports whether SquadAI wrote a server that starts like this one, in
-// any version of its package. What starts nothing is no server.
+// any version of its package. Version 0.11 wrote some that start nothing. The
+// start proves nothing for those, so all of their fields have to be on record.
 func (f EntryFields) Started(server map[string]any) bool {
 	start := codexconfig.StartOf(server)
-	return len(start) > 0 && f.Wrote(startField, codexconfig.AnyVersion(start))
+	return f.Wrote(startField, codexconfig.AnyVersion(start)) && (len(start) > 0 || len(f.notWritten(server)) == 0)
+}
+
+// LacksStart reports whether server starts nothing, as SquadAI wrote it once.
+// The rest of it can be the user's.
+func (f EntryFields) LacksStart(server map[string]any) bool {
+	start := codexconfig.StartOf(server)
+	return len(start) == 0 && f.Wrote(startField, codexconfig.AnyVersion(start))
 }
 
 // Wrote reports whether SquadAI gave field this value.

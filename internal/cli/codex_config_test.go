@@ -455,11 +455,12 @@ func TestCodexConfig_AServerThatStopsCodexIsLeftOutOrMadeToFit(t *testing.T) {
 	if servers["empty"] != nil || !maps.Equal(servers["remote"], map[string]any{"url": "https://a.b"}) || servers["context7"] == nil {
 		t.Errorf("servers = %v", servers)
 	}
-	for _, name := range []string{"empty", "remote"} {
-		if !strings.Contains(out, "the "+name+" server") {
-			t.Errorf("nothing about %s:\n%s", name, out)
+	for _, says := range []string{`server "empty" has no command`, "the remote server"} {
+		if !strings.Contains(out, says) {
+			t.Errorf("the output does not say %q:\n%s", says, out)
 		}
 	}
+	changeProjectSetup(t, func(setup map[string]any) { delete(setup["mcp"].(map[string]any), "empty") })
 	if err := RunVerify(nil, &bytes.Buffer{}); err != nil {
 		t.Errorf("verify: %v", err)
 	}

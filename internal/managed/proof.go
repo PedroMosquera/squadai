@@ -62,6 +62,12 @@ func setupOf(projectRoot string) (setup ProjectSetup) {
 	if read("policy.json", &policy) {
 		setup = append(setup, policy.Required)
 	}
+	known := domain.DefaultPlugins()
+	for _, part := range setup {
+		for name, def := range part.Plugins {
+			part.Plugins[name] = def.From(known[name])
+		}
+	}
 	return setup
 }
 
@@ -76,6 +82,9 @@ func isMark(key string) bool {
 }
 
 func startsAs(setup ProjectSetup, name string, server map[string]any) bool {
+	if len(server) == 0 {
+		return true // nothing in it can be the user's
+	}
 	is := codexconfig.StartOf(server)
 	starts := func(command ...string) bool {
 		return len(is) > 0 && slices.Equal(codexconfig.AnyVersion(is), codexconfig.AnyVersion(command))

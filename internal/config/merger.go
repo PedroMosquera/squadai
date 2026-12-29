@@ -222,11 +222,15 @@ func Merge(user *domain.UserConfig, project *domain.ProjectConfig, policy *domai
 			merged.Agents[name] = def
 		}
 
+		servers, plugins := domain.DefaultMCPServers(), domain.DefaultPlugins()
 		// Apply required MCP servers, overriding project MCP for locked definitions.
 		for name, def := range policy.Required.MCP {
 			field := fmt.Sprintf("mcp.%s", name)
+			mine, exists := merged.MCP[name]
+			want := completeServer(def, mine)
 			if _, isLocked := locked[field]; isLocked {
-				if _, exists := merged.MCP[name]; exists {
+				var fits bool
+				if want, fits = lockedServer(def, mine, servers[name]); exists && !fits {
 					merged.Violations = append(merged.Violations,
 						fmt.Sprintf("field %q locked by policy", field))
 				}
@@ -234,14 +238,17 @@ func Merge(user *domain.UserConfig, project *domain.ProjectConfig, policy *domai
 			if merged.MCP == nil {
 				merged.MCP = make(map[string]domain.MCPServerDef)
 			}
-			merged.MCP[name] = def
+			merged.MCP[name] = want
 		}
 
 		// Apply required plugins, overriding project plugins for locked definitions.
 		for name, def := range policy.Required.Plugins {
 			field := fmt.Sprintf("plugins.%s", name)
+			mine, exists := merged.Plugins[name]
+			want := def.From(mine)
 			if _, isLocked := locked[field]; isLocked {
-				if _, exists := merged.Plugins[name]; exists {
+				var fits bool
+				if want, fits = lockedPlugin(def, mine, plugins[name]); exists && !fits {
 					merged.Violations = append(merged.Violations,
 						fmt.Sprintf("field %q locked by policy", field))
 				}
@@ -249,7 +256,7 @@ func Merge(user *domain.UserConfig, project *domain.ProjectConfig, policy *domai
 			if merged.Plugins == nil {
 				merged.Plugins = make(map[string]domain.PluginDef)
 			}
-			merged.Plugins[name] = def
+			merged.Plugins[name] = want
 		}
 
 		// Claude config locked-field handling. Currently only one knob is
@@ -285,6 +292,7 @@ func Merge(user *domain.UserConfig, project *domain.ProjectConfig, policy *domai
 		emitClaudeAvailableModels(merged, policy)
 	}
 
+	completeFromCatalog(merged)
 	merged.PersonalAdapters, merged.PersonalComponents = personalEntries(merged, project, policy)
 	usePlainLineEndings(merged)
 	return merged
