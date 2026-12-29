@@ -266,7 +266,8 @@ func chosenByUser(doc map[string]any, agent domain.AgentID) []string {
 type weakRule struct {
 	name string
 	is   any
-	// instead says which rule of SquadAI's it stands for, or how to write an idle one.
+	// instead says which rule of SquadAI's it stands for, or how to write an idle one,
+	// if that is not one of SquadAI's.
 	instead string
 	idle    bool // it matches no file
 }
@@ -306,7 +307,8 @@ func weakRules(doc map[string]any, order *fileutil.KeyOrder, agent domain.AgentI
 }
 
 // overruling finds those of rules that decide about something that an earlier,
-// stricter one of overlay is for: all of it, its plainest form or a part of it.
+// stricter one of overlay is for: all of it, its plainest form or a part of it. It
+// also finds the user's rules that match no file.
 func overruling(key string, rules []rule, overlay map[string]any) []weakRule {
 	wanted := func(r rule) any {
 		for tool, patterns := range overlay {
@@ -319,6 +321,17 @@ func overruling(key string, rules []rule, overlay map[string]any) []weakRule {
 	var found []weakRule
 	for i, later := range rules {
 		if wanted(later) != nil {
+			continue
+		}
+		if glob, dotted := strings.CutPrefix(later.glob, "./"); dotted && later.section == "read" {
+			if isAmong(retired, later.section, later.glob) && later.effect == "deny" {
+				continue
+			}
+			idle := weakRule{name: key + "." + later.section + " " + jsonNote(later.glob), idle: true}
+			if wanted(rule{section: later.section, glob: glob}) == nil {
+				idle.instead = jsonNote(glob)
+			}
+			found = append(found, idle)
 			continue
 		}
 		var over []string
@@ -336,11 +349,7 @@ func overruling(key string, rules []rule, overlay map[string]any) []weakRule {
 		if more := len(over) - 1; more > 0 {
 			instead = fmt.Sprintf("%s and %d more", instead, more)
 		}
-		weak := weakRule{name: key + "." + later.section + " " + jsonNote(later.glob), is: later.effect, instead: instead}
-		if glob, dotted := strings.CutPrefix(later.glob, "./"); dotted && later.section == "read" {
-			weak.idle, weak.instead = true, jsonNote(glob)
-		}
-		found = append(found, weak)
+		found = append(found, weakRule{name: key + "." + later.section + " " + jsonNote(later.glob), is: later.effect, instead: instead})
 	}
 	return found
 }
@@ -358,7 +367,11 @@ func keptNotes(agent domain.AgentID, doc map[string]any, order *fileutil.KeyOrde
 	}
 	for _, r := range weakRules(doc, order, agent) {
 		if r.idle {
-			notes = append(notes, fmt.Sprintf("%s matches no file, write it as %s", r.name, r.instead))
+			note := r.name + " matches no file"
+			if r.instead != "" {
+				note += ", write it as " + r.instead
+			}
+			notes = append(notes, note)
 			continue
 		}
 		notes = append(notes, fmt.Sprintf("%s=%s kept, SquadAI would set %s", r.name, jsonNote(r.is), r.instead))
@@ -600,7 +613,10 @@ func SetByUser(projectDir, path string, agent domain.AgentID) []domain.VerifyRes
 	for _, r := range weakRules(doc, orderOf(projectDir, path), agent) {
 		message := fmt.Sprintf("%s has %s: %s, which lets more through than SquadAI's own rule, %s", path, r.name, jsonNote(r.is), r.instead)
 		if r.idle {
-			message = fmt.Sprintf("%s has %s, which matches no file, because OpenCode compares with the path from the project on. Write it as %s below SquadAI's rules", path, r.name, r.instead)
+			message = fmt.Sprintf("%s has %s, which matches no file, because OpenCode compares with the path from the project on", path, r.name)
+			if r.instead != "" {
+				message += fmt.Sprintf(". Write it as %s below SquadAI's rules", r.instead)
+			}
 		}
 		results = append(results, domain.VerifyResult{
 			Check:     "permissions-weaker-rule",

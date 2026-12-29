@@ -289,19 +289,40 @@ func TestInstaller_AC_4_ARuleTwiceOnRecordIsNoProblem(t *testing.T) {
 	wantAnswers(t, p.apply(), secretFiles, "deny")
 }
 
+func TestInstaller_AC_6_SaysNothingAboutARuleThatAnOlderVersionWrote(t *testing.T) {
+	p := olderProject(t, `{"permission":{"read":{`+oldRead+`}}}`, [][]string{{"read", oldEnv}})
+	if said := SetByUser(p.dir, p.path(), domain.AgentOpenCode); len(said) > 0 {
+		t.Errorf("SquadAI's own rule is reported as the user's: %+v", said)
+	}
+}
+
 func TestInstaller_AC_6_SaysThatARuleWithADotAndASlashMatchesNoFile(t *testing.T) {
-	const rule = `"./.env.example":"allow"`
-	p := olderProject(t, `{"permission":{"read":{`+oldRead+`,`+rule+`}}}`, [][]string{{"read", oldEnv}})
-	p.apply()
-	var said []string
-	for _, r := range SetByUser(p.dir, p.path(), domain.AgentOpenCode) {
-		said = append(said, r.Message)
-	}
-	if all := strings.Join(said, "\n"); len(said) != 1 || !strings.Contains(all, "matches no file") || !strings.Contains(all, `".env.example"`) || strings.Contains(all, "lets more through") {
-		t.Errorf("got:\n%s", all)
-	}
-	if _, again := p.plan(); !strings.Contains(again.Description, "matches no file") {
-		t.Errorf("apply says: %s", again.Description)
+	const others = `"**/.aws/credentials":"deny","**/.ssh/id_*":"deny","**/secrets/**":"deny"`
+	for name, tc := range map[string]struct{ read, better string }{
+		"an exception":               {oldRead + `,"./.env.example":"allow"`, `".env.example"`},
+		"an exception above":         {`"./.env.example":"allow",` + oldRead, `".env.example"`},
+		"a deny":                     {oldRead + `,"./private/**":"deny"`, `"private/**"`},
+		"SquadAI's own rule changed": {others + `,"./.env*":"allow"`, ""},
+		"the twin of SquadAI's rule": {oldRead + `,"./secrets/**":"ask"`, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := olderProject(t, `{"permission":{"read":{`+tc.read+`}}}`, [][]string{{"read", oldEnv}})
+			p.apply()
+			var said []string
+			for _, r := range SetByUser(p.dir, p.path(), domain.AgentOpenCode) {
+				said = append(said, r.Message)
+			}
+			all := strings.Join(said, "\n")
+			if len(said) != 1 || !strings.Contains(all, "matches no file") || strings.Contains(all, "lets more through") {
+				t.Errorf("got:\n%s", all)
+			}
+			if tc.better != "" && !strings.Contains(all, "Write it as "+tc.better) || tc.better == "" && strings.Contains(all, "Write it as") {
+				t.Errorf("want the advice %q, got:\n%s", tc.better, all)
+			}
+			if _, again := p.plan(); !strings.Contains(again.Description, "matches no file") {
+				t.Errorf("apply says: %s", again.Description)
+			}
+		})
 	}
 }
 
