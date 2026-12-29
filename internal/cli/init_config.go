@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"bytes"
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
@@ -300,37 +302,79 @@ func mergeMeta(mine, found domain.ProjectMeta) domain.ProjectMeta {
 	return mine
 }
 
-// reportMerge names the values that stay although the project looks different
-// now, and the tools that were added.
-func reportMerge(out io.Writer, existing, merged *domain.ProjectConfig, found domain.ProjectMeta) {
-	mine, kept := merged.Meta, false
-	for _, v := range []struct{ name, mine, found string }{
-		{"name", mine.Name, found.Name},
-		{"language", mine.Language, found.Language},
-		{"languages", strings.Join(mine.Languages, ", "), strings.Join(found.Languages, ", ")},
-		{"framework", mine.Framework, found.Framework},
-		{"test_command", mine.TestCommand, found.TestCommand},
-		{"build_command", mine.BuildCommand, found.BuildCommand},
-		{"lint_command", mine.LintCommand, found.LintCommand},
-		{"package_manager", mine.PackageManager, found.PackageManager},
+// keptNotes names the values that stay although the project looks different now.
+func keptNotes(mine, found domain.ProjectMeta) (notes []string) {
+	for _, v := range []struct {
+		name, mine, found string
+		same              func(a, b string) bool
+	}{
+		{name: "name", mine: mine.Name, found: found.Name},
+		{"language", mine.Language, found.Language, strings.EqualFold},
+		{"languages", strings.Join(mine.Languages, ", "), strings.Join(found.Languages, ", "), strings.EqualFold},
+		{"framework", mine.Framework, found.Framework, strings.EqualFold},
+		{name: "test_command", mine: mine.TestCommand, found: found.TestCommand},
+		{name: "build_command", mine: mine.BuildCommand, found: found.BuildCommand},
+		{name: "lint_command", mine: mine.LintCommand, found: found.LintCommand},
+		{"package_manager", mine.PackageManager, found.PackageManager, strings.EqualFold},
 	} {
-		if v.mine != "" && v.found != "" && !strings.EqualFold(v.mine, v.found) {
-			fmt.Fprintf(out, "  kept    %s %q (found %q)\n", v.name, v.mine, v.found)
-			kept = true
+		same := v.mine == v.found || v.same != nil && v.same(v.mine, v.found)
+		if v.mine != "" && v.found != "" && !same {
+			notes = append(notes, fmt.Sprintf("kept    %s %q (found %q)", v.name, v.mine, v.found))
 		}
 	}
-	if kept {
-		fmt.Fprintln(out, "          To use what was found, change it under \"meta\" in .squadai/project.json.")
+	if len(notes) > 0 {
+		notes = append(notes, "        To use what was found, change it under \"meta\" in .squadai/project.json.")
 	}
-	var added []string
-	for name := range merged.Adapters {
-		if _, before := existing.Adapters[name]; !before {
-			added = append(added, name)
+	return notes
+}
+
+// addedItems names what a merge brought in.
+func addedItems(before, after *domain.ProjectConfig) (lines []string) {
+	add := func(kind, hint string, names []string) {
+		if len(names) > 0 {
+			slices.Sort(names)
+			lines = append(lines, fmt.Sprintf("added   %s: %s%s", kind, strings.Join(names, ", "), hint))
 		}
 	}
-	if slices.Sort(added); len(added) > 0 {
-		fmt.Fprintf(out, "  added   %s (for a tool that SquadAI should leave out, set \"enabled\": false in .squadai/project.json)\n", strings.Join(added, ", "))
+	add("tools", " (for one that SquadAI should leave out, set \"enabled\": false in .squadai/project.json)", newKeys(before.Adapters, after.Adapters))
+	add("parts", "", newKeys(before.Components, after.Components))
+	add("servers", "", newKeys(before.MCP, after.MCP))
+	add("skills", "", newKeys(before.Skills, after.Skills))
+	add("plugins", "", newKeys(before.Plugins, after.Plugins))
+	return lines
+}
+
+func newKeys[V any](before, after map[string]V) (names []string) {
+	for name := range after {
+		if _, had := before[name]; !had {
+			names = append(names, name)
+		}
 	}
+	return names
+}
+
+// sameConfig compares what a and b look like in the file, where an empty map and
+// none are the same.
+func sameConfig(a, b *domain.ProjectConfig) bool {
+	x, errA := json.Marshal(a)
+	y, errB := json.Marshal(b)
+	return errA == nil && errB == nil && bytes.Equal(x, y)
+}
+
+// unknownKey returns the first key in project.json at path that has no place in
+// domain.ProjectConfig, in quotes, or "". Writing the file drops it.
+func unknownKey(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(new(domain.ProjectConfig)); err != nil {
+		_, name, _ := strings.Cut(err.Error(), "unknown field ")
+		return name
+	}
+	return ""
 }
 
 func isZeroMemoryConfig(c domain.MemoryConfig) bool {
@@ -445,7 +489,7 @@ func selectMultiStandards(languages []string) string {
 // starterSkills are the skills that init writes into .squadai/skills.
 var starterSkills = []string{"code-review", "testing", "pr-description", "find-skills"}
 
-// backupSetup backs up the files that init --force writes. The function that it
+// backupSetup backs up the files that init can replace. The function that it
 // returns is for afterwards: it gives the id of the backup, or drops the backup when
 // no file has changed. In a new project there is nothing to back up.
 func backupSetup(homeDir, projectDir string) (func() (string, error), error) {

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -95,6 +96,87 @@ func TestInitMerge_AC_3_CanBeUndone(t *testing.T) {
 	restoreOutput(t, id[1])
 	if got := readFile(t, setup); got != mine {
 		t.Errorf("project.json = %s, want the user's", got)
+	}
+}
+
+// noBackupsPossible puts a file where the backups belong.
+func noBackupsPossible(t *testing.T, home string) {
+	t.Helper()
+	dir := filepath.Join(home, ".squadai", "backups")
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	writeUserFile(t, dir, "in the way")
+}
+
+func TestInitMerge_AC_3_NeedsABackupOnlyForAChange(t *testing.T) {
+	home, project := setUpTeam(t)
+	mergeOutput(t)
+	setup := filepath.Join(project, ".squadai", "project.json")
+	noBackupsPossible(t, home)
+	mine := readFile(t, setup)
+
+	if out := mergeOutput(t); strings.Contains(out, "backup") {
+		t.Errorf("a merge without a change speaks of a backup:\n%s", out)
+	}
+	var out bytes.Buffer
+	if err := RunInit([]string{"--merge", "--methodology=conventional"}, &out); err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Errorf("a merge that cannot be undone went on: %v\n%s", err, out.String())
+	}
+	if got := readFile(t, setup); got != mine {
+		t.Errorf("project.json changed:\n%s", got)
+	}
+}
+
+func TestInitMerge_AC_5_LeavesAFileWithoutNewsAloneAndNamesWhatAWriteDrops(t *testing.T) {
+	_, project := setUpTeam(t)
+	mergeOutput(t)
+	setup := filepath.Join(project, ".squadai", "project.json")
+	mine := strings.Replace(readFile(t, setup), "{", "{\n      \"notes\": \"ours\",", 1)
+	writeUserFile(t, setup, mine)
+
+	if out := mergeOutput(t); strings.Contains(out, "notes") || strings.Contains(out, "restore") {
+		t.Errorf("nothing was dropped, but the output says:\n%s", out)
+	}
+	if got := readFile(t, setup); got != mine {
+		t.Fatalf("a merge without news wrote project.json:\n%s", got)
+	}
+	out := mergeOutput(t, "--methodology=conventional")
+	if !regexp.MustCompile(`(?m)^  dropped .*"notes"`).MatchString(out) {
+		t.Errorf("the output does not name the key that went:\n%s", out)
+	}
+}
+
+func TestInitMerge_AC_1_ACommandInOtherLettersIsAnotherCommand(t *testing.T) {
+	_, project := setUpTeam(t)
+	writeUserFile(t, filepath.Join(project, "go.mod"), "module example.com/found\n")
+	editProject(t, project, func(cfg map[string]any) {
+		cfg["meta"] = map[string]any{"name": "Found", "language": "go", "test_command": "GO test ./..."}
+	})
+	out := mergeOutput(t)
+	for _, want := range []string{`kept    name "Found" (found "found")`, `kept    test_command "GO test ./..."`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the output lacks %s:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "kept    language") {
+		t.Errorf("the language is the same:\n%s", out)
+	}
+}
+
+func TestInitMerge_AC_4_NamesTheItemsItAdds(t *testing.T) {
+	_, project := setUpTeam(t)
+	mergeOutput(t)
+	editProject(t, project, func(cfg map[string]any) {
+		delete(object(cfg, "mcp"), "context7")
+		delete(object(cfg, "skills"), "testing")
+		delete(object(cfg, "components"), "memory")
+	})
+	out := mergeOutput(t)
+	for kind, name := range map[string]string{"servers": "context7", "skills": "testing", "parts": "memory"} {
+		if !regexp.MustCompile(`(?m)^  added   ` + kind + `: ` + name + `$`).MatchString(out) {
+			t.Errorf("the output does not name %s under %s:\n%s", name, kind, out)
+		}
 	}
 }
 

@@ -61,10 +61,10 @@ With `--plugins=<csv>`:
 - Omit to skip plugin installation
 
 With `--merge`:
-- Keeps what `project.json` says and adds what is missing: tools found on this machine, parts, skills and servers
+- Keeps the settings in `project.json` and adds what is missing: tools found on this machine, parts, skills and servers, also those that you deleted. It names what it adds. For a tool, part, server or plugin that should stay out, set `"enabled": false` instead of deleting it
 - Name, language and commands under `meta` stay as they are. Where the project looks different now, it prints both values, and you change the file if you want the new one. Commands that are missing are filled in when the language is still the same
 - `--methodology` with another way of working replaces the team and its commands
-- Names the tools it adds. Set `"enabled": false` for one that SquadAI should leave out
+- Writes `project.json` only when something changes. A key that this version of SquadAI does not know goes then, and the output names it
 - Backs up what it changes first, and says how to undo it. With `--json` the backup is `backup_id`
 
 With `--force`:
