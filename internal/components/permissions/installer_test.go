@@ -204,7 +204,7 @@ func TestApply_OpenCodeWritesPermissionStructure(t *testing.T) {
 			t.Errorf("expected bash[%q] = ask", cmd)
 		}
 	}
-	for _, path := range denyPaths {
+	for _, path := range []string{".env*", "**/.env*", "secrets/**", "**/secrets/**", ".aws/credentials", "**/.aws/credentials", ".ssh/id_*", "**/.ssh/id_*"} {
 		if read[path] != "deny" {
 			t.Errorf("expected read[%q] = deny", path)
 		}
@@ -791,7 +791,7 @@ func TestApply_OpenCodeStringPermissionKeepsSafetyRules(t *testing.T) {
 				}
 			}
 		}
-		if !keys["git push --force*"] || !keys["./.env*"] {
+		if !keys["git push --force*"] || !keys[".env*"] {
 			t.Errorf("safety rules missing after apply: %v", sections)
 		}
 	})

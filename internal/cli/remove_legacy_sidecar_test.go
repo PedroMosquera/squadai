@@ -10,8 +10,8 @@ import (
 )
 
 // legacyPermissionProject applies with user-owned permission files in place,
-// then rewrites the sidecar to what the pre-change binary recorded: the whole
-// permissions and permission keys with no managed_paths.
+// then rewrites the sidecar and OpenCode's read rules to what 0.10 wrote: the
+// whole permissions and permission keys with no managed_paths.
 func legacyPermissionProject(t *testing.T) string {
 	t.Helper()
 	return legacyPermissionProjectWith(t,
@@ -61,6 +61,10 @@ func legacyPermissionProjectWith(t *testing.T, claudeSeed, opencodeSeed string) 
 		delete(entry, "managed_paths")
 	}
 	delete(doc, "created_files")
+	config := parseJSON(t, readFile(t, "opencode.json"))
+	object(config, "permission")["read"] = map[string]any{"**/.aws/credentials": "deny", "**/.ssh/id_*": "deny", "**/secrets/**": "deny", "./.env*": "deny"}
+	older, _ := json.MarshalIndent(config, "", "  ")
+	writeUserFile(t, filepath.Join(project, "opencode.json"), string(older))
 	legacy, _ := json.MarshalIndent(doc, "", "  ")
 	if err := os.WriteFile(sidecar, legacy, 0o644); err != nil {
 		t.Fatal(err)

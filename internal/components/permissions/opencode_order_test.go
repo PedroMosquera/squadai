@@ -203,14 +203,14 @@ func TestApply_OpenCodeRules_LastMatchStillDecides(t *testing.T) {
 		{"C_3 blanket allow first", `{"bash":{"*":"allow"}}`, "bash", "sudo rm x", "ask"},
 		{"C_3 blanket allow last", `{"bash":{"git *":"ask","*":"allow"}}`, "bash", "sudo rm x", "ask"},
 		{"C_3 broader allow between other rules", `{"bash":{"*":"ask","rm *":"deny","git push *":"allow"}}`, "bash", "git push --force origin", "ask"},
-		{"C_3 top-level allow", `{"*":"allow"}`, "read", "./.env.local", "deny"},
+		{"C_3 top-level allow", `{"*":"allow"}`, "read", ".env.local", "deny"},
 		{"C_1 blanket deny with an allow list", `{"bash":{"*":"deny","git status*":"allow"}}`, "bash", "sudo rm x", "deny"},
 		{"C_1 broader deny", `{"bash":{"rm*":"deny"}}`, "bash", "rm -rf /x", "deny"},
 		{"C_1 narrower deny", `{"bash":{"rm -rf /home*":"deny"}}`, "bash", "rm -rf /home/x", "deny"},
 		{"C_1 narrower deny leaves the rest on ask", `{"bash":{"rm -rf /home*":"deny"}}`, "bash", "rm -rf /etc", "ask"},
 		{"C_1 top-level deny", `{"*":"deny"}`, "bash", "sudo rm x", "deny"},
 		{"C_1 top-level deny before a bash section", `{"*":"deny","bash":{"git status*":"allow"}}`, "bash", "sudo rm x", "deny"},
-		{"user exception to a SquadAI rule", `{"read":{"*":"allow","./.env.example":"allow"}}`, "read", "./.env.example", "allow"},
+		{"user exception to a SquadAI rule", `{"read":{"*":"allow",".env.example":"allow"}}`, "read", ".env.example", "allow"},
 		{"user exception with a single-character wildcard", `{"bash":{"*":"ask","rm -rf /?":"allow"}}`, "bash", "rm -rf /x", "allow"},
 		{"C_1 shell section", `{"shell":{"*":"allow","rm*":"deny"}}`, "bash", "rm -rf /x", "deny"},
 		{"C_1 shell deny as a word", `{"shell":"deny"}`, "bash", "sudo rm x", "deny"},
@@ -221,7 +221,7 @@ func TestApply_OpenCodeRules_LastMatchStillDecides(t *testing.T) {
 		{"C_1 partial deny under *", `{"*":{"*":"ask","rm -rf /home*":"deny"}}`, "bash", "rm -rf /home/x", "deny"},
 		{"C_1 partial deny with a single-character wildcard", `{"*":{"*":"ask","rm -r? /home*":"deny"}}`, "bash", "rm -rf /home/x", "deny"},
 		{"C_3 partial deny under * leaves other rules in", `{"*":{"*":"allow","rm -rf /home*":"deny"}}`, "bash", "sudo rm x", "ask"},
-		{"C_3 partial deny under * keeps SquadAI's deny", `{"*":{"./.env.prod":"deny"}}`, "read", "./.env.local", "deny"},
+		{"C_3 partial deny under * keeps SquadAI's deny", `{"*":{".env.prod":"deny"}}`, "read", ".env.local", "deny"},
 		{"same pattern in another section", `{"bash":{"sudo rm*":"allow"},"shell":{"git *":"ask"}}`, "bash", "sudo rm x", "allow"},
 		{"C_1 word deny", `{"bash":"deny"}`, "bash", "sudo rm x", "deny"},
 		{"C_1 word ask keeps deciding", `{"bash":"ask"}`, "bash", "npm test", "ask"},
@@ -230,8 +230,8 @@ func TestApply_OpenCodeRules_LastMatchStillDecides(t *testing.T) {
 		{"C_2 word allow after a top-level deny", `{"*":"deny","bash":"allow"}`, "bash", "npm test", "allow"},
 		{"C_1 one word for everything", `"deny"`, "bash", "sudo rm x", "deny"},
 		{"C_2 one word for everything", `"ask"`, "edit", "x", "ask"},
-		{"C_3 one word for everything", `"allow"`, "read", "./.env.local", "deny"},
-		{"SquadAI rule next to that exception", `{"read":{"*":"allow","./.env.example":"allow"}}`, "read", "./.env.local", "deny"},
+		{"C_3 one word for everything", `"allow"`, "read", ".env.local", "deny"},
+		{"SquadAI rule next to that exception", `{"read":{"*":"allow",".env.example":"allow"}}`, "read", ".env.local", "deny"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -311,7 +311,7 @@ func TestApply_OpenCodeRules_AC_2_NewSectionsAreSorted(t *testing.T) {
 	for _, r := range writtenRules(t, applyOpenCode(t, `{}`)) {
 		got = append(got, r.action+" "+r.pattern)
 	}
-	if len(got) != len(confirmCommands)+len(denyPaths) || !slices.IsSorted(got) {
+	if len(got) != len(confirmCommands)+2*len(denyPaths) || !slices.IsSorted(got) {
 		t.Errorf("a new file must list the rules as earlier releases did, got %q", got)
 	}
 }
@@ -321,7 +321,7 @@ func TestApply_OpenCodeRules_C_1_C_2_NeverWeaker(t *testing.T) {
 	effects := []string{"allow", "ask", "deny"}
 	patterns := map[string][]string{
 		"bash": {"", "*", "rm*", "rm *", "rm -rf /home*", `rm -rf \\home*`, `rm -rf \\*`, "sudo *", "git *", "git push *", "git push --force*", "g*h", "npm *", "n*", "d?*", "*/home*"},
-		"read": {"*", "./*", "./.env*", "./.env.example", "**/secrets/**", "*.go", "**/.ssh/*", "*key"},
+		"read": {"*", "./*", ".env*", ".env.example", "**/secrets/**", "*.go", "**/.ssh/*", "*key"},
 	}
 	for _, s := range []string{"shell", "bas*", "sh*"} {
 		patterns[s] = patterns["bash"]
@@ -329,7 +329,7 @@ func TestApply_OpenCodeRules_C_1_C_2_NeverWeaker(t *testing.T) {
 	patterns["*"] = append(slices.Clone(patterns["bash"]), patterns["read"][1:]...)
 	requests := map[string][]string{
 		"bash": {"rm -rf /home/x", "rm -rf /", "rm -rf ~/x", "rm x", "sudo rm x", "sudo ls", "git push", "git push --force o", "git push -f o", "git rebase main", "git status", "npm test", "nvm", "dd if=/dev/zero"},
-		"read": {"./.env", "./.env.example", "./main.go", "a/secrets/b", "a/.ssh/id_rsa", "a/.ssh/config", "a/.aws/credentials", "a/key"},
+		"read": {".env", ".env.example", "main.go", "secrets/b", "a/secrets/b", ".ssh/id_rsa", "a/.ssh/id_rsa", "a/.ssh/config", "a/.aws/credentials", "a/key"},
 	}
 	dir := t.TempDir()
 	rng := rand.New(rand.NewSource(1))
@@ -387,12 +387,12 @@ func TestApply_OpenCodeRules_C_1_C_2_NeverWeaker(t *testing.T) {
 
 func TestApply_OpenCodeRules_C_1_ASwitchAddedAfterTheRulesNeverMakesThemWeaker(t *testing.T) {
 	strength := map[string]int{"allow": 0, "ask": 1, "deny": 2}
-	requests := map[string][]string{"bash": {"rm -rf /", "sudo rm x", "git push -f o", "git push", "ls"}, "read": {"./.env", "./.env.example", "./main.go"}}
+	requests := map[string][]string{"bash": {"rm -rf /", "sudo rm x", "git push -f o", "git push", "ls"}, "read": {".env", ".env.example", "main.go"}}
 	rng := rand.New(rand.NewSource(1))
 	lifted, settled := 0, 0
 	for n := 0; n < 300; n++ {
 		var sections []string
-		for _, s := range []string{`"*":"allow"`, `"bash":{"git *":"allow","rm*":"deny"}`, `"shell":{"sudo *":"allow"}`, `"bash":{"*":"allow"}`, `"bash":"deny"`, `"bash":{}`, `"read":{}`, `"read":{"./.env.example":"allow"}`, `"read":"ask"`, `"edit":"deny"`} {
+		for _, s := range []string{`"*":"allow"`, `"bash":{"git *":"allow","rm*":"deny"}`, `"shell":{"sudo *":"allow"}`, `"bash":{"*":"allow"}`, `"bash":"deny"`, `"bash":{}`, `"read":{}`, `"read":{".env.example":"allow"}`, `"read":"ask"`, `"edit":"deny"`} {
 			name, _, _ := strings.Cut(s, ":")
 			if rng.Intn(3) == 0 && !strings.Contains(strings.Join(sections, ","), name+":") {
 				sections = append(sections, s)
@@ -471,7 +471,7 @@ func TestApply_OpenCodeRules_C_1_ASwitchAddedAfterTheRulesNeverMakesThemWeaker(t
 }
 
 func TestApply_OpenCodeRules_ASwitchKeepsThemOutOnlyWhereItDecides(t *testing.T) {
-	const env, code = "./.env", "./main.go"
+	const env, code = ".env", "main.go"
 	for name, tc := range map[string]struct {
 		file           string
 		version        int
@@ -493,11 +493,9 @@ func TestApply_OpenCodeRules_ASwitchKeepsThemOutOnlyWhereItDecides(t *testing.T)
 }
 
 func matchesOverlay(action, resource string) bool {
-	patterns := confirmCommands
-	if action == "read" {
-		patterns = denyPaths
-	}
-	for _, p := range patterns {
+	sections, _ := overlayForAgent(domain.AgentOpenCode)["permission"].(map[string]any)
+	patterns, _ := sections[action].(map[string]any)
+	for p := range patterns {
 		if globMatch(p, resource) {
 			return true
 		}
@@ -536,7 +534,7 @@ func TestStrip_AC_1_KeepsUserKeyOrder(t *testing.T) {
 }
 
 func TestApplyThenRemove_OpenCodeWordRewrittenByTheUserKeepsTheirRules(t *testing.T) {
-	const rewritten = `{"permission":{"bash":{"*":"allow","sudo rm*":"ask"},"read":{"./.env*":"deny"}}}`
+	const rewritten = `{"permission":{"bash":{"*":"allow","sudo rm*":"ask"},"read":{".env*":"deny"}}}`
 	got := applyThenEditThenInspect(t, opencode.New(), "opencode.json", `{"permission":"deny"}`, rewritten)
 	var want map[string]any
 	if err := json.Unmarshal([]byte(rewritten), &want); err != nil {

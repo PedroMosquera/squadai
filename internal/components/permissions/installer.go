@@ -27,7 +27,7 @@ func init() {
 	managed.RegisterOwnEntries("files.readonlyInclude", func(_ managed.ProjectSetup, path []string, value any) bool {
 		return len(path) == 1 && value == true && slices.Contains(denyPaths, path[0])
 	})
-	openCode, _ := overlayForAgent(domain.AgentOpenCode)["permission"].(map[string]any)
+	openCode := openCodeRules()
 	managed.RegisterOwnEntries("permission", func(_ managed.ProjectSetup, path []string, effect any) bool {
 		section := path[0]
 		if section == "shell" {
@@ -41,12 +41,36 @@ func init() {
 	})
 }
 
-// denyPaths lists file patterns that should be denied for reading.
+// denyPaths lists file patterns that should be denied for reading, as Claude Code and VS Code
+// read them.
 var denyPaths = []string{
 	"./.env*",
 	"**/secrets/**",
 	"**/.aws/credentials",
 	"**/.ssh/id_*",
+}
+
+// retired are the rules for OpenCode that only earlier versions wrote.
+var retired = [][]string{{"read", "./.env*"}}
+
+// openCodeRules returns the rules that some version of SquadAI writes for OpenCode.
+func openCodeRules() map[string]any {
+	rules, _ := overlayForAgent(domain.AgentOpenCode)["permission"].(map[string]any)
+	for _, path := range retired {
+		setRule(rules, path, "deny")
+	}
+	return rules
+}
+
+// firstOpenCodeRules returns those of the versions that recorded no single rule. Any
+// other rule in their files is the user's.
+func firstOpenCodeRules() map[string]any {
+	rules, _ := overlayForAgent(domain.AgentOpenCode)["permission"].(map[string]any)
+	delete(rules, "read")
+	for _, glob := range denyPaths {
+		setRule(rules, []string{"read", glob}, "deny")
+	}
+	return rules
 }
 
 // confirmCommands lists Bash patterns that require user confirmation before
@@ -66,6 +90,9 @@ var confirmCommands = []string{
 func init() {
 	for _, agent := range []domain.AgentID{domain.AgentClaudeCode, domain.AgentOpenCode, domain.AgentVSCodeCopilot} {
 		for key, overlay := range overlayForAgent(agent) {
+			if agent == domain.AgentOpenCode {
+				overlay = firstOpenCodeRules()
+			}
 			managed.RegisterLegacyOwnership(key, metaKey, func(current any) [][]string {
 				if _, isMap := overlay.(map[string]any); !isMap && reflect.DeepEqual(overlay, current) {
 					return [][]string{{}}
@@ -239,8 +266,10 @@ func chosenByUser(doc map[string]any, agent domain.AgentID) []string {
 type weakRule struct {
 	name string
 	is   any
-	// instead says which rule of SquadAI's it stands for.
+	// instead says which rule of SquadAI's it stands for, or how to write an idle one
+	// where that is safe to say.
 	instead string
+	idle    bool // it matches no file
 }
 
 // weakRules finds the rules in doc that are weaker than SquadAI's for the very
@@ -254,7 +283,7 @@ func weakRules(doc map[string]any, order *fileutil.KeyOrder, agent domain.AgentI
 		for _, pattern := range slices.Sorted(maps.Keys(wants)) {
 			is, set := has[pattern]
 			if want := wants[pattern]; set && (want == true && is != true || managed.RuleStrength(is) < managed.RuleStrength(want)) {
-				found = append(found, weakRule{where + " " + jsonNote(pattern), is, jsonNote(want)})
+				found = append(found, weakRule{name: where + " " + jsonNote(pattern), is: is, instead: jsonNote(want)})
 			}
 		}
 	}
@@ -278,7 +307,8 @@ func weakRules(doc map[string]any, order *fileutil.KeyOrder, agent domain.AgentI
 }
 
 // overruling finds those of rules that decide about something that an earlier,
-// stricter one of overlay is for: all of it, its plainest form or a part of it.
+// stricter one of overlay is for: all of it, its plainest form or a part of it. It
+// also finds the user's rules that match no file.
 func overruling(key string, rules []rule, overlay map[string]any) []weakRule {
 	wanted := func(r rule) any {
 		for tool, patterns := range overlay {
@@ -291,6 +321,17 @@ func overruling(key string, rules []rule, overlay map[string]any) []weakRule {
 	var found []weakRule
 	for i, later := range rules {
 		if wanted(later) != nil {
+			continue
+		}
+		if glob, dotted := strings.CutPrefix(later.glob, "./"); dotted && later.section == "read" {
+			if isAmong(retired, later.section, later.glob) && later.effect == "deny" {
+				continue
+			}
+			idle := weakRule{name: key + "." + later.section + " " + jsonNote(later.glob), idle: true}
+			if without := (rule{later.section, strings.ToLower(glob), later.effect}); wanted(without) == nil && !opensMore(without, overlay) {
+				idle.instead = jsonNote(glob)
+			}
+			found = append(found, idle)
 			continue
 		}
 		var over []string
@@ -308,9 +349,24 @@ func overruling(key string, rules []rule, overlay map[string]any) []weakRule {
 		if more := len(over) - 1; more > 0 {
 			instead = fmt.Sprintf("%s and %d more", instead, more)
 		}
-		found = append(found, weakRule{key + "." + later.section + " " + jsonNote(later.glob), later.effect, instead})
+		found = append(found, weakRule{name: key + "." + later.section + " " + jsonNote(later.glob), is: later.effect, instead: instead})
 	}
 	return found
+}
+
+// opensMore reports whether r would lift a rule of overlay for more than an exception
+// from it, or matches no file either. OpenCode 2 can ignore letter case, so r is in lower case.
+func opensMore(r rule, overlay map[string]any) bool {
+	if r.glob == "" || strings.HasPrefix(r.glob, "./") {
+		return true
+	}
+	for glob, effect := range openCodeSection(overlay[r.section], &fileutil.KeyOrder{}) {
+		own, _ := effect.(string)
+		if r.lifts(rule{r.section, glob, own}) && !Covers(glob, r.glob) {
+			return true
+		}
+	}
+	return false
 }
 
 func planDescription(agent domain.AgentID, doc map[string]any, order *fileutil.KeyOrder) string {
@@ -325,6 +381,14 @@ func keptNotes(agent domain.AgentID, doc map[string]any, order *fileutil.KeyOrde
 		notes = append(notes, fmt.Sprintf("%s=%s kept, you set it yourself", key, jsonNote(doc[key])))
 	}
 	for _, r := range weakRules(doc, order, agent) {
+		if r.idle {
+			note := r.name + " matches no file"
+			if r.instead != "" {
+				note += ", write it as " + r.instead
+			}
+			notes = append(notes, note)
+			continue
+		}
 		notes = append(notes, fmt.Sprintf("%s=%s kept, SquadAI would set %s", r.name, jsonNote(r.is), r.instead))
 	}
 	if agent == domain.AgentOpenCode {
@@ -531,9 +595,13 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 		if len(missing) > 0 {
 			present.Message += ": " + strings.Join(missing, ", ")
 		}
-	} else if len(against) > 0 {
-		present.Passed, present.Severity = false, domain.SeverityWarning
-		present.Message = fmt.Sprintf("%s has rules of SquadAI's that the next apply takes out: %s", targetPath, strings.Join(against, ", "))
+	}
+	if len(against) > 0 {
+		goes := fmt.Sprintf("%s has rules of SquadAI's that the next apply takes out: %s", targetPath, strings.Join(against, ", "))
+		if present.Message != "" {
+			goes = present.Message + "; " + goes
+		}
+		present.Passed, present.Severity, present.Message = false, domain.SeverityWarning, goes
 	}
 	return append([]domain.VerifyResult{present}, SetByUser(projectDir, targetPath, adapter.ID())...), nil
 }
@@ -558,12 +626,19 @@ func SetByUser(projectDir, path string, agent domain.AgentID) []domain.VerifyRes
 		})
 	}
 	for _, r := range weakRules(doc, orderOf(projectDir, path), agent) {
+		message := fmt.Sprintf("%s has %s: %s, which lets more through than SquadAI's own rule, %s", path, r.name, jsonNote(r.is), r.instead)
+		if r.idle {
+			message = fmt.Sprintf("%s has %s, which matches no file, because OpenCode compares with the path from the project on", path, r.name)
+			if r.instead != "" {
+				message += fmt.Sprintf(". Write it as %s below SquadAI's rules", r.instead)
+			}
+		}
 		results = append(results, domain.VerifyResult{
 			Check:     "permissions-weaker-rule",
 			Passed:    true,
 			Severity:  domain.SeverityWarning,
 			Component: string(domain.ComponentPermissions),
-			Message:   fmt.Sprintf("%s has %s: %s, which lets more through than SquadAI's own rule, %s", path, r.name, jsonNote(r.is), r.instead),
+			Message:   message,
 		})
 	}
 	return results
@@ -672,15 +747,21 @@ func (i *Installer) withOverlay(projectDir, path string, doc map[string]any, ord
 			tools := toolSwitches{switches(doc["tools"]), order.Child("tools").Keys()}
 			asked, _ := i.declared[string(agent)].Settings[k].(map[string]any)
 			current, _ := doc[k].(map[string]any)
-			var own [][]string
+			own, err := managed.OwnPaths(projectDir, path, k, doc[k])
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("read which rules are SquadAI's: %w", err)
+			}
+			own = slices.DeleteFunc(own, func(path []string) bool {
+				return len(path) == 2 && reflect.DeepEqual(valueIn(asked, path), valueIn(current, path))
+			})
+			gone = slices.DeleteFunc(slices.Clone(own), func(path []string) bool { return !isAmong(retired, path[0], path[1]) })
+			if len(gone) > 0 {
+				rest, places := withoutRules(current, order.Child(k), gone)
+				existing[k], *order.Child(k) = rest, *places
+			}
 			if len(tools.words) > 0 {
-				if own, err = managed.OwnPaths(projectDir, path, k, doc[k]); err != nil {
-					return nil, nil, nil, fmt.Errorf("read which rules are SquadAI's: %w", err)
-				}
-				own = slices.DeleteFunc(own, func(path []string) bool {
-					return len(path) == 2 && reflect.DeepEqual(valueIn(asked, path), valueIn(current, path))
-				})
-				if existing[k], gone = tools.without(existing[k], order.Child(k), own); existing[k] == nil {
+				left, more := tools.without(existing[k], order.Child(k), own)
+				if existing[k], gone = left, append(more, gone...); left == nil {
 					delete(existing, k)
 				}
 			}
@@ -815,7 +896,9 @@ func overlayForAgent(id domain.AgentID) map[string]interface{} {
 		}
 		read := make(map[string]interface{}, len(denyPaths))
 		for _, p := range denyPaths {
-			read[p] = "deny"
+			// OpenCode compares with the path from the project on, and "**/" needs a folder in it.
+			name := strings.TrimPrefix(strings.TrimPrefix(p, "./"), "**/")
+			read[name], read["**/"+name] = "deny", "deny"
 		}
 		return map[string]interface{}{
 			"permission": map[string]interface{}{
@@ -1013,7 +1096,11 @@ func (t toolSwitches) without(permission any, order *fileutil.KeyOrder, own [][]
 func withoutRules(permission map[string]any, order *fileutil.KeyOrder, paths [][]string) (map[string]any, *fileutil.KeyOrder) {
 	rest, places := maps.Clone(permission), order.Clone()
 	for _, path := range paths {
-		section := maps.Clone(rest[path[0]].(map[string]any))
+		section, there := rest[path[0]].(map[string]any)
+		if !there {
+			continue
+		}
+		section = maps.Clone(section)
 		delete(section, path[1])
 		places.Child(path[0]).Remove(path[1])
 		if rest[path[0]] = section; len(section) == 0 {

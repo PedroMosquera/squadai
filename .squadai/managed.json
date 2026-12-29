@@ -81,6 +81,70 @@
             ]
           }
         }
+      },
+      "managed_paths": {
+        "permission": [
+          [
+            "bash",
+            "dd if=*"
+          ],
+          [
+            "bash",
+            "git push --force*"
+          ],
+          [
+            "bash",
+            "git push -f*"
+          ],
+          [
+            "bash",
+            "git rebase*"
+          ],
+          [
+            "bash",
+            "rm -rf /*"
+          ],
+          [
+            "bash",
+            "rm -rf ~*"
+          ],
+          [
+            "bash",
+            "sudo rm*"
+          ],
+          [
+            "read",
+            "**/.aws/credentials"
+          ],
+          [
+            "read",
+            "**/.env*"
+          ],
+          [
+            "read",
+            "**/.ssh/id_*"
+          ],
+          [
+            "read",
+            "**/secrets/**"
+          ],
+          [
+            "read",
+            ".aws/credentials"
+          ],
+          [
+            "read",
+            ".env*"
+          ],
+          [
+            "read",
+            ".ssh/id_*"
+          ],
+          [
+            "read",
+            "secrets/**"
+          ]
+        ]
       }
     }
   },
