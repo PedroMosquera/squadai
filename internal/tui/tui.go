@@ -121,6 +121,7 @@ type Model struct {
 	quickExtras             map[string]bool       // keyed by quickExtraOption.key
 	before                  *domain.ProjectConfig // the setup being changed, nil for a new one
 	setupFlow               bool                  // this apply follows a setup
+	setupNotes              []string              // what that setup has to say
 
 	// Review of the changes an apply wants to make. Apply waits on reviewReply.
 	review      reviewModel
@@ -207,6 +208,7 @@ type commandResult struct {
 // its output is not taken for that of the apply that follows.
 type setupSavedMsg struct {
 	output string
+	notes  []string
 	err    error
 }
 
@@ -279,11 +281,8 @@ func (m Model) saveSetup() (Model, tea.Cmd) {
 	}
 	return m, func() tea.Msg {
 		var buf bytes.Buffer
-		err := cli.RunInit(args, &buf)
-		if err == nil {
-			err = cli.SaveSwitches(workingDir(), switches)
-		}
-		return setupSavedMsg{output: buf.String(), err: err}
+		notes, err := cli.ChangeSetup(args, &buf, switches)
+		return setupSavedMsg{output: buf.String(), notes: notes, err: err}
 	}
 }
 
@@ -340,6 +339,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.quitAsked {
 			return m.quit()
 		}
+		m.setupNotes = msg.notes
 		return m.startApply()
 	case commandResult:
 		m.output, m.err, m.blocked, m.writing = msg.output, msg.err, msg.blocked, false

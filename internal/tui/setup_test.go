@@ -113,6 +113,38 @@ func TestQuickStyles_NameWhatTheirPresetSets(t *testing.T) {
 	}
 }
 
+func TestChangeSetup_AC_6_SaysWhatStayedAndHowToUndo(t *testing.T) {
+	for _, applies := range []bool{true, false} {
+		a := newAppliedApp(t, "--agents=opencode,claude-code", "--mcp=context7,sentry")
+		a.write("go.mod", "module example.com/found\n")
+		cfg := a.saved()
+		cfg.Meta.Name = "shop"
+		if err := config.SaveProject(a.project, cfg); err != nil {
+			t.Fatal(err)
+		}
+		a.openMenu()
+		a.press("3")
+		for a.m.screen != screenQuickSummary {
+			if a.m.screen == screenQuickAgents {
+				a.press("down", " ")
+			}
+			a.press("enter")
+		}
+		a.press("enter")
+		a.wait("the review", on(screenReview))
+		if applies {
+			a.press("y")
+			a.wait("the end of the setup", on(screenQuickDone))
+		} else {
+			a.press("esc")
+			a.wait("the canceled screen", on(screenApplyCanceled))
+		}
+		a.shows("Good to know", `name "shop" (found "found")`)
+		a.press("G")
+		a.shows("squadai restore")
+	}
+}
+
 func TestChangeSetup_StartsFromTheAnswersAndStoresEveryChange(t *testing.T) {
 	a := newAppliedApp(t, "--preset=solo-power", "--agents=opencode,claude-code,codex", "--mcp=context7,sentry")
 	cfg := a.saved()

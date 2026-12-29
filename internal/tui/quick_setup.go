@@ -312,11 +312,16 @@ func (m Model) quickDonePage() page {
 		p.add("")
 		p.add(notes...)
 	}
-	if notes := m.applyNotes(); notes != "" {
-		p.add("", headingStyle.Render("Good to know"))
-		p.add(outputLines(notes, width)...)
-	}
+	p.add(goodToKnow(append(slices.Clone(m.setupNotes), m.applyNotes()), width)...)
 	return p
+}
+
+func goodToKnow(notes []string, width int) []string {
+	text := strings.TrimSpace(strings.Join(notes, "\n"))
+	if text == "" {
+		return nil
+	}
+	return append([]string{"", headingStyle.Render("Good to know")}, outputLines(text, width)...)
 }
 
 // applyNotes returns the notes in the output of the last apply, with short paths.
