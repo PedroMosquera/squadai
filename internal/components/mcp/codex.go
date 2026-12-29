@@ -3,14 +3,11 @@ package mcp
 import (
 	"fmt"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/codexconfig"
 	"github.com/PedroMosquera/squadai/internal/domain"
-	"github.com/PedroMosquera/squadai/internal/fileutil"
 )
 
 const tomlPrefix = "mcp:toml:"
@@ -132,15 +129,7 @@ func (i *Installer) applyTOMLConfigFile(action domain.PlannedAction) error {
 	if p.Problem != nil {
 		return fmt.Errorf("change %s: %w", action.TargetPath, p.Problem)
 	}
-	if p.Next != p.Now {
-		if err := os.MkdirAll(filepath.Dir(action.TargetPath), 0755); err != nil {
-			return fmt.Errorf("create config dir: %w", err)
-		}
-		if _, err := fileutil.WriteAtomic(action.ProjectDir, action.TargetPath, []byte(p.Next), 0644); err != nil {
-			return fmt.Errorf("write MCP TOML config: %w", err)
-		}
-	}
-	return p.Record()
+	return p.Write(action.ProjectDir, false)
 }
 
 func (i *Installer) verifyTOMLConfigFile(adapter domain.Adapter, targetPath string) ([]domain.VerifyResult, error) {

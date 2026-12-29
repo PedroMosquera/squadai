@@ -38,6 +38,17 @@ type FileSnapshot struct {
 	Target string `json:"target,omitempty"`
 	// Link is what Path said when it was a link. Versions up to 0.11.1 ignore it.
 	Link string `json:"link,omitempty"`
+	// Left says what the run left at Path, for a file that all projects share: a
+	// checksum or noFile. It is empty when that is unknown.
+	Left string `json:"left,omitempty"`
+
+	// Part says that a restore changes only what the project has in the file.
+	Part bool `json:"-"`
+	// Whole says why the file goes back as a whole although others changed it.
+	Whole string `json:"-"`
+	// servers are those of the project at the time, for a file with Part.
+	servers map[string]string
+	mayGo   bool
 }
 
 // file returns where the content of snap was, links followed.

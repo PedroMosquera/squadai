@@ -147,7 +147,9 @@ The folders have mode 0700 and the files 0600, because settings files may hold t
 
 Manifest fields: `id`, `timestamp`, `command`, `project`, `affected_files`, `status`.
 
-Each `FileSnapshot` records: `path`, `existed_before`, `checksum_before`, `backup_file`, `mode`.
+Each `FileSnapshot` records: `path`, `existed_before`, `checksum_before`, `backup_file`, `mode`. For the files that all projects share, `~/.codex/config.toml` and the records about it, `left` says what the run left there. With it, `restore` can tell whether something else changed the file.
+
+A restore uses more than one backup. `AsOf` adds the files that later backups of the same project have, each from the oldest one, and decides what happens to the shared files.
 
 ### `internal/verify`
 

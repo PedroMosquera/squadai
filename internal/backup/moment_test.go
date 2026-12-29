@@ -180,3 +180,20 @@ func TestAsOf_C_2_KnowsAProjectByAnotherName(t *testing.T) {
 	m.want("a", "a0")
 	m.want("b", "")
 }
+
+func TestRollback_AC_7_NotesWhatItLeft(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	m := newMoment(t)
+	config := filepath.Join(home, ".codex", "config.toml")
+	made, err := m.store.SnapshotFiles(m.project, []string{config}, "apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.store.Rollback(made.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := m.store.Get(made.ID); err != nil || got.AffectedFiles[0].Left != noFile {
+		t.Errorf("the note says %+v, %v", got, err)
+	}
+}

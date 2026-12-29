@@ -70,6 +70,28 @@ func TestHistory_AC_5_ShowsWhatARestoreTakesBackSinceThen(t *testing.T) {
 	a.shows("- " + filepath.Join("docs", "later.md"))
 }
 
+func TestHistory_AC_6_SaysWhatHappensToCodexsConfig(t *testing.T) {
+	for name, tc := range map[string]struct{ added, want string }{
+		"user added a server": {"\n[mcp_servers.mine]\ncommand = \"x\"\n", "Only the part of this project goes back: 2 files"},
+		"nobody can read it":  {"\noops = = 1\n", "! All of ~/.codex/config.toml goes back"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newAppliedApp(t)
+			path := filepath.Join(a.home, ".codex", "config.toml")
+			text, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, append(text, tc.added...), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			a.openHistory()
+			a.press("enter")
+			a.shows(tc.want)
+		})
+	}
+}
+
 func TestHistory_EmptyAndUnreadable(t *testing.T) {
 	a := newSetUpApp(t)
 	a.press("5")

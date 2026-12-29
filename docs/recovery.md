@@ -125,9 +125,15 @@ What stays:
 - `docs/memory` and the Git hooks
 - The files of other projects. When the backup is of another project than the one you are in, the first line of the output says which one it changes
 
+Codex has one `~/.codex/config.toml` for all projects, and you and Codex change it too:
+
+- When nothing else changed the file since the backup, it goes back byte for byte, and is removed if it did not exist
+- Otherwise only the servers of this project go back to those of that time. Everything else stays as it is now: your settings and servers, the folders you trust and the servers of other projects. The output says so, and names the copy of the whole file from that time
+- The file goes back as a whole when it is gone or cannot be read now, or when SquadAI's servers were in it without a record of whose they are, as with versions before v0.11.1. When that takes something away, the output says why, and names the copy of the file as it was before the restore
+
 More details:
 
-- When you deleted a later backup, or a backup is of an older version that does not name its project, SquadAI does not know what that run changed. Such a file stays as it is now. A backup that names no project restores only its own files
+- When you deleted a later backup, or a backup is of an older version that does not name its project, SquadAI does not know what that run changed. Such a file stays as it is now. Backups of older versions often do not have `.squadai/project.json` either. The output says so, because the next `apply` goes by that file. A backup that names no project restores only its own files
 - A **link** comes back as a link, and the file behind it gets its original content. When the link would lead to another place now, for example because its folder is gone, the original content comes back as a file instead
 - The files as they are now go into a backup of their own first. The last line of the output has its ID, so you can undo the restore
 - A file that cannot be changed is named and left as it is, the others are restored, and the command exits non-zero
@@ -152,6 +158,7 @@ Each manifest contains:
 - Timestamp (UTC)
 - Command that triggered the backup
 - List of affected files with checksums
+- For Codex's configuration, a checksum of what the run left there
 - Current status
 
 File contents are stored as numbered copies in the `files/` subdirectory. SHA-256 checksums are recorded for integrity verification.

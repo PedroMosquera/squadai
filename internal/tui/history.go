@@ -128,7 +128,7 @@ func (m Model) historyPage() page {
 		now := time.Now()
 		var options []option
 		for _, b := range m.history.backups {
-			back, gone, _ := restoreEffect(b, workingDir(), m.homeDir)
+			back, gone, _, _ := restoreEffect(b, workingDir(), m.homeDir)
 			desc := "before " + visible(b.Command) + ". Restoring writes " + count(len(back), "file", "files")
 			if len(gone) > 0 {
 				desc += " and deletes " + count(len(gone), "file", "files")
@@ -178,20 +178,24 @@ func (m Model) eventLines(width int) []string {
 }
 
 // restoreEffect splits a backup into the files a restore writes back and the
-// ones it deletes, and reports how many of them are outside the project.
-func restoreEffect(b backup.Manifest, projectDir, homeDir string) (back, gone []string, outside int) {
+// ones it deletes, with those of which it changes only the part of this project, and
+// reports how many of them are outside the project.
+func restoreEffect(b backup.Manifest, projectDir, homeDir string) (back, gone, part []string, outside int) {
 	for _, f := range b.AffectedFiles {
 		if _, ok := within(f.Path, projectDir); !ok {
 			outside++
 		}
 		shown := visible(showPath(f.Path, projectDir, homeDir))
-		if f.ExistedBefore {
+		switch {
+		case f.Part:
+			part = append(part, shown)
+		case f.ExistedBefore:
 			back = append(back, shown)
-		} else {
+		default:
 			gone = append(gone, shown)
 		}
 	}
-	return back, gone, outside
+	return back, gone, part, outside
 }
 
 func (m Model) handleRestoreKey(key string) (tea.Model, tea.Cmd) {
@@ -211,7 +215,7 @@ func (m Model) handleRestoreKey(key string) (tea.Model, tea.Cmd) {
 func (m Model) restorePage() page {
 	width := m.canvas().inner()
 	b := m.restoring
-	back, gone, outside := restoreEffect(b, workingDir(), m.homeDir)
+	back, gone, part, outside := restoreEffect(b, workingDir(), m.homeDir)
 	p := page{title: "Restore a backup", side: projectName(), scrolls: true}
 	p.add(facts(width,
 		[2]string{"Made", b.Timestamp.Local().Format("2 Jan 2006 15:04") + ", before " + visible(b.Command)},
@@ -221,6 +225,11 @@ func (m Model) restorePage() page {
 	p.add(styled(warnStyle, wrap("! This replaces the current files. A backup of them is made first.", width))...)
 	if outside > 0 {
 		p.add(styled(warnStyle, wrap("! "+count(outside, "file is", "files are")+" outside this project.", width))...)
+	}
+	for _, f := range b.AffectedFiles {
+		if f.Whole != "" {
+			p.add(styled(warnStyle, wrap("! All of "+visible(showPath(f.Path, workingDir(), m.homeDir))+" goes back, also what other projects have there, because "+visible(f.Whole)+".", width))...)
+		}
 	}
 	section := func(title string, paths []string, mark string) {
 		if len(paths) == 0 {
@@ -232,6 +241,7 @@ func (m Model) restorePage() page {
 		}
 	}
 	section("Written back: "+count(len(back), "file", "files"), back, successStyle.Render("+"))
+	section("Only the part of this project goes back: "+count(len(part), "file", "files"), part, successStyle.Render("+"))
 	section("Deleted, because the backup was made before they existed: "+count(len(gone), "file", "files"), gone, errorStyle.Render("-"))
 	p.keys = []keyHint{{"y", "restore"}, {"↑↓", "scroll"}, {"esc", "back"}}
 	return p

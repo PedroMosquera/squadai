@@ -208,6 +208,12 @@ loop:
 		_ = cleanup.Record(e.projectDir, settled(report.Steps))
 	}
 
+	if report.BackupID != "" && report.Success {
+		// Best effort: without the note, a restore changes only this project's part of
+		// the files that all projects share.
+		_ = e.backupStore.NoteLeft(report.BackupID)
+	}
+
 	e.sink.Send(Event{Type: EventPipelineDone, Total: total})
 	return report, nil
 }

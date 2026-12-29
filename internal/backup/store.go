@@ -154,7 +154,11 @@ func (s *Store) Rollback(id string) error {
 	if err := s.restoreFiles(*manifest); err != nil {
 		return err
 	}
-	return s.setStatus(id, "rolled_back")
+	if err := s.setStatus(id, "rolled_back"); err != nil {
+		return err
+	}
+	_ = s.NoteLeft(id) // best effort, the files are back
+	return nil
 }
 
 // Restore restores all files of m, which can come from AsOf, and marks its manifest as
@@ -175,13 +179,18 @@ func (s *Store) setStatus(id, status string) error {
 	return s.writeManifest(id, manifest)
 }
 
+// CopyOf returns the file with the content that f, a file of m, had.
+func (s *Store) CopyOf(m Manifest, f FileSnapshot) string {
+	return filepath.Join(s.baseDir, m.ID, filepath.FromSlash(f.BackupFile))
+}
+
 // SnapshotCurrent backs up the files that Restore of manifest would change, as they
 // are now.
 func (s *Store) SnapshotCurrent(manifest Manifest, command string) (*Manifest, error) {
 	project := manifest.ProjectDir()
 	paths := make([]string, 0, len(manifest.AffectedFiles))
 	add := func(snap FileSnapshot) {
-		if whyLeftAlone(project, snap) == nil {
+		if snap.Part || whyLeftAlone(project, snap) == nil {
 			paths = append(paths, snap.Path)
 		}
 	}
@@ -289,10 +298,10 @@ func Since(m Manifest, ofProject []Manifest) []Manifest {
 // m has, and what only the later backups of the project have, each from the oldest one.
 // A run backs up a file before it changes it, so that is how the file was until then.
 func (s *Store) AsOf(m Manifest, later []Manifest) Manifest {
-	project := m.ProjectDir()
+	project, runs := m.ProjectDir(), append([]Manifest{m}, later...)
 	var files []FileSnapshot
 	listed, oldest := map[string]bool{}, map[string]FileSnapshot{}
-	for _, b := range append([]Manifest{m}, later...) {
+	for _, b := range runs {
 		for _, snap := range b.AffectedFiles {
 			if b.ID != m.ID {
 				snap.BackupFile = "../" + b.ID + "/" + snap.BackupFile
@@ -318,7 +327,7 @@ func (s *Store) AsOf(m Manifest, later []Manifest) Manifest {
 			}
 		}
 	}
-	m.AffectedFiles = files
+	m.AffectedFiles = s.sharedFiles(project, files, runs)
 	return m
 }
 
@@ -363,7 +372,7 @@ func (s *Store) restoreFiles(manifest Manifest) error {
 	dir, project := filepath.Join(s.baseDir, manifest.ID), manifest.ProjectDir()
 	var files, links []FileSnapshot
 	for _, snap := range manifest.AffectedFiles {
-		if snap.Link == "" {
+		if snap.Link == "" || snap.Part {
 			files = append(files, snap)
 		} else {
 			links = append(links, snap)
@@ -415,6 +424,9 @@ func whyLeftAlone(project string, snap FileSnapshot) error {
 }
 
 func restoreFile(backupDir, project string, snap FileSnapshot) error {
+	if snap.Part {
+		return restorePart(project, snap)
+	}
 	if err := whyLeftAlone(project, snap); err != nil {
 		return err
 	}

@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/backup"
+	"github.com/PedroMosquera/squadai/internal/codexconfig"
+	"github.com/PedroMosquera/squadai/internal/config"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
@@ -281,6 +284,7 @@ func RunBackupCreate(args []string, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("create backup: %w", err)
 	}
+	_ = store.NoteLeft(manifest.ID)
 
 	if jsonOut {
 		data, err := json.MarshalIndent(manifest, "", "  ")
@@ -378,6 +382,32 @@ func backupStore(homeDir string) *backup.Store {
 	return backup.NewStore(backup.ResolveBackupDir(dir, homeDir))
 }
 
+// sharedNotes says how the restore of m treated the config that all projects share.
+func sharedNotes(store *backup.Store, m, undo backup.Manifest) string {
+	copyIn := func(b backup.Manifest, path string) string {
+		for _, f := range b.AffectedFiles {
+			if f.Path == path && f.ExistedBefore {
+				return store.CopyOf(b, f)
+			}
+		}
+		return ""
+	}
+	var notes strings.Builder
+	for _, f := range m.AffectedFiles {
+		switch {
+		case f.Part && codexconfig.IsConfig(f.Path):
+			fmt.Fprintf(&notes, "Note: %s is for all projects, and something else changed it since the backup. Only the servers of this project went back, the rest stays as it was.", f.Path)
+			if then := copyIn(m, f.Path); then != "" {
+				fmt.Fprintf(&notes, " The whole file at the time of the backup is in %s.", then)
+			}
+			fmt.Fprintln(&notes)
+		case f.Whole != "":
+			fmt.Fprintf(&notes, "Note: %s went back as a whole, because %s. What you, Codex or other projects changed there since is in %s.\n", f.Path, domain.OneLine(f.Whole), copyIn(undo, f.Path))
+		}
+	}
+	return notes.String()
+}
+
 // gone returns the files that were there when backup m was made and are not now.
 func gone(m *backup.Manifest) []string {
 	var paths []string
@@ -407,8 +437,9 @@ func RunRestore(args []string, stdout io.Writer) error {
 			fmt.Fprintln(stdout, "Bring a project back to the moment of a backup. Files that existed then get their")
 			fmt.Fprintln(stdout, "content back; files that did not exist are removed. That includes the setup and what")
 			fmt.Fprintln(stdout, "SquadAI changed in the project after the backup. Files that no backup from then on")
-			fmt.Fprintln(stdout, "has stay as they are. The backup ID is printed after every apply and can be listed")
-			fmt.Fprintln(stdout, "with 'squadai backup list'. The current files are backed up first, and the output")
+			fmt.Fprintln(stdout, "has stay as they are, and so does what others changed in ~/.codex/config.toml.")
+			fmt.Fprintln(stdout, "The backup ID is printed after every apply and can be listed with")
+			fmt.Fprintln(stdout, "'squadai backup list'. The current files are backed up first, and the output")
 			fmt.Fprintln(stdout, "says how to undo the restore.")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "Flags:")
@@ -448,14 +479,20 @@ func RunRestore(args []string, stdout io.Writer) error {
 	if err != nil {
 		return exitcode.ErrBackupNotFound(backupID)
 	}
-	if project := manifest.ProjectDir(); project != "" && !jsonOut && !fileutil.SameFile(project, projectDir) {
-		fmt.Fprintf(stdout, "This backup is of another project: %s\n", domain.OneLine(project))
+	if project := manifest.ProjectDir(); project != "" && !fileutil.SameFile(project, projectDir) {
+		out := stdout
+		if jsonOut {
+			out = os.Stderr
+		}
+		fmt.Fprintf(out, "This backup is of another project: %s\n", domain.OneLine(project))
 	}
 
 	all, err := store.List()
 	if err != nil {
 		return fmt.Errorf("list backups: %w", err)
 	}
+	setup := config.ProjectConfigPath(manifest.ProjectDir())
+	hasSetup := slices.ContainsFunc(manifest.AffectedFiles, func(f backup.FileSnapshot) bool { return f.Path == setup })
 	later := backup.Since(*manifest, backup.Of(all, manifest.ProjectDir()))
 	*manifest = store.AsOf(*manifest, later)
 	since := ""
@@ -474,12 +511,17 @@ func RunRestore(args []string, stdout io.Writer) error {
 		}
 		fmt.Fprintf(stdout, "Dry run: would restore %d file(s) from backup %s\n%s", len(manifest.AffectedFiles), backupID, since)
 		for _, f := range manifest.AffectedFiles {
-			if f.Link != "" {
+			if f.Part {
+				fmt.Fprintf(stdout, "  change  %s, only what is of this project\n", f.Path)
+			} else if f.Link != "" {
 				fmt.Fprintf(stdout, "  restore %s, a link to %s in the backup\n", f.Path, f.Link)
 			} else if f.ExistedBefore {
 				fmt.Fprintf(stdout, "  restore %s\n", f.Path)
 			} else {
 				fmt.Fprintf(stdout, "  remove  %s\n", f.Path)
+			}
+			if f.Whole != "" {
+				fmt.Fprintf(stdout, "    all of it, because %s\n", domain.OneLine(f.Whole))
 			}
 		}
 		return nil
@@ -491,6 +533,7 @@ func RunRestore(args []string, stdout io.Writer) error {
 	}
 	status := "restored"
 	failed := store.Restore(*manifest)
+	_ = store.NoteLeft(undo.ID)
 	if failed != nil {
 		status = "failed"
 		failed = fmt.Errorf("restore: %w (to undo what is done already, run: squadai restore %s)", failed, undo.ID)
@@ -515,13 +558,23 @@ func RunRestore(args []string, stdout io.Writer) error {
 		}
 		fmt.Fprintln(stdout, string(data))
 	}
-	if jsonOut || failed != nil {
+	if failed != nil {
 		return failed
+	}
+	notes := sharedNotes(store, *manifest, *undo)
+	if _, err := os.Stat(setup); err == nil && manifest.ProjectDir() != "" && !hasSetup {
+		notes += fmt.Sprintf("Note: this backup does not have the setup of that time. Look at %s before the next apply.\n", setup)
+	}
+	if jsonOut {
+		fmt.Fprint(os.Stderr, notes)
+		return nil
 	}
 
 	fmt.Fprintf(stdout, "Restored %d file(s) from backup %s.\n%s", len(manifest.AffectedFiles), backupID, since)
 	for _, f := range manifest.AffectedFiles {
-		if target, err := os.Readlink(f.Path); err == nil {
+		if f.Part {
+			fmt.Fprintf(stdout, "  changed  %s, only what is of this project\n", f.Path)
+		} else if target, err := os.Readlink(f.Path); err == nil {
 			fmt.Fprintf(stdout, "  restored %s, a link to %s\n", f.Path, target)
 		} else if f.ExistedBefore {
 			fmt.Fprintf(stdout, "  restored %s\n", f.Path)
@@ -529,6 +582,7 @@ func RunRestore(args []string, stdout io.Writer) error {
 			fmt.Fprintf(stdout, "  removed  %s\n", f.Path)
 		}
 	}
+	fmt.Fprint(stdout, notes)
 	fmt.Fprintf(stdout, "To undo: squadai restore %s\n", undo.ID)
 	return nil
 }
