@@ -127,11 +127,11 @@ What stays:
 
 Codex has one `~/.codex/config.toml` for all projects, and you and Codex change it too:
 
-- When nothing else changed the file since the backup, it goes back byte for byte, and is removed if it did not exist. A server of SquadAI's that would stop Codex now, because a project has one of that name in its own `.codex/config.toml` since, stays out
+- When nothing else changed the file since the backup, it goes back byte for byte, and is removed if it did not exist.
 - Otherwise only the servers of this project go back to those of that time. Everything else stays as it is now: your settings and servers, the folders you trust and the servers of other projects. The output says so, and names the copy of the whole file from that time
 - The output names the servers of this project that stay out, because Codex would not start with them, because you have one of that name now, or because another project set it up differently. It also names the settings that you added to a server that goes
-- The file goes back as a whole when it is gone or cannot be read now, or when SquadAI's servers were in it without a record of whose they are. That is so for backups of versions before v0.11.1. A backup that v0.11.1 or v0.11.2 made with `backup create` has no record either. SquadAI then uses the one in the next backup of the project, if it fits the servers in the file. When the whole file takes something away, the output says why, and names the copy of the file as it was before the restore
-- When Codex would not start with the file as it is after the restore, the output says that too
+- The file goes back as a whole when it is gone or cannot be read now, or when SquadAI's servers were in it without a record of whose they are. That is so for backups of versions before v0.11.1, and for those that v0.11.1 and v0.11.2 made with `backup create`. When that takes something away, the output says why, and names the copy of the file as it was before the restore
+- When Codex would not start with the file of that time, because it is broken or a project has a server of the same name and another kind by now, the output says so. `squadai apply` repairs what is SquadAI's in it
 
 More details:
 

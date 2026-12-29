@@ -130,6 +130,20 @@ func TestHistory_AC_10_SaysWhatARestoreCannotBringBack(t *testing.T) {
 	}
 }
 
+func TestHistory_AC_10_SaysWhenCodexWouldNotStart(t *testing.T) {
+	a := newAppliedApp(t)
+	a.edit(func(cfg *domain.ProjectConfig) { delete(cfg.MCP, "context7") })
+	if err := cli.RunApply([]string{"--no-review"}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	a.write(".codex/config.toml", "[mcp_servers.context7]\nurl = \"https://example.com\"\n")
+	a.openHistory()
+	a.press("enter")
+	if body := strings.Join(strings.Fields(a.body()), " "); !strings.Contains(body, "of that time needs a look before you start Codex") {
+		t.Errorf("the screen does not say that Codex would not start:\n%s", body)
+	}
+}
+
 func TestHistory_AC_5_LooksAtTheFilesWhenABackupIsOpened(t *testing.T) {
 	a := newAppliedApp(t)
 	a.openHistory()

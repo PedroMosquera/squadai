@@ -81,7 +81,7 @@ func (m Model) handleHistoryKey(key string) (tea.Model, tea.Cmd) {
 	if key == "enter" && m.listCursor < len(m.history.backups) {
 		b, h := m.history.backups[m.listCursor], m.history
 		m.restoring = h.store.AsOf(b, backup.Since(b, backup.Of(h.backups, b.ProjectDir())))
-		m.unreadable = h.store.Unreadable(b)
+		m.restoreNotes = cli.RestoreNotes(h.store, m.restoring)
 		m.scroll = 0
 		m.screen = screenRestoreConfirm
 	}
@@ -215,11 +215,11 @@ func (m Model) restorePage() page {
 	for _, f := range b.AffectedFiles {
 		if f.Plan != nil && f.Plan.Problem != nil {
 			p.add(styled(warnStyle, wrap("! "+visible(showPath(f.Path, workingDir(), m.homeDir))+" stays as it is: "+visible(f.Plan.Problem.Error()), width))...)
-		} else if f.Because != "" && !f.Part {
-			p.add(styled(warnStyle, wrap("! All of "+visible(showPath(f.Path, workingDir(), m.homeDir))+" goes back, also what other projects have there, because "+visible(f.Because)+".", width))...)
+		} else if f.Whole != "" {
+			p.add(styled(warnStyle, wrap("! All of "+visible(showPath(f.Path, workingDir(), m.homeDir))+" goes back, also what other projects have there, because "+visible(f.Whole)+".", width))...)
 		}
 	}
-	for _, note := range cli.RestoreNotes(b, m.unreadable) {
+	for _, note := range m.restoreNotes {
 		p.add(styled(warnStyle, wrap("! "+visible(note), width))...)
 	}
 	section := func(title string, paths []string, mark string) {

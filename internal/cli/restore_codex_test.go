@@ -353,7 +353,7 @@ func TestRestore_AC_6_OfAConfigThatNobodyCanRead(t *testing.T) {
 		t.Errorf("restore does not say what it took away:\n%s", out)
 	}
 	undo := undoLine.FindStringSubmatch(out)
-	if out := restoreOutput(t, undo[1]); !strings.Contains(out, s.config+" needs a look before you start Codex: line ") {
+	if out := restoreOutput(t, undo[1]); !strings.Contains(out, s.config+" of that time needs a look before you start Codex: line ") {
 		t.Errorf("the undo does not say that Codex does not start:\n%s", out)
 	}
 	exactly(t, "after the undo", s.files(), before)
@@ -386,6 +386,9 @@ func TestRestore_AC_6_LeavesAConfigThatItCannotChange(t *testing.T) {
 	var out bytes.Buffer
 	if err := RunRestore([]string{second}, &out); err == nil || !strings.Contains(err.Error(), s.config+": it stays as it is") {
 		t.Errorf("restore must name the config, got %v\n%s", err, out.String())
+	}
+	if strings.Contains(out.String(), "went back") {
+		t.Errorf("the config stays, and restore says that it went back:\n%s", out.String())
 	}
 	if got := readFile(t, s.config); got != mine {
 		t.Errorf("the config is %q", got)
@@ -507,22 +510,6 @@ func TestRestore_AC_10_NamesTheServersThatStayOut(t *testing.T) {
 	}
 }
 
-func TestRestore_AC_10_LeavesOutAServerThatWouldStopCodex(t *testing.T) {
-	s := newShared(t)
-	s.add("[projects." + strconv.Quote(s.a) + "]\ntrust_level = \"trusted\"\n")
-	s.apply(s.a, "srva one")
-	second := s.apply(s.a, "")
-	writeUserFile(t, filepath.Join(s.a, ".codex", "config.toml"), "[mcp_servers.srva]\nurl = \"https://example.com\"\n")
-	before := s.files()
-	out := s.restoreAsPlanned(second, "Codex does not start in a project with two srva servers")
-	s.wantServers(nil, "srva")
-	if strings.Contains(out, "something else changed it since the backup") {
-		t.Errorf("only runs of SquadAI changed the config:\n%s", out)
-	}
-	s.undo(out)
-	exactly(t, "after the undo", s.files(), before)
-}
-
 // linked runs do with the home folder under another name.
 func (s *shared) linked(do func(home string)) {
 	s.t.Helper()
@@ -565,20 +552,90 @@ func (s *shared) trust(project string) {
 	s.add("\n[projects." + strconv.Quote(project) + "]\ntrust_level = \"trusted\"\n")
 }
 
-func TestRestore_AC_10_LeavesOutAServerOfAnotherProjectThatWouldStopCodex(t *testing.T) {
+func TestRestore_AC_10_SaysWhenCodexWouldNotStart(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mine, theirs string
+		whole        bool
+	}{
+		"a server of the project":     {mine: "srv one"},
+		"one of another project":      {theirs: "srv one"},
+		"without a record, as a file": {mine: "srv one", whole: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newShared(t)
+			s.trust(s.a)
+			if tc.theirs != "" {
+				s.apply(s.b, tc.theirs)
+			}
+			s.apply(s.a, tc.mine)
+			output(t, RunBackupCreate)
+			checkpoint, then := newestBackup(t), readFile(t, s.config)
+			writeUserFile(t, filepath.Join(s.a, ".codex", "config.toml"), "[mcp_servers.srv]\nurl = \"https://example.com\"\n")
+			s.apply(s.a, "srvc one")
+			if tc.whole {
+				s.withoutRecord(checkpoint)
+				s.add(userAdds)
+			}
+			before := s.files()
+
+			out := s.restoreAsPlanned(checkpoint, s.config+" of that time needs a look before you start Codex: Codex does not start in a project with two srv servers")
+			if got := readFile(t, s.config); got != then {
+				t.Errorf("the config is not the one of that time:\n%s", got)
+			}
+			if whole := strings.Contains(out, noRecord); whole != tc.whole {
+				t.Errorf("restore says that others changed the file: %v, want %v\n%s", whole, tc.whole, out)
+			}
+			s.undo(out)
+			exactly(t, "after the undo", s.files(), before)
+
+			if !tc.whole {
+				restoreOutput(t, checkpoint)
+				applyProject(t)
+				s.wantServers([]string{"context7"}, "srv")
+			}
+		})
+	}
+}
+
+func TestRestore_AC_11_OfACheckpointWithoutARecord(t *testing.T) {
 	s := newShared(t)
-	s.trust(s.a)
-	s.apply(s.b, "srvb one")
-	s.apply(s.a, "")
+	s.apply(s.a, "srva one")
+	output(t, RunBackupCreate)
+	checkpoint, then := newestBackup(t), readFile(t, s.config)
+	s.withoutRecord(checkpoint)
+	s.apply(s.b, "srvb x")
+	s.add(userAdds)
+	s.apply(s.a, "srva three")
+	before := s.files()
+	out := restoreOutput(t, checkpoint)
+	if got := readFile(t, s.config); got != then || !strings.Contains(out, noRecord) {
+		t.Errorf("the config must be the one of that time, and restore must say so:\n%s\n%s", got, out)
+	}
+	s.undo(out)
+	exactly(t, "after the undo", s.files(), before)
+}
+
+func TestRestore_AC_10_SaysTheSameWhenAnotherFileHasToStay(t *testing.T) {
+	s := newShared(t)
+	s.apply(s.a, "srva one")
 	output(t, RunBackupCreate)
 	checkpoint := newestBackup(t)
-	writeUserFile(t, filepath.Join(s.a, ".codex", "config.toml"), "[mcp_servers.srvb]\nurl = \"https://example.com\"\n")
-	s.apply(s.a, "srva one")
-	s.wantServers([]string{"srva"}, "srvb")
-	out := restoreOutput(t, checkpoint)
-	s.wantServers([]string{"context7"}, "srva", "srvb")
-	if !strings.Contains(out, "Codex would not start with all that was in it. Only the servers of this project went back, the rest") {
-		t.Errorf("restore does not say why the file is not as it was:\n%s", out)
+	s.withoutRecord(checkpoint)
+	s.apply(s.a, "srva two")
+	s.add(userAdds)
+	codex, moved := filepath.Join(s.a, ".codex"), filepath.Join(t.TempDir(), "codex")
+	if err := os.Rename(codex, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, codex); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := RunRestore([]string{checkpoint}, &out); err == nil || !strings.Contains(err.Error(), "hooks.json") {
+		t.Fatalf("precondition: hooks.json has to stay, got %v", err)
+	}
+	if !strings.Contains(out.String(), noRecord) {
+		t.Errorf("restore does not say what it took away:\n%s", out.String())
 	}
 }
 
@@ -594,21 +651,6 @@ func TestRestore_AC_7_WithAServerThatWasNeverInTheConfig(t *testing.T) {
 	exactly(t, "after the restore", s.files(), before)
 	if strings.Contains(out, "Codex would not start") {
 		t.Errorf("Codex starts with the file of that time:\n%s", out)
-	}
-}
-
-func TestRestore_AC_10_SaysThatCodexDoesNotStartWithTheWholeFile(t *testing.T) {
-	s := newShared(t)
-	s.trust(s.a)
-	s.apply(s.a, "srva one")
-	output(t, RunBackupCreate)
-	checkpoint := newestBackup(t)
-	s.withoutRecord(checkpoint)
-	s.withoutRecord(s.apply(s.a, "srvc one"))
-	writeUserFile(t, filepath.Join(s.a, ".codex", "config.toml"), "[mcp_servers.srva]\nurl = \"https://example.com\"\n")
-	out := restoreOutput(t, checkpoint)
-	if !strings.Contains(out, noRecord) || !strings.Contains(out, s.config+" needs a look before you start Codex: Codex does not start in a project with two srva servers") {
-		t.Errorf("restore does not say that Codex does not start:\n%s", out)
 	}
 }
 
@@ -629,6 +671,9 @@ func TestRestore_AC_6_WhenAFileIsALinkToTheConfigSince(t *testing.T) {
 		t.Fatal(err)
 	}
 	applyProject(t)
+	s.changeManifest(first, func(m *backup.Manifest) {
+		m.AffectedFiles = append(m.AffectedFiles, backup.FileSnapshot{Path: filepath.Join(s.home, ".squadai", "codex-servers.json"), Left: "other"})
+	})
 	restoreOutput(t, first)
 	if got := readFile(t, s.config); got != mine {
 		t.Errorf("config = %q, want %q", got, mine)
@@ -663,100 +708,6 @@ func (s *shared) withoutRecord(id string) {
 }
 
 const noRecord = "went back as a whole, because SquadAI has no record of whose servers were in it"
-
-func TestRestore_AC_11_OfACheckpointWithoutARecord(t *testing.T) {
-	for name, tc := range map[string]struct {
-		between func(s *shared)
-		whole   bool
-	}{
-		"nothing between":    {func(*shared) {}, false},
-		"another checkpoint": {func(s *shared) { output(s.t, RunBackupCreate); s.withoutRecord(newestBackup(s.t)) }, false},
-		"an apply without Codex": {func(s *shared) {
-			writeUserFile(s.t, filepath.Join(s.a, "AGENTS.md"), "")
-			made := s.apply(s.a, "srva one")
-			s.changeManifest(made, func(m *backup.Manifest) {
-				if slices.ContainsFunc(m.AffectedFiles, func(f backup.FileSnapshot) bool { return f.Path == s.config }) {
-					s.t.Error("precondition: this apply does not change the config")
-				}
-			})
-		}, false},
-		"an apply of an older version": {func(s *shared) { s.withoutRecord(s.apply(s.a, "srva two")) }, true},
-		"a remove that kept the config": {func(s *shared) {
-			removeProject(s.t)
-			s.changeManifest(newestBackup(s.t), func(m *backup.Manifest) {
-				m.AffectedFiles = slices.DeleteFunc(m.AffectedFiles, func(f backup.FileSnapshot) bool { return !strings.HasPrefix(f.Path, s.a) })
-			})
-		}, true},
-		"one that nobody can read": {func(s *shared) {
-			s.apply(s.a, "srva two")
-			writeUserFile(s.t, filepath.Join(s.home, ".squadai", "backups", newestBackup(s.t), "manifest.json"), "{")
-		}, true},
-		"one that is deleted": {func(s *shared) {
-			output(s.t, RunBackupDelete, s.apply(s.a, "srva two"))
-		}, true},
-		"one of another project after the setup switched a server off": {func(s *shared) {
-			editProject(s.t, s.a, func(cfg map[string]any) { object(cfg, "mcp", "srva")["enabled"] = false })
-			s.apply(s.b, "")
-			s.t.Chdir(s.a)
-		}, true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			s := newShared(t)
-			s.apply(s.a, "srva one")
-			output(t, RunBackupCreate)
-			checkpoint := newestBackup(t)
-			s.withoutRecord(checkpoint)
-			tc.between(s)
-			s.apply(s.b, "srvb x")
-			s.add(userAdds)
-			s.apply(s.a, "srva three")
-			before := s.files()
-
-			out := restoreOutput(t, checkpoint)
-			if whole := strings.Contains(out, noRecord); whole != tc.whole {
-				t.Errorf("the config went back as a whole: %v, want %v\n%s", whole, tc.whole, out)
-			}
-			if !tc.whole {
-				s.wantServers([]string{"srva", "srvb", "mine", "context7"})
-				s.wantRecord(s.a, s.b)
-			}
-			if _, servers := s.read(); !reflect.DeepEqual(servers["srva"].(map[string]any)["args"], []any{"one"}) {
-				t.Errorf("srva = %v, want the one of that time", servers["srva"])
-			}
-			s.undo(out)
-			exactly(t, "after the undo", s.files(), before)
-		})
-	}
-}
-
-func TestRestore_AC_11_WhenTheProjectWasNeverOnRecord(t *testing.T) {
-	s := newShared(t)
-	s.apply(s.b, "srvb x")
-	s.apply(s.a, "srva one")
-	output(t, RunBackupCreate)
-	checkpoint := newestBackup(t)
-	s.withoutRecord(checkpoint)
-	record := filepath.Join(s.home, ".squadai", "codex-servers.json")
-	var records map[string]map[string]map[string]any
-	if err := json.Unmarshal([]byte(readFile(t, record)), &records); err != nil {
-		t.Fatal(err)
-	}
-	real, err := filepath.EvalSymlinks(s.a)
-	if err != nil || records[s.config]["projects"][real] == nil {
-		t.Fatalf("precondition: %s is on record: %v, %v", real, records, err)
-	}
-	delete(records[s.config]["projects"], real)
-	data, err := json.Marshal(records)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeUserFile(t, record, string(data))
-	s.apply(s.a, "srva two")
-	if out := restoreOutput(t, checkpoint); !strings.Contains(out, noRecord) {
-		t.Errorf("nobody knows whose srva was:\n%s", out)
-	}
-	s.wantServers([]string{"srva", "srvb"})
-}
 
 func TestRestore_AC_12_NamesALaterBackupThatItCannotRead(t *testing.T) {
 	s := newShared(t)

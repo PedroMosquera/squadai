@@ -90,30 +90,23 @@ func onlyRuns(project string, paths []string, runs []Manifest) bool {
 }
 
 // sharedFiles returns files, which is what a restore changes, with a decision on those
-// that all projects share. When only runs changed them, they go back as they were, unless
-// a server of SquadAI's would stop Codex now. Otherwise only the servers of project do,
-// when somebody can tell which ones those are.
+// that all projects share. When only runs changed them, they go back as they were.
+// Otherwise only the servers of project do, unless nobody can tell which ones those are.
 func (s *Store) sharedFiles(project string, files []FileSnapshot, runs []Manifest) []FileSnapshot {
 	config, record, shared := sharedPaths(project)
 	i := slices.IndexFunc(files, func(f FileSnapshot) bool { return f.Path == config })
-	if i < 0 {
+	if i < 0 || onlyRuns(project, shared, runs) {
 		return files
 	}
 	if _, err := os.Stat(config); files[i].ExistedBefore && os.IsNotExist(err) {
 		return files
 	}
-	alone := onlyRuns(project, shared, runs)
 	first := slices.IndexFunc(runs, func(b Manifest) bool { return b.has(config) })
 	if first < 0 {
 		return files // a file of the project is a link to it since
 	}
-	runs = runs[first:]
-	was := s.text(runs[0], config)
-	if alone && !codexconfig.Clashing(was, config, project) {
-		return files
-	}
-	saved, sameTime := s.recordFor(runs, config, record)
-	servers, ok := codexconfig.AskedThen(config, project, was, []byte(saved), sameTime)
+	was := s.text(runs[first], config)
+	servers, ok := codexconfig.AskedThen(config, project, was, []byte(s.text(runs[first], record)))
 	if !files[i].ExistedBefore {
 		servers = nil
 	}
@@ -130,38 +123,17 @@ func (s *Store) sharedFiles(project string, files []FileSnapshot, runs []Manifes
 	files = slices.Clone(files)
 	if why != "" {
 		if now, err := fileutil.ReadText(config); !os.IsNotExist(err) && string(now) != was {
-			files[i].Because = why
+			files[i].Whole = why
 		}
 		return files
 	}
-	files[i].Part, files[i].Plan, files[i].Because = true, &plan, "something else changed it since the backup"
-	if alone {
-		files[i].Because = "Codex would not start with all that was in it"
-	}
+	files[i].Part, files[i].Plan = true, &plan
 	files[i].mayGo = !files[i].ExistedBefore || codexconfig.HasBlock(was)
 	files = slices.DeleteFunc(files, func(f FileSnapshot) bool { return f.Path != config && slices.Contains(shared, f.Path) })
 	if plan.Problem != nil {
 		return files
 	}
 	return append(files, FileSnapshot{Path: record, ExistedBefore: true, Part: true})
-}
-
-// recordFor returns the record of the servers in the config that runs[0] has. When
-// runs[0] is a checkpoint without one, that of a later run can do: it was saved before that
-// run changed anything, and none in between changed the config without a record.
-func (s *Store) recordFor(runs []Manifest, config, record string) (text string, sameTime bool) {
-	for i, b := range runs {
-		if b.has(record) {
-			if i > 0 && len(s.Unreadable(runs[0])) > 0 {
-				break
-			}
-			return s.text(b, record), i == 0
-		}
-		if b.has(config) && b.Command != "manual" {
-			break
-		}
-	}
-	return "", false
 }
 
 func (m Manifest) has(path string) bool {

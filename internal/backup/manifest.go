@@ -46,9 +46,8 @@ type FileSnapshot struct {
 	// Part says that a restore changes only what the project has in the file. AsOf
 	// decides that, and no manifest does.
 	Part bool `json:"part,omitempty"`
-	// Because says why a file that all projects share goes back in part, or as a whole
-	// although others changed it.
-	Because string `json:"-"`
+	// Whole says why the file goes back as a whole although others changed it.
+	Whole string `json:"-"`
 	// Plan is what happens to Codex's config when it has Part.
 	Plan  *codexconfig.Plan `json:"-"`
 	mayGo bool

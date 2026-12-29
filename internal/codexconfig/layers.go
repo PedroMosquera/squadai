@@ -120,19 +120,6 @@ func Clash(name, file string) string {
 	return fmt.Sprintf("Codex does not start in a project with two %s servers of a different kind, one with a command and one with a URL, and %s has the other one", name, file)
 }
 
-// Clashing reports whether Codex would refuse a server of SquadAI's in text, as the
-// config at path, because of one that project or a trusted project has itself.
-func Clashing(text, path, project string) bool {
-	f, err := split(text)
-	if err != nil {
-		return false
-	}
-	layers := layersIn(projectsIn(text, []string{realDir(project)}), path)
-	return slices.ContainsFunc(f.tables, func(t table) bool {
-		return t.inBlock && t.isServer() && refusedIn(layers, t.server(), serverIn(f.serverText(t.server(), &t))) != ""
-	})
-}
-
 // Check reports whether there is a config at path, and says why Codex would not
 // start with it in project or in a project that it trusts.
 func Check(path, project string) (found bool, err error) {
@@ -140,20 +127,25 @@ func Check(path, project string) (found bool, err error) {
 	if err != nil {
 		return !os.IsNotExist(err), err
 	}
-	doc, err := read(string(data))
+	return true, CheckText(string(data), path, project)
+}
+
+// CheckText does the same for text, as the content of the config at path.
+func CheckText(text, path, project string) error {
+	doc, err := read(text)
 	if err != nil {
-		return true, err
+		return err
 	}
-	layers := layersIn(projectsIn(string(data), []string{realDir(project)}), path)
+	layers := layersIn(projectsIn(text, []string{realDir(project)}), path)
 	servers, _ := doc[RootKey].(map[string]any)
 	for _, name := range slices.Sorted(maps.Keys(servers)) {
 		server, _ := servers[name].(map[string]any)
 		if err := Problem(server); err != nil {
-			return true, fmt.Errorf("the %s server: %w", name, err)
+			return fmt.Errorf("the %s server: %w", name, err)
 		}
 		if file := refusedIn(layers, name, server); file != "" {
-			return true, errors.New(Clash(name, file))
+			return errors.New(Clash(name, file))
 		}
 	}
-	return true, nil
+	return nil
 }
