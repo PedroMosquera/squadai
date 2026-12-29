@@ -85,7 +85,7 @@ func (i *Installer) planTOMLConfigFile(adapter domain.Adapter, targetPath string
 		i.notes = append(i.notes, fmt.Sprintf("Codex has one %s server for all projects, and keeps the one that %s set up. To change it, change the setup of both projects and run 'squadai apply' in each. Settings that you add to it in %s stay.", name, p.Shared[name], targetPath))
 	}
 	for _, name := range slices.Sorted(maps.Keys(p.Stuck)) {
-		i.notes = append(i.notes, fmt.Sprintf("%s. SquadAI left its own in %s, because you added settings to it, or another project only changes a setting of it. Give one of the two another name.", codexconfig.Clash(name, p.Stuck[name]), targetPath))
+		i.notes = append(i.notes, stuckNote(p, name))
 	}
 	action := domain.PlannedAction{
 		ID:         fmt.Sprintf("%s-mcp", adapter.ID()),
@@ -119,6 +119,10 @@ func (i *Installer) planTOMLConfigFile(adapter domain.Adapter, targetPath string
 	}
 	i.notes = append(i.notes, notes...)
 	return []domain.PlannedAction{action}, nil
+}
+
+func stuckNote(p codexconfig.Plan, name string) string {
+	return fmt.Sprintf("%s. SquadAI left its own in %s, because you added settings to it, or another project only changes a setting of it. Give one of the two another name.", codexconfig.Clash(name, p.Stuck[name]), p.Path)
 }
 
 func (i *Installer) applyTOMLConfigFile(action domain.PlannedAction) error {
@@ -155,5 +159,9 @@ func (i *Installer) verifyTOMLConfigFile(adapter domain.Adapter, targetPath stri
 	if current.Message != "" {
 		current.Passed, current.Severity = false, domain.SeverityError
 	}
-	return []domain.VerifyResult{exists, current}, nil
+	results := []domain.VerifyResult{exists, current}
+	for _, name := range slices.Sorted(maps.Keys(p.Stuck)) {
+		results = append(results, domain.VerifyResult{Check: "mcp-toml-clash", Passed: true, Severity: domain.SeverityWarning, Component: "mcp", Message: stuckNote(p, name)})
+	}
+	return results, nil
 }

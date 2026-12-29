@@ -1155,6 +1155,7 @@ func TestPlanFor_AC_2_RepairsABlockThatWasWrittenAgainWithoutItsStart(t *testing
 	const (
 		model  = "model = \"x\"\n\n"
 		latest = "[mcp_servers.context7]\ncommand = \"npx\"\nargs = [\"-y\", \"@upstash/context7-mcp@latest\"]\n"
+		timed  = "[mcp_servers.squadai]\ncommand = \"squadai\"\nargs = [\"mcp-server\"]\nstartup_timeout_sec = 9\n"
 		keyed  = "[mcp_servers.squadai]\ncommand = \"squadai\"\nargs = [\"mcp-server\"]\n\n[mcp_servers.squadai.env]\nKEY = \"mine\"\n"
 	)
 	again := "\n" + begin + context7 + "\n\n" + squadai + "\n" + end
@@ -1165,6 +1166,7 @@ func TestPlanFor_AC_2_RepairsABlockThatWasWrittenAgainWithoutItsStart(t *testing
 		"codex mcp remove context7":  {model + squadai + "\n" + end + again, model, nil},
 		"codex mcp add context7":     {model + latest + "\n" + squadai + "\n" + end + again, model + latest, []string{"context7"}},
 		"a key in the older block":   {model + keyed + end + again, model + keyed, []string{"squadai"}},
+		"a setting in the older one": {model + timed + end + again, model + timed, []string{"squadai"}},
 		"the end is gone":            {model + begin + context7 + "\n\n" + squadai + "\n" + again, model, nil},
 		"a server of the user above": {model + "[mcp_servers.mine]\ncommand = \"y\"\n\n" + squadai + "\n" + end + again, model + "[mcp_servers.mine]\ncommand = \"y\"\n", nil},
 	} {
@@ -1407,6 +1409,8 @@ func TestPlanFor_AC_8_AServerWithSettingsOfTheUserStays(t *testing.T) {
 	}{
 		"a key":                                {added: key, stays: true},
 		"an approval, which Codex asks again":  {added: "\n[mcp_servers.context7.tools.q]\napproval_mode = \"approve\"\n"},
+		"a tool that always asks":              {added: "\n[mcp_servers.context7.tools.q]\napproval_mode = \"prompt\"\n", stays: true},
+		"a tool that is off":                   {added: "\n[mcp_servers.context7.tools.q]\nenabled = false\napproval_mode = \"approve\"\n", stays: true},
 		"nothing":                              {},
 		"another project switches it off only": {leaning: "[mcp_servers.context7]\nenabled = false\n", stays: true},
 	} {
@@ -1432,8 +1436,8 @@ func TestPlanFor_AC_8_AServerWithSettingsOfTheUserStays(t *testing.T) {
 					t.Errorf("clashes %v, stuck %v, want %s", p.Clashes, p.Stuck, file)
 				}
 			}
-			if c.added == key && !strings.Contains(p.Next, "CONTEXT7_API_KEY = \"mine\"") {
-				t.Errorf("the key of the user is gone:\n%s", p.Next)
+			if c.stays && !strings.Contains(p.Next, strings.TrimSpace(c.added)) {
+				t.Errorf("what the user added is gone:\n%s", p.Next)
 			}
 		})
 	}
