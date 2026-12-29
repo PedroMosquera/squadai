@@ -22,6 +22,8 @@ import (
 	"github.com/PedroMosquera/squadai/internal/verify"
 )
 
+const fixSetupHint = "Fix the setup in .squadai/project.json or .squadai/policy.json."
+
 // runVerifyCI checks that the committed project files match what apply would
 // write for every adapter the project config enables, whether or not that
 // agent is installed. It plans against an empty scratch home, so user config,
@@ -211,7 +213,7 @@ func runVerifyCI(stdout io.Writer, projectDir string, jsonOut bool) error {
 	if n := len(merged.LeftOut); n > 0 {
 		return exitcode.New(exitcode.Config, "E-301",
 			fmt.Sprintf("%d item(s) of the setup cannot be used", n),
-			"Fix them in .squadai/project.json or .squadai/policy.json.")
+			fixSetupHint)
 	}
 	if recordConflict && len(failing)+len(links) == 0 {
 		return exitcode.New(exitcode.Drift, "E-401", "the record of what SquadAI wrote has a merge conflict",

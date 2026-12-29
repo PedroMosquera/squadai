@@ -21,10 +21,14 @@
       "sudo rm*": "ask"
     },
     "read": {
+      "**/.env*": "deny",
+      ".aws/credentials": "deny",
+      ".env*": "deny",
+      ".ssh/id_*": "deny",
+      "secrets/**": "deny",
       "**/.aws/credentials": "deny",
       "**/.ssh/id_*": "deny",
-      "**/secrets/**": "deny",
-      "./.env*": "deny"
+      "**/secrets/**": "deny"
     }
   }
 }

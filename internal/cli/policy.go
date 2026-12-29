@@ -67,12 +67,12 @@ func RunValidatePolicy(args []string, stdout io.Writer) error {
 		return fmt.Errorf("load policy: %w", err)
 	}
 
-	issues := config.ValidatePolicy(policy)
-
-	outside, err := allowListViolations(projectDir, policy)
-	if err != nil {
-		return err
+	project, err := config.LoadProject(projectDir)
+	if err != nil && !errors.Is(err, domain.ErrConfigNotFound) {
+		return fmt.Errorf("load project config: %w", err)
 	}
+	issues := config.ValidatePolicy(config.CompletedPolicy(policy, project))
+	outside := allowListViolations(projectDir, project, policy)
 	issues = append(issues, outside...)
 	failure := exitcode.ErrPolicyValidation(len(issues))
 	if len(outside) > 0 {
@@ -119,17 +119,12 @@ func errOutsideAllowLists(n int) *exitcode.AppError {
 }
 
 // allowListViolations checks the committed project config, without user
-// config, against the policy allow-lists. A missing project.json has nothing
-// to check.
-func allowListViolations(projectDir string, policy *domain.PolicyConfig) ([]string, error) {
-	project, err := config.LoadProject(projectDir)
-	if errors.Is(err, domain.ErrConfigNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("load project config: %w", err)
+// config, against the policy allow-lists. A nil project has nothing to check.
+func allowListViolations(projectDir string, project *domain.ProjectConfig, policy *domain.PolicyConfig) []string {
+	if project == nil {
+		return nil
 	}
 	// A nil catalog (broken override file) resolves against the embedded one.
 	cat, _ := modelcatalog.Load("", projectDir)
-	return config.CheckAllowLists(config.Merge(nil, project, policy), allAdapters(), cat), nil
+	return config.CheckAllowLists(config.Merge(nil, project, policy), allAdapters(), cat)
 }

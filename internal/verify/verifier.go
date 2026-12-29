@@ -264,13 +264,16 @@ func PolicyResults(cfg *domain.MergedConfig) []domain.VerifyResult {
 	return results
 }
 
+// CheckLeftOut is the check for an item that SquadAI cannot use.
+const CheckLeftOut = "setup-item-left-out"
+
 // LeftOutResults reports each item of the setup that SquadAI cannot use as it
 // is. Applying again does not help, the config itself has to change.
 func LeftOutResults(cfg *domain.MergedConfig) []domain.VerifyResult {
 	var results []domain.VerifyResult
 	for _, item := range cfg.LeftOut {
 		results = append(results, domain.VerifyResult{
-			Check:     "setup-item-left-out",
+			Check:     CheckLeftOut,
 			Passed:    false,
 			Severity:  domain.SeverityError,
 			Component: string(item.Component),

@@ -133,9 +133,11 @@ func RunVerify(args []string, stdout io.Writer) error {
 	case machineErr != nil:
 		return machineErr
 	case !report.AllPass:
-		return exitcode.New(exitcode.Config, "E-301",
-			"verification failed",
-			"Run 'squadai diff' to see what's out of sync, then 'squadai apply' to fix.")
+		hint := "Run 'squadai diff' to see what's out of sync, then 'squadai apply' to fix."
+		if !slices.ContainsFunc(report.Results, func(r domain.VerifyResult) bool { return !r.Passed && r.Check != verify.CheckLeftOut }) {
+			hint = fixSetupHint
+		}
+		return exitcode.New(exitcode.Config, "E-301", "verification failed", hint)
 	case drift.gone > 0:
 		return exitcode.New(exitcode.Config, "E-301",
 			fmt.Sprintf("verification failed: %d file(s) that apply does not write here are damaged or gone", drift.gone),

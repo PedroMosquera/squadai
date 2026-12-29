@@ -667,3 +667,48 @@ func TestApply_AC_2_TakesTheModelOutWithoutARecordOfTheFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestApply_AC_1_AC_3_ClaudeCodeGetsTheDescriptionOfEveryRole(t *testing.T) {
+	for _, version := range append([]string{"0.11.1-conventional", "0.11.1-conventional without a record"}, olderProjects...) {
+		t.Run(version, func(t *testing.T) {
+			version, noRecord := strings.CutSuffix(version, " without a record")
+			project := projectFrom(t, version)
+			if noRecord {
+				if err := os.Remove(filepath.Join(project, ".squadai", "managed.json")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			newMachineWithEveryTool(t)
+			t.Chdir(project)
+			if out := applyOutput(t); strings.Contains(out, "keep ") {
+				t.Errorf("apply kept files that hold nothing of the user's:\n%s", out[strings.Index(out, "Apply complete"):])
+			}
+			roles, err := filepath.Glob(filepath.Join(project, ".claude", "agents", "*.md"))
+			if err != nil || len(roles) < 4 {
+				t.Fatalf("roles %v, %v", roles, err)
+			}
+			for _, role := range roles {
+				_, text, _ := strings.Cut(readFile(t, role), "\ndescription: ")
+				if text, _, _ = strings.Cut(text, "\n"); len(text) < 20 {
+					t.Errorf("%s has the description %q", filepath.Base(role), text)
+				}
+			}
+			passesVerify(t)
+		})
+	}
+}
+
+func TestApply_AC_3_KeepsADescriptionOfTheOrchestratorThatTheUserWrote(t *testing.T) {
+	const file = ".claude/agents/orchestrator.md"
+	for _, version := range append([]string{"0.11.1-conventional"}, olderProjects...) {
+		t.Run(version, func(t *testing.T) {
+			project := projectFrom(t, version)
+			newMachineWithEveryTool(t)
+			t.Chdir(project)
+			mine := map[string]string{file: strings.Replace(readFile(t, filepath.Join(project, file)), "description: |\n", "description: Leads my team.\n", 1)}
+			writeUserFile(t, filepath.Join(project, file), mine[file])
+			namesOnce(t, project, applyOutput(t), mine, "delete the file and apply again")
+			holds(t, project, mine)
+		})
+	}
+}

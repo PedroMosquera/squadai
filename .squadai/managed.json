@@ -81,6 +81,70 @@
             ]
           }
         }
+      },
+      "managed_paths": {
+        "permission": [
+          [
+            "bash",
+            "dd if=*"
+          ],
+          [
+            "bash",
+            "git push --force*"
+          ],
+          [
+            "bash",
+            "git push -f*"
+          ],
+          [
+            "bash",
+            "git rebase*"
+          ],
+          [
+            "bash",
+            "rm -rf /*"
+          ],
+          [
+            "bash",
+            "rm -rf ~*"
+          ],
+          [
+            "bash",
+            "sudo rm*"
+          ],
+          [
+            "read",
+            "**/.aws/credentials"
+          ],
+          [
+            "read",
+            "**/.env*"
+          ],
+          [
+            "read",
+            "**/.ssh/id_*"
+          ],
+          [
+            "read",
+            "**/secrets/**"
+          ],
+          [
+            "read",
+            ".aws/credentials"
+          ],
+          [
+            "read",
+            ".env*"
+          ],
+          [
+            "read",
+            ".ssh/id_*"
+          ],
+          [
+            "read",
+            "secrets/**"
+          ]
+        ]
       }
     }
   },
@@ -187,7 +251,7 @@
     ".claude/agents/designer.md": "14965289c361da9ab99a765848df1aa2",
     ".claude/agents/explorer.md": "44a757bf293c794e32e652b018b37193",
     ".claude/agents/implementer.md": "2aaa39527b330e341d7fffeb6e8802b9",
-    ".claude/agents/orchestrator.md": "9db73471c819769f864b1f51dde26b71",
+    ".claude/agents/orchestrator.md": "cb5bcbdcf04182dafc4c33eefb2b1bbf",
     ".claude/agents/proposer.md": "5511137a9d0f10c70c84779b7bc181a6",
     ".claude/agents/spec-writer.md": "1258e4813c7bc132cad9f806954efcc5",
     ".claude/agents/squadai-manager.md": "51ef5c692ca7c679e9b656ec5eb8dc1b",

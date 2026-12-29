@@ -539,6 +539,33 @@ func TestSet_AMarkerInsideAnotherCommentIsText(t *testing.T) {
 	}
 }
 
+func TestSet_AC_8_AServerInTheBlockThatStartsNothingIsSquadAIs(t *testing.T) {
+	const empty = "[mcp_servers.context7]\n"
+	wrote := map[string]string{"context7": "", "squadai": squadai}
+	for name, c := range map[string]struct {
+		doc     string
+		servers map[string]string
+		want    string
+	}{
+		"it gets a command":        {begin + empty + "\n" + squadai + "\n" + end, map[string]string{"context7": context7, "squadai": squadai}, context7 + "\n\n" + squadai},
+		"the user's setting stays": {begin + empty + "tool_timeout_sec = 9\n\n" + squadai + "\n" + end, map[string]string{"context7": context7, "squadai": squadai}, context7 + "\ntool_timeout_sec = 9\n\n" + squadai},
+		"no project asks for it":   {begin + empty + "\n" + squadai + "\n" + end, map[string]string{"squadai": squadai}, squadai},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res, err := Set(c.doc, c.servers, wrote, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, want := decode(t, res.Content), decode(t, c.want); !reflect.DeepEqual(got, want) {
+				t.Errorf("got:\n%s\nwant:\n%s", res.Content, c.want)
+			}
+			if len(res.Dropped)+len(res.Kept) > 0 {
+				t.Errorf("dropped %v, kept %v", res.Dropped, res.Kept)
+			}
+		})
+	}
+}
+
 func TestSet_RefusesAServerThatStopsCodex(t *testing.T) {
 	for name, table := range map[string]string{
 		"nothing to start":  "[mcp_servers.x]\nenv = { A = \"1\" }",
