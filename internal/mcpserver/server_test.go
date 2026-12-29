@@ -3,9 +3,12 @@ package mcpserver
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
+
+	"github.com/PedroMosquera/squadai/internal/exitcode"
 )
 
 func newTestServer() *Server {
@@ -140,6 +143,16 @@ func TestServer_ToolsCall_Known(t *testing.T) {
 	text, _ := first["text"].(string)
 	if !strings.Contains(text, "all_pass") {
 		t.Errorf("expected verify output in content, got: %s", text)
+	}
+}
+
+func TestServer_AC_12_AToolErrorSaysWhatToDo(t *testing.T) {
+	s := New("test", map[string]ToolRunner{"apply": func([]string, io.Writer) error {
+		return exitcode.New(exitcode.Precondition, "E-601", "left the rules out", "add this rule")
+	}})
+	resp := sendRequest(t, s, map[string]any{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": map[string]any{"name": "apply"}})
+	if text := fmt.Sprint(resp["result"]); !strings.Contains(text, "left the rules out") || !strings.Contains(text, "add this rule") {
+		t.Errorf("the agent reads %s", text)
 	}
 }
 

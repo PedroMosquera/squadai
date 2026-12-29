@@ -171,14 +171,43 @@ type PlannedAction struct {
 	Digest string `json:"-"`
 	// ProjectDir is the project whose files the action may change.
 	ProjectDir string `json:"-"`
+	// Waits is set on a skipped action that has another one waiting for a yes of the user.
+	Waits *Waiting `json:"-"`
+}
+
+// Waiting is an action that needs a yes to Question in the review. No flag stands for it.
+type Waiting struct {
+	Action    PlannedAction
+	Question  Conflict
+	Instead   string // the ways to answer or to go without the question
+	WholeFile bool   // the settings for the same file wait for the same yes
+}
+
+// WaitWith returns other, an action for the same file, waiting for the yes that a waits for.
+func (a PlannedAction) WaitWith(other PlannedAction) PlannedAction {
+	waits := *a.Waits
+	waits.Action = other
+	other.Waits, other.Action, other.Mode = &waits, ActionSkip, a.Mode
+	other.Description, other.Unmet = a.Description, a.Unmet
+	return other
+}
+
+// NeedsYes reports whether an action waits for a yes in place of a.
+func (a PlannedAction) NeedsYes() bool { return a.Waits != nil && a.Mode == ModeLeftAsIs }
+
+// AfterYes returns the action that waits in place of a.
+func (a PlannedAction) AfterYes() PlannedAction {
+	next := a.Waits.Action
+	next.ProjectDir = a.ProjectDir
+	return next
 }
 
 // ModeKeptForUser marks a skipped action on a file that holds something of the
 // user's, so it stays as it is. On a cleanup, the setup no longer uses the file.
 const ModeKeptForUser = "kept-for-user"
 
-// ModeLeftAsIs marks a skipped action on a shared file that SquadAI cannot
-// change without damage to what the user has in it. Description says why.
+// ModeLeftAsIs marks a skipped action on a shared file that SquadAI cannot change
+// without damage to what the user has there or in another file. Description says why.
 const ModeLeftAsIs = "left-as-is"
 
 // ModeLeftAlone marks a skipped action: a symbolic link on the way to its target

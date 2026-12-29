@@ -101,7 +101,7 @@ func orderedMembers(t *testing.T, data []byte) []member {
 }
 
 // openCodeEffect resolves a request as OpenCode does: the last match wins.
-// Version 2 reads bash as its new name shell, "\" as "/", and "x *" as also matching "x".
+// It reads "\" as "/", and "x *" as also matching "x". Version 2 reads bash as its new name shell.
 func openCodeEffect(rules []writtenRule, version int, action, resource string) string {
 	name := func(a string) string {
 		if version == 2 && a == "bash" {
@@ -111,21 +111,17 @@ func openCodeEffect(rules []writtenRule, version int, action, resource string) s
 	}
 	effect := "allow"
 	for _, r := range rules {
-		if openCodeMatch(version, name(r.action), name(action)) && openCodeMatch(version, r.pattern, resource) {
+		if openCodeMatch(name(r.action), name(action)) && openCodeMatch(r.pattern, resource) {
 			effect = r.effect
 		}
 	}
 	return effect
 }
 
-func openCodeMatch(version int, pattern, s string) bool {
-	if version == 2 {
-		pattern = strings.ReplaceAll(pattern, `\`, "/")
-		if bare, ok := strings.CutSuffix(pattern, " *"); ok && globMatch(bare, s) {
-			return true
-		}
-	}
-	return globMatch(pattern, s)
+func openCodeMatch(pattern, s string) bool {
+	pattern = strings.ReplaceAll(pattern, `\`, "/")
+	bare, ok := strings.CutSuffix(pattern, " *")
+	return ok && globMatch(bare, s) || globMatch(pattern, s)
 }
 
 var compiledGlobs = map[string]*regexp.Regexp{}
@@ -257,8 +253,8 @@ func TestApply_OpenCodeRules_InBothVersions(t *testing.T) {
 		{"C_1 later section glob version 1 reads", `{"bash":"deny","bas*":"allow"}`, sudo, "allow", "deny"},
 		{"C_1 later section glob version 2 reads", `{"bash":"deny","sh*":"allow"}`, sudo, "deny", "allow"},
 		{"C_1 empty pattern", `{"bash":{"rm -rf /home*":"deny","":"ask"}}`, home, "deny", "deny"},
-		{"C_1 backslash deny", `{"*":{"*":"ask","rm -rf \\home*":"deny"}}`, home, "ask", "deny"},
-		{"C_1 backslash allow", `{"bash":{"*":"allow","rm -rf /home*":"deny","rm -rf \\*":"allow"}}`, home, "deny", "allow"},
+		{"C_1 backslash deny", `{"*":{"*":"ask","rm -rf \\home*":"deny"}}`, home, "deny", "deny"},
+		{"C_1 backslash allow", `{"bash":{"*":"allow","rm -rf /home*":"deny","rm -rf \\*":"allow"}}`, home, "ask", "ask"},
 		{"C_3 allowed again after a partial deny", `{"*":{"rm -rf /home*":"deny"},"bash":{"*":"allow"}}`, home, "ask", "ask"},
 		{"C_3 rule only in bash", `{"bash":{"*":"allow","sudo rm*":"ask"},"shell":{"*":"allow"}}`, sudo, "ask", "ask"},
 		{"C_3 rule only in shell", `{"bash":{"*":"allow"},"shell":{"*":"allow","sudo rm*":"ask"}}`, sudo, "ask", "ask"},

@@ -145,33 +145,39 @@ func blankNonJSON(data []byte) ([]byte, *JSONProblem) {
 			}
 		}
 	}
-	comma := -1
+	comma, before := -1, byte(0) // before is the last character that is no comma
 	for i := 0; i < len(data); i++ {
 		switch c := data[i]; {
 		case c == '"':
-			comma = -1
+			comma, before = -1, c
 			for i++; i < len(data) && data[i] != '"'; i++ {
 				if data[i] == '\\' {
 					i++
 				}
 			}
 		case c == '/' && i+1 < len(data) && (data[i+1] == '/' || data[i+1] == '*'):
-			end, closing := len(data), "\n"
+			end := len(data)
 			if data[i+1] == '*' {
-				closing = "*/"
-			}
-			if n := bytes.Index(data[i+2:], []byte(closing)); n >= 0 {
-				end = i + 2 + n + len(closing)
+				n := bytes.Index(data[i+2:], []byte("*/"))
+				if n < 0 {
+					i = end // it has no end, and is left for the parser to refuse
+					continue
+				}
+				end = i + 2 + n + 2
+			} else if n := bytes.IndexAny(data[i:], "\r\n"); n >= 0 {
+				end = i + n
 			}
 			blank(i, end, "has a comment, which rewriting the file would delete")
 			i = end - 1
 		case c == ',':
-			comma = i
+			if comma = i; before == '{' || before == '[' {
+				comma = -1
+			}
 		case (c == '}' || c == ']') && comma >= 0:
 			blank(comma, comma+1, "has a comma before a closing bracket, which plain JSON does not allow")
 			comma = -1
 		case c != ' ' && c != '\t' && c != '\r' && c != '\n':
-			comma = -1
+			comma, before = -1, c
 		}
 	}
 	if reason == "" {

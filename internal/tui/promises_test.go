@@ -14,6 +14,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/config"
 	"github.com/PedroMosquera/squadai/internal/doctor"
 	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/exitcode"
 	"github.com/PedroMosquera/squadai/internal/pipeline"
 )
 
@@ -659,6 +660,131 @@ func TestReview_AnswersForAPluginAreFollowed(t *testing.T) {
 				t.Error("the other files must be written")
 			}
 		})
+	}
+}
+
+func TestResult_AC_12_AnotherErrorIsAFailure(t *testing.T) {
+	a := newApp(t)
+	a.m.screen, a.m.task, a.m.err = screenResult, taskApply, exitcode.New(exitcode.Unexpected, "E-999", "the disk is full", "make room")
+	a.shows("✗ E-999: the disk is full")
+	a.hides("Applied all but")
+}
+
+func TestQuickSetup_AC_12_SaysWhatIsLeftToDoWhenTheRulesWait(t *testing.T) {
+	a := newApp(t).withAdapters(domain.AgentOpenCode, domain.AgentClaudeCode)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	global := filepath.Join(a.m.homeDir, ".config", "opencode", "opencode.json")
+	if err := os.MkdirAll(filepath.Dir(global), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(global, []byte(`{"permission": {"bash": "deny"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.write(".claude/settings.json", "{\n  // mine\n  \"model\": \"opus\"\n}\n")
+	a.m = a.m.startQuickSetup(false)
+	a.press("enter", "enter", "enter", "enter")
+	a.wait("the review", on(screenReview))
+	listed := len(a.m.review.shown)
+	a.m.mcpSelections["github"] = true
+	a.m.setupNotes = []string{"a note of the setup"}
+	a.press("y")
+	a.wait("the last page", on(screenQuickDone))
+	shown := strings.Join(strings.Fields(a.body()), " ")
+	for _, want := range []string{"! Set up, except for SquadAI's permission rules", "! Set up, except for 1 file", "left SquadAI's permission rules out", "To go without SquadAI's permission rules", "GITHUB_PERSONAL_ACCESS_TOKEN", "a note of the setup", "SquadAI made " + count(listed-1, "change", "changes")} {
+		if !strings.Contains(shown, want) {
+			t.Errorf("missing %q in:\n%s", want, a.body())
+		}
+	}
+	a.hides("You're all set", "›")
+}
+
+func TestReview_AC_12_AsksBeforeItWeakensTheGlobalOpenCodeFile(t *testing.T) {
+	for _, answer := range []string{"keep mine", "overwrite"} {
+		t.Run(answer, func(t *testing.T) {
+			a := newApp(t)
+			t.Setenv("XDG_CONFIG_HOME", "")
+			global := filepath.Join(a.m.homeDir, ".config", "opencode", "opencode.json")
+			if err := os.MkdirAll(filepath.Dir(global), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(global, []byte(`{"permission": {"bash": "deny"}}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := cli.RunInit([]string{"--agents=opencode", "--mcp=none"}, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			a.openMenu()
+			a.press("1")
+			a.wait("the review", on(screenReview))
+			a.press("]")
+			a.shows("1 setting of yours differs from SquadAI's", "permission rules  [keep mine]", `what your files deny, such as bash "*" in `+filepath.Join("~", ".config", "opencode"), "OpenCode 1 allows", "git push --force*", "This changes only with SquadAI's rules:")
+			if answer == "overwrite" {
+				a.press("o")
+				a.shows("[overwrite]")
+			}
+			a.press("y")
+			a.wait("the result", on(screenResult))
+			if answer == "keep mine" {
+				shown := strings.Join(strings.Fields(a.view()), " ")
+				for _, want := range []string{"✓ Applied all but what waits for your yes", "left SquadAI's permission rules out", "To go without SquadAI's permission rules"} {
+					if !strings.Contains(shown, want) {
+						t.Errorf("missing %q in:\n%s", want, a.view())
+					}
+				}
+				a.hides("Apply failed", "✗")
+			} else if a.m.err != nil {
+				t.Errorf("apply returned %v", a.m.err)
+			}
+			if got := a.read("opencode.json"); strings.Contains(got, "git push") != (answer == "overwrite") {
+				t.Errorf("wrote:\n%s", got)
+			}
+		})
+	}
+}
+
+func TestReview_C_1_ShowsTheSettingsThatWaitWithTheRules(t *testing.T) {
+	a := newApp(t)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	global := filepath.Join(a.m.homeDir, ".config", "opencode", "opencode.json")
+	if err := os.MkdirAll(filepath.Dir(global), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(global, []byte(`{"permission": {"bash": "ask"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := cli.RunInit([]string{"--agents=opencode", "--mcp=none"}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	setup := a.read(".squadai/project.json")
+	for _, settings := range []string{`{"permission": {"bash": {"*": "ask"}}}`, `{"share": "disabled"}`} {
+		var cfg map[string]any
+		if err := json.Unmarshal([]byte(setup), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		cfg["components"].(map[string]any)["settings"] = map[string]any{"enabled": true}
+		cfg["adapters"].(map[string]any)["opencode"].(map[string]any)["settings"] = json.RawMessage(settings)
+		data, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.write(".squadai/project.json", string(data))
+		if strings.Contains(settings, "permission") {
+			if err := cli.RunApply([]string{"--no-review"}, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	a.openMenu()
+	a.press("1")
+	a.wait("the review", on(screenReview))
+	a.press("]")
+	a.shows("permission rules  [keep mine]", "This changes only with SquadAI's rules:", `-       "*": "ask"`)
+	a.hides("Nothing else changes")
+	a.press("y")
+	a.wait("the result", on(screenResult))
+	a.shows("✓ Applied all but what waits for your yes", "left the settings and rules in")
+	if got := a.read("opencode.json"); strings.Contains(got, "share") {
+		t.Errorf("wrote:\n%s", got)
 	}
 }
 

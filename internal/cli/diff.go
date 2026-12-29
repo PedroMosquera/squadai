@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/PedroMosquera/squadai/internal/components/permissions"
+	"github.com/PedroMosquera/squadai/internal/components/settings"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
@@ -118,6 +120,9 @@ func reviewEntries(
 	described := make(map[key]bool, len(previews))
 	listed := make(map[string]bool, len(previews))
 	for _, e := range previews {
+		if e.Action == domain.ActionSkip && len(e.Conflicts) == 0 {
+			continue // planned without what other components write first
+		}
 		k, text := key{e.Component, e.TargetPath}, fmt.Sprintf("%#v", e)
 		if (planned[k] || skipped[k] && len(e.Conflicts) > 0) && !listed[text] {
 			listed[text] = true
@@ -126,6 +131,20 @@ func reviewEntries(
 		}
 	}
 	for _, a := range actions {
+		var questions []domain.Conflict
+		if a.NeedsYes() && a.Waits.WholeFile {
+			if a.Component == domain.ComponentSettings {
+				entry, err := wholeFileEntry(p, a, actions, previews, projectDir)
+				if err != nil {
+					return nil, err
+				}
+				entries = append(entries, entry)
+			}
+			continue
+		}
+		if a.NeedsYes() {
+			questions, a = []domain.Conflict{a.Waits.Question}, a.AfterYes()
+		}
 		if a.Action == domain.ActionSkip || described[key{a.Component, a.TargetPath}] {
 			continue
 		}
@@ -134,7 +153,7 @@ func reviewEntries(
 		if label == "" {
 			label = domain.ComponentID(a.ID)
 		}
-		entry := domain.PreviewEntry{Component: label, Action: a.Action, TargetPath: a.TargetPath}
+		entry := domain.PreviewEntry{Component: label, Action: a.Action, TargetPath: a.TargetPath, Conflicts: questions}
 		if a.Action == domain.ActionDelete {
 			entry.Diff = "Would remove: " + a.TargetPath
 		} else if old, proposed, renderErr := p.RenderAction(a, homeDir, projectDir); renderErr != nil {
@@ -145,6 +164,37 @@ func reviewEntries(
 		entries = append(entries, entry)
 	}
 	return entries, nil
+}
+
+// wholeFileEntry is the page for a, settings that wait with the rules for the same file. It
+// shows all that a yes writes, and the other settings of the user's in that file.
+func wholeFileEntry(p *planner.Planner, a domain.PlannedAction, actions []domain.PlannedAction, previews []domain.PreviewEntry, projectDir string) (domain.PreviewEntry, error) {
+	entry := domain.PreviewEntry{Component: a.Component, Action: a.AfterYes().Action, TargetPath: a.TargetPath, Conflicts: []domain.Conflict{a.Waits.Question}}
+	for _, e := range previews {
+		if e.Component == a.Component && e.TargetPath == a.TargetPath {
+			entry.Conflicts = append(entry.Conflicts, e.Conflicts...)
+			break
+		}
+	}
+	installers := p.ComponentInstallers()
+	values, rules := installers[domain.ComponentSettings].(*settings.Installer), installers[domain.ComponentPermissions].(*permissions.Installer)
+	old, err := fileutil.ReadTarget(projectDir, a.TargetPath)
+	if err != nil {
+		return entry, err
+	}
+	content, err := values.RenderWithConsent(a.AfterYes(), domain.ApplyPolicy{})
+	if err != nil {
+		return entry, err
+	}
+	for _, b := range actions {
+		if b.Component == domain.ComponentPermissions && b.TargetPath == a.TargetPath && b.NeedsYes() && b.AfterYes().Action != domain.ActionSkip {
+			if content, err = rules.RenderOver(b, content); err != nil {
+				return entry, err
+			}
+		}
+	}
+	entry.Diff = fileutil.UnifiedDiff(a.TargetPath, string(old), string(content))
+	return entry, nil
 }
 
 // diffEntry is the JSON representation of a single diff action.
@@ -234,6 +284,9 @@ func runDiff(args []string, stdout io.Writer, homeDir, projectDir string) error 
 	if !jsonOut {
 		for _, a := range managed.LeftAsIs(actions) {
 			fmt.Fprintf(stdout, "=== %s\n\n", a.Description)
+			if a.Waits != nil {
+				fmt.Fprintf(stdout, "%s\n\n", a.Waits.Instead)
+			}
 		}
 	}
 	if len(nonSkip) == 0 {

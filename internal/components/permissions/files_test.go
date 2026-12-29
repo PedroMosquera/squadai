@@ -1,0 +1,54 @@
+package permissions
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/PedroMosquera/squadai/internal/fileutil"
+)
+
+func openCodeFileOf(t *testing.T, content string) openCodeFile {
+	t.Helper()
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(content), &doc); err != nil {
+		t.Fatal(err)
+	}
+	return openCodeFile{doc: doc, order: fileutil.ReadKeyOrder([]byte(content))}
+}
+
+// The rules are what OpenCode 1.19.6 and 2.5.1 print, without their own.
+func TestRulesOf_AC_12_ReadsTheFilesAsOpenCodeDoes(t *testing.T) {
+	for name, tc := range map[string]struct{ global, project, first, second string }{
+		"word then rules":          {`{"permission": {"bash": "deny"}}`, `{"permission": {"bash": {"rm*": "ask"}}}`, "bash rm* ask", "shell * deny; shell rm* ask"},
+		"rules then word":          {`{"permission": {"bash": {"rm*": "deny"}}}`, `{"permission": {"bash": "ask"}}`, "bash * ask", "shell rm* deny; shell * ask"},
+		"rules and rules":          {`{"permission": {"bash": {"git push*": "deny", "b*": "deny"}}}`, `{"permission": {"bash": {"a*": "ask", "git push*": "ask"}}}`, "bash git push* ask; bash b* deny; bash a* ask", "shell git push* deny; shell b* deny; shell a* ask; shell git push* ask"},
+		"order of sections":        {`{"permission": {"webfetch": "deny", "bash": {"x*": "deny"}}}`, `{"permission": {"bash": {"y*": "ask"}, "webfetch": "ask"}}`, "webfetch * ask; bash x* deny; bash y* ask", "webfetch * deny; shell x* deny; shell y* ask; webfetch * ask"},
+		"word for all":             {`{"permission": "deny"}`, `{"permission": {"bash": {"y*": "ask"}}}`, "* * deny; bash y* ask", "* * deny; shell y* ask"},
+		"star":                     {`{"permission": {"*": "deny"}}`, `{"permission": {"bash": {"y*": "ask"}}}`, "* * deny; bash y* ask", "* * deny; shell y* ask"},
+		"switch off":               {`{"tools": {"bash": false}}`, `{"permission": {"bash": {"y*": "ask"}}}`, "bash y* ask", "shell * deny; shell y* ask"},
+		"switch and rule":          {`{"permission": {"bash": {"x*": "deny"}}}`, `{"tools": {"bash": true}}`, "bash x* deny", "shell x* deny; shell * allow"},
+		"switch write":             {`{"tools": {"write": false}}`, `{"permission": {"edit": {"y*": "ask"}}}`, "edit y* ask", "edit * deny; edit y* ask"},
+		"switch write word":        {`{}`, `{"tools": {"write": false, "patch": true, "webfetch": false}}`, "edit * allow; webfetch * deny", "edit * deny; edit * allow; webfetch * deny"},
+		"switch star":              {`{}`, `{"tools": {"*": false, "bash": true}, "permission": {"read": {"x*": "deny"}}}`, "* * deny; bash * allow; read x* deny", "* * deny; shell * allow; read x* deny"},
+		"rule words":               {`{"permission": {"edit": {"a*": "deny"}, "write": "deny", "task": "deny"}}`, `{"permission": {"shell": {"q*": "ask"}, "bash": "ask"}}`, "edit a* deny; write * deny; task * deny; shell q* ask; bash * ask", "edit a* deny; edit * deny; subagent * deny; shell q* ask; shell * ask"},
+		"two switches":             {`{"tools": {"bash": false}}`, `{"tools": {"bash": true}}`, "bash * allow", "shell * deny; shell * allow"},
+		"word above rules":         {`{"permission": {"bash": {"x*": "deny"}}}`, `{"permission": "ask"}`, "bash x* deny; * * ask", "shell x* deny; * * ask"},
+		"rules above word":         {`{"permission": "ask"}`, `{"permission": "deny"}`, "* * deny", "* * ask; * * deny"},
+		"misspelt answers":         {`{"permission": {"bash": {"x*": "deny", "*": "alow"}}}`, `{"permission": {"bash": {"y*": "", "z*": "ask"}}}`, "bash x* deny; bash z* ask", "shell x* deny; shell z* ask"},
+		"same file: switch, rules": {`{}`, `{"tools": {"bash": false}, "permission": {"bash": {"z*": "ask"}}}`, "bash z* ask", "shell * deny; shell z* ask"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := []openCodeFile{openCodeFileOf(t, tc.global), openCodeFileOf(t, tc.project)}
+			for v, want := range map[openCodeVersion]string{1: tc.first, 2: tc.second} {
+				var got []string
+				for _, r := range v.rulesOf(files) {
+					got = append(got, strings.Join([]string{v.section(r.section), slashes(r.glob), r.effect}, " "))
+				}
+				if got := strings.Join(got, "; "); got != want {
+					t.Errorf("version %d\n got %s\nwant %s", v, got, want)
+				}
+			}
+		})
+	}
+}

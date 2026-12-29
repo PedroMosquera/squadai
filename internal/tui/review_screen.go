@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/PedroMosquera/squadai/internal/cli"
+	"github.com/PedroMosquera/squadai/internal/components/permissions"
 	"github.com/PedroMosquera/squadai/internal/domain"
 )
 
@@ -517,7 +518,11 @@ func (m reviewModel) conflictLines(e domain.PreviewEntry, width int) (lines []st
 	if len(e.Conflicts) == 0 {
 		return nil, 0
 	}
-	lines = append(lines, warnStyle.Render("! You changed "+count(len(e.Conflicts), "setting", "settings")+" here yourself"))
+	differ := " of yours differs from SquadAI's"
+	if len(e.Conflicts) > 1 {
+		differ = " of yours differ from SquadAI's"
+	}
+	lines = append(lines, warnStyle.Render("! "+count(len(e.Conflicts), "setting", "settings")+differ))
 	for i, c := range e.Conflicts {
 		choice := "keep mine"
 		if m.overrides[overrideKey(e.TargetPath, c.Key)] {
@@ -563,6 +568,8 @@ func (m reviewModel) detailPage() page {
 	case diff == "":
 		p.add(style.Render(mark) + mutedStyle.Render(" No text to compare."))
 		return p
+	case waitsForYes(e):
+		p.add(mutedStyle.Render("This changes only with SquadAI's rules:"))
 	case len(conflicts) > 0:
 		p.add(mutedStyle.Render("Everything else in this file:"))
 	}
@@ -574,6 +581,11 @@ func (m reviewModel) detailPage() page {
 		p.add(diffLines(line, width)...)
 	}
 	return p
+}
+
+// waitsForYes reports whether all of e is left out without a yes to SquadAI's rules.
+func waitsForYes(e domain.PreviewEntry) bool {
+	return slices.ContainsFunc(e.Conflicts, func(c domain.Conflict) bool { return c.Key == permissions.ConsentKey })
 }
 
 // diffLines colors one line of a diff and breaks it when it is too long, with

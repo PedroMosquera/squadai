@@ -314,19 +314,6 @@ func (f hookFiles) update() (written bool, path, why string) {
 	return true, target.path, why
 }
 
-// gitOutput runs git for the repository that holds dir, also when a hook of
-// another repository started SquadAI.
-func gitOutput(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	cmd.Env = slices.DeleteFunc(os.Environ(), func(entry string) bool {
-		name, _, _ := strings.Cut(entry, "=")
-		return name == "GIT_DIR" || name == "GIT_WORK_TREE" || name == "GIT_COMMON_DIR"
-	})
-	out, err := cmd.Output()
-	return strings.TrimSuffix(string(out), "\n"), err
-}
-
 var errNotGitRoot = errors.New("not the root of a Git repository")
 
 // gitHooksDir returns the hooks folder of the repository whose root is
@@ -335,14 +322,14 @@ func gitHooksDir(projectDir string) (string, error) {
 	if _, err := os.Lstat(filepath.Join(projectDir, ".git")); err != nil {
 		return "", errNotGitRoot
 	}
-	up, err := gitOutput(projectDir, "rev-parse", "--show-cdup")
+	up, err := fileutil.GitOutput(projectDir, "rev-parse", "--show-cdup")
 	if err != nil {
 		return "", fmt.Errorf("ask git for the repository: %w", err)
 	}
 	if up != "" {
 		return "", errNotGitRoot
 	}
-	dir, err := gitOutput(projectDir, "rev-parse", "--git-common-dir")
+	dir, err := fileutil.GitOutput(projectDir, "rev-parse", "--git-common-dir")
 	if err != nil {
 		return "", fmt.Errorf("ask git for its folder: %w", err)
 	}
@@ -352,7 +339,7 @@ func gitHooksDir(projectDir string) (string, error) {
 // otherHooksPath returns core.hooksPath, and whether it is set to another
 // folder than hooksDir, the repository's own.
 func otherHooksPath(projectDir, hooksDir string) (string, bool, error) {
-	value, err := gitOutput(projectDir, "config", "--type=path", "--get", "core.hooksPath")
+	value, err := fileutil.GitOutput(projectDir, "config", "--type=path", "--get", "core.hooksPath")
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 1 {
 		return "", false, nil

@@ -205,7 +205,7 @@ func WithConsent(actions []domain.PlannedAction) []domain.PlannedAction {
 			continue
 		}
 		main := slices.IndexFunc(out, func(b domain.PlannedAction) bool { return b.ID+"-kept" == a.ID })
-		if main >= 0 && out[main].Action == domain.ActionSkip {
+		if main >= 0 && out[main].Action == domain.ActionSkip && !out[main].NeedsYes() {
 			out[main].Action, out[main].Description = domain.ActionUpdate, "update managed settings keys"
 		}
 	}

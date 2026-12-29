@@ -33,13 +33,15 @@ type applyOptions struct {
 }
 
 type applyPlan struct {
-	merged    *domain.MergedConfig
-	adapters  []domain.Adapter
-	selection []AdapterSelection
-	planner   *planner.Planner
-	actions   []domain.PlannedAction
-	tokenCap  int
-	fit       *budget.FitResult // nil without a token cap
+	homeDir    string
+	projectDir string
+	merged     *domain.MergedConfig
+	adapters   []domain.Adapter
+	selection  []AdapterSelection
+	planner    *planner.Planner
+	actions    []domain.PlannedAction
+	tokenCap   int
+	fit        *budget.FitResult // nil without a token cap
 }
 
 // PlannedFiles sorts the files that a plain `squadai apply` looks at here.
@@ -153,14 +155,47 @@ func changedFrom(before, now map[string]string) []string {
 func (plan applyPlan) withConsent(policy domain.ApplyPolicy) ([]domain.PlannedAction, error) {
 	servers, ok := plan.planner.ComponentInstallers()[domain.ComponentMCP].(*mcp.Installer)
 	if !ok {
-		return plan.actions, nil
+		return slices.Clone(plan.actions), nil
 	}
 	return servers.WithConsent(plan.actions, policy)
 }
 
 // rulesAfterConsent plans the permissions in actions again for each file in which
 // the settings replace what the user agreed to: a rule that goes can leave room.
+// Then it puts in the rules that the user agreed to, if the question is still the same
+// after the other answers.
 func (plan applyPlan) rulesAfterConsent(actions []domain.PlannedAction, policy domain.ApplyPolicy) error {
+	agreed := make(map[string]domain.Conflict)
+	for _, a := range plan.actions {
+		if a.NeedsYes() && policy.Overrides[a.TargetPath][a.Waits.Question.Key] {
+			agreed[a.TargetPath] = a.Waits.Question
+		}
+	}
+	for i, a := range actions {
+		if _, yes := agreed[a.TargetPath]; yes && a.NeedsYes() && a.Component == domain.ComponentSettings {
+			actions[i] = a.AfterYes()
+		}
+	}
+	if err := plan.rulesAfterSettings(actions, policy); err != nil {
+		return err
+	}
+	for i, a := range actions {
+		question, yes := agreed[a.TargetPath]
+		if !yes || !a.NeedsYes() {
+			continue
+		}
+		if a.Waits.Question == question {
+			actions[i] = a.AfterYes()
+			continue
+		}
+		waits := *a.Waits
+		waits.Instead = "The yes in the review does not count, because values of yours that you kept there change what SquadAI's rules loosen. Overwrite those values too, or decide in another way. " + waits.Instead
+		actions[i].Waits = &waits
+	}
+	return nil
+}
+
+func (plan applyPlan) rulesAfterSettings(actions []domain.PlannedAction, policy domain.ApplyPolicy) error {
 	installers := plan.planner.ComponentInstallers()
 	values, hasValues := installers[domain.ComponentSettings].(*settings.Installer)
 	rules, hasRules := installers[domain.ComponentPermissions].(*permissions.Installer)
@@ -168,15 +203,28 @@ func (plan applyPlan) rulesAfterConsent(actions []domain.PlannedAction, policy d
 		return nil
 	}
 	content := make(map[string][]byte)
+	var err error
 	for i, a := range actions {
 		switch {
 		case a.Component == domain.ComponentSettings && a.Action == domain.ActionUpdate && !a.Stays():
-			var err error
 			if content[a.TargetPath], err = values.RenderWithConsent(a, policy); err != nil {
 				return fmt.Errorf("plan settings for %s: %w", a.Agent, err)
 			}
+			if slices.ContainsFunc(actions, func(b domain.PlannedAction) bool {
+				return b.Component == domain.ComponentPermissions && b.TargetPath == a.TargetPath
+			}) {
+				continue
+			}
+			left, err := rules.AfterSettingsOnly(a, plan.homeDir, plan.projectDir, content[a.TargetPath])
+			if err != nil {
+				return fmt.Errorf("plan settings for %s: %w", a.Agent, err)
+			}
+			permissions.HoldSettings(actions, left)
 		case a.Component == domain.ComponentPermissions && content[a.TargetPath] != nil:
-			actions[i] = rules.After(a, content[a.TargetPath])
+			if actions[i], err = rules.After(a, content[a.TargetPath]); err != nil {
+				return fmt.Errorf("plan permissions for %s: %w", a.Agent, err)
+			}
+			permissions.HoldSettings(actions, actions[i])
 		}
 	}
 	return nil
@@ -228,7 +276,7 @@ func planApply(homeDir, projectDir string, opts applyOptions) (applyPlan, error)
 		}
 	}
 
-	plan := applyPlan{merged: merged, adapters: DetectAdapters(homeDir), selection: ComputeSelection(homeDir, merged, opts.agents)}
+	plan := applyPlan{homeDir: homeDir, projectDir: projectDir, merged: merged, adapters: DetectAdapters(homeDir), selection: ComputeSelection(homeDir, merged, opts.agents)}
 	switch {
 	case len(opts.agents) > 0:
 		plan.adapters = filterAdapters(plan.adapters, opts.agents)
