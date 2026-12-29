@@ -90,17 +90,19 @@ func onlyRuns(project string, paths []string, runs []Manifest) bool {
 }
 
 // sharedFiles returns files, which is what a restore changes, with a decision on those
-// that all projects share. When only runs changed them, they go back as they were.
-// Otherwise only the servers of project do, unless nobody can tell which ones those are.
+// that all projects share. When only runs changed them and Codex would start with them,
+// they go back as they were. Otherwise only the servers of project do, unless nobody can
+// tell which ones those are.
 func (s *Store) sharedFiles(project string, files []FileSnapshot, runs []Manifest) []FileSnapshot {
 	config, record, shared := sharedPaths(project)
 	i := slices.IndexFunc(files, func(f FileSnapshot) bool { return f.Path == config })
-	if i < 0 || onlyRuns(project, shared, runs) {
+	if i < 0 {
 		return files
 	}
 	if _, err := os.Stat(config); files[i].ExistedBefore && os.IsNotExist(err) {
 		return files
 	}
+	alone := onlyRuns(project, shared, runs)
 	runs = runs[slices.IndexFunc(runs, func(b Manifest) bool { return b.has(config) }):]
 	was := s.text(runs[0], config)
 	saved, sameTime := s.recordFor(runs, config, record)
@@ -117,6 +119,9 @@ func (s *Store) sharedFiles(project string, files []FileSnapshot, runs []Manifes
 		why = "SquadAI has no record of whose servers were in it"
 	} else if err != nil {
 		why = fmt.Sprintf("it cannot be read now (%v)", err)
+	}
+	if alone && len(plan.Clashes) == 0 {
+		return files
 	}
 	files = slices.Clone(files)
 	if why != "" {

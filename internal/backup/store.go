@@ -306,6 +306,12 @@ func (s *Store) AsOf(m Manifest, later []Manifest) Manifest {
 	var files []FileSnapshot
 	listed, oldest := map[string]bool{}, map[string]FileSnapshot{}
 	_, _, shared := sharedPaths(project)
+	for i, b := range runs {
+		runs[i].AffectedFiles = slices.Clone(b.AffectedFiles)
+		for j, snap := range b.AffectedFiles {
+			runs[i].AffectedFiles[j].Path = nameNow(snap.Path, b.ProjectDir(), project, shared)
+		}
+	}
 	for _, b := range runs {
 		for _, snap := range b.AffectedFiles {
 			if b.ID != m.ID {
@@ -313,9 +319,7 @@ func (s *Store) AsOf(m Manifest, later []Manifest) Manifest {
 					continue
 				}
 				snap.BackupFile = "../" + b.ID + "/" + snap.BackupFile
-				if rel, in := within(b.ProjectDir(), snap.Path); in {
-					snap.Path = filepath.Join(project, rel)
-				} else if !slices.Contains(shared, snap.Path) {
+				if _, in := within(project, snap.Path); !in && !slices.Contains(shared, snap.Path) {
 					continue
 				}
 			}
@@ -342,6 +346,20 @@ func (s *Store) AsOf(m Manifest, later []Manifest) Manifest {
 	}
 	m.AffectedFiles = s.sharedFiles(project, files, runs)
 	return m
+}
+
+// nameNow returns the name that path, from a run in dir, has for project and in shared.
+// Two runs can call the project or the home folder by different names, such as a link.
+func nameNow(path, dir, project string, shared []string) string {
+	for _, p := range shared {
+		if filepath.Base(p) == filepath.Base(path) && fileutil.SameFile(filepath.Dir(p), filepath.Dir(path)) {
+			return p
+		}
+	}
+	if rel, in := within(dir, path); in {
+		return filepath.Join(project, rel)
+	}
+	return path
 }
 
 func within(dir, path string) (rel string, in bool) {

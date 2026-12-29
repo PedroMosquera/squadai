@@ -397,11 +397,14 @@ func sharedNotes(store *backup.Store, m, undo backup.Manifest) string {
 	for _, f := range m.AffectedFiles {
 		switch {
 		case f.Plan != nil:
-			without := ","
+			because, without := "something else changed it since the backup", ","
+			if len(f.Plan.Clashes) > 0 {
+				because = "Codex would not start with all that was in it"
+			}
 			if out := slices.Sorted(slices.Values(slices.Concat(f.Plan.Kept, slices.Collect(maps.Keys(f.Plan.Clashes)), slices.Collect(maps.Keys(f.Plan.Shared))))); len(out) > 0 {
 				without = ", without " + strings.Join(out, ", ") + ", and"
 			}
-			fmt.Fprintf(&notes, "Note: %s is for all projects, and something else changed it since the backup. Only the servers of this project went back%s the rest stays as it was.", f.Path, without)
+			fmt.Fprintf(&notes, "Note: %s is for all projects, and %s. Only the servers of this project went back%s the rest stays as it was.", f.Path, because, without)
 			if then := copyIn(m, f.Path); then != "" {
 				fmt.Fprintf(&notes, " The whole file at the time of the backup is in %s.", then)
 			}

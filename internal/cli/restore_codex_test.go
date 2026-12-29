@@ -504,6 +504,59 @@ func TestRestore_AC_10_NamesTheServersThatStayOut(t *testing.T) {
 	}
 }
 
+func TestRestore_AC_10_LeavesOutAServerThatWouldStopCodex(t *testing.T) {
+	s := newShared(t)
+	s.add("[projects." + strconv.Quote(s.a) + "]\ntrust_level = \"trusted\"\n")
+	s.apply(s.a, "srva one")
+	second := s.apply(s.a, "")
+	writeUserFile(t, filepath.Join(s.a, ".codex", "config.toml"), "[mcp_servers.srva]\nurl = \"https://example.com\"\n")
+	before := s.files()
+	out := s.restoreAsPlanned(second, "Codex does not start in a project with two srva servers")
+	s.wantServers(nil, "srva")
+	if strings.Contains(out, "something else changed it since the backup") {
+		t.Errorf("only runs of SquadAI changed the config:\n%s", out)
+	}
+	s.undo(out)
+	exactly(t, "after the undo", s.files(), before)
+}
+
+// linked runs do with the home folder under another name.
+func (s *shared) linked(do func(home string)) {
+	s.t.Helper()
+	link := filepath.Join(s.t.TempDir(), "home")
+	if err := os.Symlink(s.home, link); err != nil {
+		s.t.Fatal(err)
+	}
+	s.t.Setenv("HOME", link)
+	do(link)
+	s.t.Setenv("HOME", s.home)
+}
+
+func TestRestore_AC_6_KeepsTheRestWhenARunKnewTheHomeFolderByAnotherName(t *testing.T) {
+	s := newShared(t)
+	s.apply(s.a, "")
+	var second string
+	s.linked(func(string) { second = s.apply(s.a, "srva one") })
+	s.add(userAdds)
+	restoreOutput(t, second)
+	s.wantServers([]string{"context7", "mine"})
+}
+
+func TestRestore_AC_6_KeepsTheRestWhenTheProjectIsAHomeFolderWithTwoNames(t *testing.T) {
+	s := newShared(t)
+	s.apply(s.home, "")
+	output(t, RunBackupCreate)
+	first := newestBackup(t)
+	s.changeManifest(first, func(m *backup.Manifest) {
+		m.AffectedFiles = slices.DeleteFunc(m.AffectedFiles, func(f backup.FileSnapshot) bool { return strings.Contains(f.Path, ".codex") })
+	})
+	s.linked(func(home string) { s.apply(home, "srva one") })
+	t.Chdir(s.home)
+	s.add(userAdds)
+	restoreOutput(t, first)
+	s.wantServers([]string{"context7", "mine"})
+}
+
 func TestRestore_AC_10_NamesTheSettingsThatGo(t *testing.T) {
 	s := newShared(t)
 	first := s.apply(s.a, "")

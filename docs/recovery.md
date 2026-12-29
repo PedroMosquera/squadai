@@ -127,7 +127,7 @@ What stays:
 
 Codex has one `~/.codex/config.toml` for all projects, and you and Codex change it too:
 
-- When nothing else changed the file since the backup, it goes back byte for byte, and is removed if it did not exist
+- When nothing else changed the file since the backup and Codex would start with it, it goes back byte for byte, and is removed if it did not exist
 - Otherwise only the servers of this project go back to those of that time. Everything else stays as it is now: your settings and servers, the folders you trust and the servers of other projects. The output says so, and names the copy of the whole file from that time
 - The output names the servers of this project that stay out, because Codex would not start with them, because you have one of that name now, or because another project set it up differently. It also names the settings that you added to a server that goes
 - The file goes back as a whole when it is gone or cannot be read now, or when SquadAI's servers were in it without a record of whose they are. That is so for backups of versions before v0.11.1. A backup that v0.11.1 or v0.11.2 made with `backup create` has no record either, and SquadAI then uses the one in the next backup of the project, unless a run in between could have changed it. When that takes something away, the output says why, and names the copy of the file as it was before the restore
