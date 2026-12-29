@@ -197,3 +197,51 @@ func TestRollback_AC_7_NotesWhatItLeft(t *testing.T) {
 		t.Errorf("the note says %+v, %v", got, err)
 	}
 }
+
+func TestAsOf_C_1_TakesNoOtherFilesFromALaterBackup(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	m := newMoment(t)
+	m.write("a", "a0")
+	first := m.backup("a")
+	m.write("a", "a1")
+	later := m.backup("a")
+	outside := filepath.Join(filepath.Dir(m.project), filepath.Base(m.project)+"-outside")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mine := filepath.Join(outside, "mine")
+	if err := os.WriteFile(mine, []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	up, err := filepath.Rel(filepath.Join(m.store.baseDir, later.ID), mine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := later.AffectedFiles[0].BackupFile
+	later.AffectedFiles = append(later.AffectedFiles,
+		FileSnapshot{Path: mine},
+		FileSnapshot{Path: m.project + "/../" + filepath.Base(outside) + "/mine"},
+		FileSnapshot{Path: "../" + filepath.Base(outside) + "/mine"},
+		FileSnapshot{Path: m.path("a"), Link: mine, Target: mine},
+		FileSnapshot{Path: m.path("link"), Link: mine, Target: mine, ExistedBefore: true, BackupFile: copied},
+		FileSnapshot{Path: m.path("leak"), ExistedBefore: true, BackupFile: filepath.ToSlash(up)},
+	)
+	if err := m.store.writeManifest(later.ID, &later); err != nil {
+		t.Fatal(err)
+	}
+	all, err := m.store.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range m.store.AsOf(first, Since(first, Of(all, m.project))).AffectedFiles {
+		if f.Path != m.path("a") && f.Path != m.path("link") {
+			t.Errorf("a restore would change %s", f.Path)
+		}
+	}
+	_ = m.store.Restore(m.store.AsOf(first, Since(first, Of(all, m.project))))
+	m.want("a", "a0")
+	m.want("leak", "")
+	if got, err := os.ReadFile(mine); err != nil || string(got) != "mine" {
+		t.Errorf("the file outside holds %q, %v", got, err)
+	}
+}

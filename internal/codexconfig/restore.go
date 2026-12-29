@@ -22,8 +22,9 @@ func ConfigPath() (string, error) {
 // AskedThen returns the servers that project asked for when the config at path held was
 // and records had the content saved. ok is false when nobody can tell which servers were
 // whose, then or now: SquadAI has its block there and no record of it, as in versions
-// before 0.11.1.
-func AskedThen(path, project, was string, saved []byte) (servers map[string]string, ok bool) {
+// before 0.11.1. sameTime says whether saved is as old as was: a later record that does
+// not have the project says nothing about it.
+func AskedThen(path, project, was string, saved []byte, sameTime bool) (servers map[string]string, ok bool) {
 	now, _ := fileutil.ReadText(path)
 	records, err := readRecords()
 	if _, known := records[path]; err == nil && !known && HasBlock(string(now)) {
@@ -39,42 +40,19 @@ func AskedThen(path, project, was string, saved []byte) (servers map[string]stri
 			return tables, true
 		}
 	}
-	return nil, known || !HasBlock(was)
+	return nil, known && sameTime || !HasBlock(was)
 }
 
-// Unusable says why nobody can read the config at path, and SquadAI cannot repair it
-// either. It returns nil when there is no config.
-func Unusable(path, project string, servers map[string]string) error {
-	data, err := fileutil.ReadText(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-	if _, err := read(string(data)); err == nil {
+// Unusable says why nobody can read the config when SquadAI cannot repair it either.
+func (p Plan) Unusable() error {
+	if _, err := read(p.Now); err == nil {
 		return nil
-	}
-	p, err := PlanFor(path, project, servers)
-	if err != nil {
-		return err
 	}
 	return p.Problem
 }
 
-// SetServers gives project the servers in the config at path, each as its complete table,
-// and leaves the rest of the file as it is. The file goes when nothing is left in it and
-// mayGo is set.
-func SetServers(path, project string, servers map[string]string, mayGo bool) error {
-	p, err := PlanFor(path, project, servers)
-	if err != nil {
-		return err
-	}
-	if p.Problem != nil {
-		return p.Problem
-	}
-	return p.Write(project, mayGo)
-}
+// Asked reports whether the project of the plan asks for the server name.
+func (p Plan) Asked(name string) bool { return p.next.Projects[p.project][name] != "" }
 
 // Write writes Next and what the record says about it. The file goes when Next is empty
 // and mayGo is set.

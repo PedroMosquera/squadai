@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/PedroMosquera/squadai/internal/codexconfig"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
 )
 
@@ -42,13 +43,14 @@ type FileSnapshot struct {
 	// checksum or noFile. It is empty when that is unknown.
 	Left string `json:"left,omitempty"`
 
-	// Part says that a restore changes only what the project has in the file.
-	Part bool `json:"-"`
+	// Part says that a restore changes only what the project has in the file. AsOf
+	// decides that, and no manifest does.
+	Part bool `json:"part,omitempty"`
 	// Whole says why the file goes back as a whole although others changed it.
 	Whole string `json:"-"`
-	// servers are those of the project at the time, for a file with Part.
-	servers map[string]string
-	mayGo   bool
+	// Plan is what happens to Codex's config when it has Part.
+	Plan  *codexconfig.Plan `json:"-"`
+	mayGo bool
 }
 
 // file returns where the content of snap was, links followed.
@@ -91,6 +93,8 @@ func (m *Manifest) ProjectDir() string {
 	return ""
 }
 
+const idTime = "20060102T150405Z"
+
 // GenerateID creates a unique backup ID based on timestamp + random suffix.
 // Returns an error when crypto/rand fails; callers propagate rather than
 // panic so the pipeline can surface a clean failure.
@@ -100,7 +104,7 @@ func GenerateID() (string, error) {
 	if _, err := rand.Read(b); err != nil {
 		return "", fmt.Errorf("crypto/rand: %w", err)
 	}
-	return fmt.Sprintf("%s-%s", now.Format("20060102T150405Z"), hex.EncodeToString(b)), nil
+	return fmt.Sprintf("%s-%s", now.Format(idTime), hex.EncodeToString(b)), nil
 }
 
 // Checksum computes SHA-256 hex digest of the given data.

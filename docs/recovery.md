@@ -129,10 +129,13 @@ Codex has one `~/.codex/config.toml` for all projects, and you and Codex change 
 
 - When nothing else changed the file since the backup, it goes back byte for byte, and is removed if it did not exist
 - Otherwise only the servers of this project go back to those of that time. Everything else stays as it is now: your settings and servers, the folders you trust and the servers of other projects. The output says so, and names the copy of the whole file from that time
-- The file goes back as a whole when it is gone or cannot be read now, or when SquadAI's servers were in it without a record of whose they are, as with versions before v0.11.1. When that takes something away, the output says why, and names the copy of the file as it was before the restore
+- The output names the servers of this project that stay out, because Codex would not start with them, because you have one of that name now, or because another project set it up differently. It also names the settings that you added to a server that goes
+- The file goes back as a whole when it is gone or cannot be read now, or when SquadAI's servers were in it without a record of whose they are. That is so for backups of versions before v0.11.1. A backup that v0.11.1 or v0.11.2 made with `backup create` has no record either, and SquadAI then uses the one in the next backup of the project, unless a run in between could have changed it. When that takes something away, the output says why, and names the copy of the file as it was before the restore
 
 More details:
 
+- When a later backup cannot be read, the output names it: SquadAI does not know what that run changed, and it stays
+- Of a later backup, only the files inside the project and those for Codex's configuration count
 - When you deleted a later backup, or a backup is of an older version that does not name its project, SquadAI does not know what that run changed. Such a file stays as it is now. Backups of older versions often do not have `.squadai/project.json` either. The output says so, because the next `apply` goes by that file. A backup that names no project restores only its own files
 - A **link** comes back as a link, and the file behind it gets its original content. When the link would lead to another place now, for example because its folder is gone, the original content comes back as a file instead
 - The files as they are now go into a backup of their own first. The last line of the output has its ID, so you can undo the restore

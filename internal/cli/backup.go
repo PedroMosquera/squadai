@@ -4,13 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/backup"
-	"github.com/PedroMosquera/squadai/internal/codexconfig"
+	"github.com/PedroMosquera/squadai/internal/components/mcp"
 	"github.com/PedroMosquera/squadai/internal/config"
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/exitcode"
@@ -395,8 +396,12 @@ func sharedNotes(store *backup.Store, m, undo backup.Manifest) string {
 	var notes strings.Builder
 	for _, f := range m.AffectedFiles {
 		switch {
-		case f.Part && codexconfig.IsConfig(f.Path):
-			fmt.Fprintf(&notes, "Note: %s is for all projects, and something else changed it since the backup. Only the servers of this project went back, the rest stays as it was.", f.Path)
+		case f.Plan != nil:
+			without := ","
+			if out := slices.Sorted(slices.Values(slices.Concat(f.Plan.Kept, slices.Collect(maps.Keys(f.Plan.Clashes)), slices.Collect(maps.Keys(f.Plan.Shared))))); len(out) > 0 {
+				without = ", without " + strings.Join(out, ", ") + ", and"
+			}
+			fmt.Fprintf(&notes, "Note: %s is for all projects, and something else changed it since the backup. Only the servers of this project went back%s the rest stays as it was.", f.Path, without)
 			if then := copyIn(m, f.Path); then != "" {
 				fmt.Fprintf(&notes, " The whole file at the time of the backup is in %s.", then)
 			}
@@ -406,6 +411,28 @@ func sharedNotes(store *backup.Store, m, undo backup.Manifest) string {
 		}
 	}
 	return notes.String()
+}
+
+// planNotes says what a restore of m cannot bring back as it was, before or after it.
+func planNotes(m backup.Manifest, unreadable []string) string {
+	var notes strings.Builder
+	for _, f := range m.AffectedFiles {
+		if f.Plan == nil {
+			continue
+		}
+		for _, note := range mcp.RestoreNotes(*f.Plan) {
+			fmt.Fprintf(&notes, "Note: %s\n", domain.OneLine(note))
+		}
+	}
+	for _, id := range unreadable {
+		fmt.Fprintf(&notes, "Note: %s\n", UnreadableNote(id))
+	}
+	return notes.String()
+}
+
+// UnreadableNote says what a restore does not know because of the later backup id.
+func UnreadableNote(id string) string {
+	return "Backup " + id + " was made after this one and cannot be read. If it is of this project, what SquadAI changed in that run stays as it is now."
 }
 
 // gone returns the files that were there when backup m was made and are not now.
@@ -495,6 +522,7 @@ func RunRestore(args []string, stdout io.Writer) error {
 	hasSetup := slices.ContainsFunc(manifest.AffectedFiles, func(f backup.FileSnapshot) bool { return f.Path == setup })
 	later := backup.Since(*manifest, backup.Of(all, manifest.ProjectDir()))
 	*manifest = store.AsOf(*manifest, later)
+	notes := planNotes(*manifest, store.Unreadable(*manifest))
 	since := ""
 	if len(later) > 0 {
 		since = fmt.Sprintf("What SquadAI changed in this project since then goes back too (later backups: %d).\n", len(later))
@@ -507,11 +535,14 @@ func RunRestore(args []string, stdout io.Writer) error {
 				return fmt.Errorf("marshal restore manifest: %w", err)
 			}
 			fmt.Fprintln(stdout, string(data))
+			fmt.Fprint(os.Stderr, notes)
 			return nil
 		}
 		fmt.Fprintf(stdout, "Dry run: would restore %d file(s) from backup %s\n%s", len(manifest.AffectedFiles), backupID, since)
 		for _, f := range manifest.AffectedFiles {
-			if f.Part {
+			if f.Plan != nil && f.Plan.Problem != nil {
+				fmt.Fprintf(stdout, "  keep    %s: %s\n", f.Path, domain.OneLine(f.Plan.Problem.Error()))
+			} else if f.Part {
 				fmt.Fprintf(stdout, "  change  %s, only what is of this project\n", f.Path)
 			} else if f.Link != "" {
 				fmt.Fprintf(stdout, "  restore %s, a link to %s in the backup\n", f.Path, f.Link)
@@ -524,6 +555,7 @@ func RunRestore(args []string, stdout io.Writer) error {
 				fmt.Fprintf(stdout, "    all of it, because %s\n", domain.OneLine(f.Whole))
 			}
 		}
+		fmt.Fprint(stdout, notes)
 		return nil
 	}
 
@@ -561,7 +593,7 @@ func RunRestore(args []string, stdout io.Writer) error {
 	if failed != nil {
 		return failed
 	}
-	notes := sharedNotes(store, *manifest, *undo)
+	notes = sharedNotes(store, *manifest, *undo) + notes
 	if _, err := os.Stat(setup); err == nil && manifest.ProjectDir() != "" && !hasSetup {
 		notes += fmt.Sprintf("Note: this backup does not have the setup of that time. Look at %s before the next apply.\n", setup)
 	}

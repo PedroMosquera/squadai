@@ -38,41 +38,59 @@ func (i *Installer) tomlPlan(agent domain.AgentID, path string) (codexconfig.Pla
 		tables[name] = renderTOMLServers(i.rootKeyForAgent(agent), map[string]domain.MCPServerDef{name: def})
 	}
 	p, err := codexconfig.PlanFor(path, i.agentConfigs[agent].projectDir, tables)
+	return p, append(notes, planNotes(p)...), err
+}
+
+// RestoreNotes says which servers of its project the plan of a restore leaves out or
+// changes, and which settings of the user go.
+func RestoreNotes(p codexconfig.Plan) []string { return append(otherNotes(p), planNotes(p)...) }
+
+func planNotes(p codexconfig.Plan) (notes []string) {
 	for _, name := range p.Kept {
-		notes = append(notes, fmt.Sprintf("Codex keeps your own %s server from %s, so SquadAI left its own out.", name, path))
+		notes = append(notes, fmt.Sprintf("Codex keeps your own %s server from %s, so SquadAI left its own out.", name, p.Path))
 	}
 	for _, name := range slices.Sorted(maps.Keys(p.Clashes)) {
 		notes = append(notes, fmt.Sprintf("%s. SquadAI left its own out, for all projects. To have it, give the one there another name and run 'squadai apply' again.", codexconfig.Clash(name, p.Clashes[name])))
 	}
 	for _, name := range slices.Sorted(maps.Keys(p.Replaced)) {
-		notes = append(notes, fmt.Sprintf("Codex has one %s server for all projects: SquadAI's own one replaces the one that %s set up. Settings that you add to it in %s stay.", name, p.Replaced[name], path))
+		notes = append(notes, fmt.Sprintf("Codex has one %s server for all projects: SquadAI's own one replaces the one that %s set up. Settings that you add to it in %s stay.", name, p.Replaced[name], p.Path))
 	}
 	for _, name := range slices.Sorted(slices.Values(p.Adopted)) {
-		notes = append(notes, fmt.Sprintf("Another project, or an older version of SquadAI, set up the %s server in %s. It is now as this project asks, for all projects.", name, path))
+		notes = append(notes, fmt.Sprintf("Another project, or an older version of SquadAI, set up the %s server in %s. It is now as this project asks, for all projects.", name, p.Path))
 	}
 	for _, name := range slices.Sorted(maps.Keys(p.Stayed)) {
-		notes = append(notes, fmt.Sprintf("This project gives the %s server other values now. Your settings for it stay in %s: %s.", name, path, strings.Join(p.Stayed[name], ", ")))
+		notes = append(notes, fmt.Sprintf("This project gives the %s server other values now. Your settings for it stay in %s: %s.", name, p.Path, strings.Join(p.Stayed[name], ", ")))
 	}
 	went := p.UserFields()
 	for _, name := range slices.Sorted(maps.Keys(went)) {
-		notes = append(notes, wentNote(name, path, went[name]))
+		notes = append(notes, wentNote(name, p.Path, went[name]))
 	}
 	for _, name := range slices.Sorted(maps.Keys(p.Unknown)) {
-		notes = append(notes, fmt.Sprintf("SquadAI has no record of who set these on the %s server in %s, so they stay: %s. Take out what is not yours, it could be from another project.", name, path, strings.Join(p.Unknown[name], ", ")))
+		notes = append(notes, fmt.Sprintf("SquadAI has no record of who set these on the %s server in %s, so they stay: %s. Take out what is not yours, it could be from another project.", name, p.Path, strings.Join(p.Unknown[name], ", ")))
 	}
 	for _, name := range slices.Sorted(maps.Keys(p.Dropped)) {
 		settings := strings.Join(p.Dropped[name], ", ")
-		if tables[name] == "" {
-			notes = append(notes, fmt.Sprintf("Codex does not start with settings for a server that it does not have, and there is no %s server in %s. SquadAI took these out: %s.", name, path, settings))
+		if !p.Asked(name) {
+			notes = append(notes, fmt.Sprintf("Codex does not start with settings for a server that it does not have, and there is no %s server in %s. SquadAI took these out: %s.", name, p.Path, settings))
 			continue
 		}
 		if p.StartsAsBefore(name) {
-			notes = append(notes, fmt.Sprintf("The %s server in %s has other values now, and this project did not set it up before, so these settings were left out: %s. Add them again if it needs them.", name, path, settings))
+			notes = append(notes, fmt.Sprintf("The %s server in %s has other values now, and this project did not set it up before, so these settings were left out: %s. Add them again if it needs them.", name, p.Path, settings))
 			continue
 		}
-		notes = append(notes, leftOutNote(name, path, p.Dropped[name]))
+		notes = append(notes, leftOutNote(name, p.Path, p.Dropped[name]))
 	}
-	return p, notes, err
+	return notes
+}
+
+func otherNotes(p codexconfig.Plan) (notes []string) {
+	for _, name := range slices.Sorted(maps.Keys(p.Shared)) {
+		notes = append(notes, fmt.Sprintf("Codex has one %s server for all projects, and keeps the one that %s set up. To change it, change the setup of both projects and run 'squadai apply' in each. Settings that you add to it in %s stay.", name, p.Shared[name], p.Path))
+	}
+	for _, name := range slices.Sorted(maps.Keys(p.Stuck)) {
+		notes = append(notes, stuckNote(p, name))
+	}
+	return notes
 }
 
 func (i *Installer) planTOMLConfigFile(adapter domain.Adapter, targetPath string) ([]domain.PlannedAction, error) {
@@ -80,13 +98,7 @@ func (i *Installer) planTOMLConfigFile(adapter domain.Adapter, targetPath string
 	if err != nil {
 		return nil, err
 	}
-	i.notes, i.blocked = nil, nil
-	for _, name := range slices.Sorted(maps.Keys(p.Shared)) {
-		i.notes = append(i.notes, fmt.Sprintf("Codex has one %s server for all projects, and keeps the one that %s set up. To change it, change the setup of both projects and run 'squadai apply' in each. Settings that you add to it in %s stay.", name, p.Shared[name], targetPath))
-	}
-	for _, name := range slices.Sorted(maps.Keys(p.Stuck)) {
-		i.notes = append(i.notes, stuckNote(p, name))
-	}
+	i.notes, i.blocked = otherNotes(p), nil
 	action := domain.PlannedAction{
 		ID:         fmt.Sprintf("%s-mcp", adapter.ID()),
 		Agent:      adapter.ID(),

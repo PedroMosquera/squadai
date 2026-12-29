@@ -239,6 +239,9 @@ func (s *Store) Get(id string) (*Manifest, error) {
 		return nil, fmt.Errorf("parse manifest: %w", err)
 	}
 	m.ID = id
+	for i := range m.AffectedFiles {
+		m.AffectedFiles[i].Part = false
+	}
 	return &m, nil
 }
 
@@ -297,16 +300,23 @@ func Since(m Manifest, ofProject []Manifest) []Manifest {
 // AsOf returns m with every file that brings the project back to the moment of m: what
 // m has, and what only the later backups of the project have, each from the oldest one.
 // A run backs up a file before it changes it, so that is how the file was until then.
+// Only m itself can name files outside the project that are not Codex's.
 func (s *Store) AsOf(m Manifest, later []Manifest) Manifest {
 	project, runs := m.ProjectDir(), append([]Manifest{m}, later...)
 	var files []FileSnapshot
 	listed, oldest := map[string]bool{}, map[string]FileSnapshot{}
+	_, _, shared := sharedPaths(project)
 	for _, b := range runs {
 		for _, snap := range b.AffectedFiles {
 			if b.ID != m.ID {
+				if snap.ExistedBefore && !filepath.IsLocal(filepath.FromSlash(snap.BackupFile)) {
+					continue
+				}
 				snap.BackupFile = "../" + b.ID + "/" + snap.BackupFile
-				if rel, err := filepath.Rel(b.ProjectDir(), snap.Path); err == nil && filepath.IsLocal(rel) {
+				if rel, in := within(b.ProjectDir(), snap.Path); in {
 					snap.Path = filepath.Join(project, rel)
+				} else if !slices.Contains(shared, snap.Path) {
+					continue
 				}
 			}
 			file := snap.file(project)
@@ -316,6 +326,9 @@ func (s *Store) AsOf(m Manifest, later []Manifest) Manifest {
 				oldest[file] = snap
 				if listed[snap.Path] && snap.Target != "" {
 					// The path is a link since, and SquadAI changed the file behind it.
+					if _, in := within(project, file); !in {
+						continue
+					}
 					behind := FileSnapshot{Path: file}
 					behind.setContent(snap)
 					snap = behind
@@ -329,6 +342,31 @@ func (s *Store) AsOf(m Manifest, later []Manifest) Manifest {
 	}
 	m.AffectedFiles = s.sharedFiles(project, files, runs)
 	return m
+}
+
+func within(dir, path string) (rel string, in bool) {
+	rel, err := filepath.Rel(dir, path)
+	return rel, err == nil && filepath.IsLocal(rel)
+}
+
+// Unreadable returns the ids of the backups made after m whose manifest cannot be read.
+// They can be of any project. A backup without a project does not look at later ones.
+func (s *Store) Unreadable(m Manifest) (ids []string) {
+	if m.ProjectDir() == "" {
+		return nil
+	}
+	entries, _ := os.ReadDir(s.baseDir)
+	for _, entry := range entries {
+		stamp, _, _ := strings.Cut(entry.Name(), "-")
+		made, err := time.Parse(idTime, stamp)
+		if err != nil || made.Before(m.Timestamp.Truncate(time.Second)) {
+			continue
+		}
+		if _, err := s.Get(entry.Name()); err != nil {
+			ids = append(ids, entry.Name())
+		}
+	}
+	return ids
 }
 
 // Prune removes all but the most recent `keep` backups of project.
