@@ -72,6 +72,23 @@ func TestRunInit_AC_8_ForceNeedsNoBackupFolderInANewProject(t *testing.T) {
 	}
 }
 
+func TestRunInit_AC_8_AddsFilesWhenTheHomeCannotBeWritten(t *testing.T) {
+	home, project, _ := newProject(t)
+	initAndApply(t, "--methodology=tdd", twoTools, "--mcp=none")
+	backups := filepath.Join(home, ".squadai", "backups")
+	if err := os.Chmod(backups, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(backups, 0o755) })
+	if os.WriteFile(filepath.Join(backups, "x"), nil, 0o600) == nil {
+		t.Skip("this user can write everywhere")
+	}
+	output(t, RunInit, "--with-policy")
+	if _, err := os.Stat(filepath.Join(project, ".squadai", "policy.json")); err != nil {
+		t.Errorf("init only adds a file here: %v", err)
+	}
+}
+
 func TestRunInit_AC_8_ForceGoesOnPastAFolderInThePlaceOfAFile(t *testing.T) {
 	_, project := setUpTeam(t)
 	skill := filepath.Join(project, ".squadai", "skills", "testing.md")
