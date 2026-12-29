@@ -79,7 +79,10 @@ func Set(doc string, servers, wrote map[string]string, moved []string) (Result, 
 			ours[name] = t
 		}
 	}
-	isOurs := func(t table) bool { o, ok := ours[t.server()]; return ok && o.header == t.header }
+	isOurs := func(t table) bool {
+		o, ok := ours[t.server()]
+		return ok && (o.header == t.header || f.isRemains(t, o))
+	}
 
 	before, err := read(f.textWithout(isOurs))
 	if err != nil {
@@ -516,7 +519,7 @@ func (f *file) rebuild(own map[string]*merged, isOurs func(table) bool, mayBeOur
 		name := t.server()
 		m := own[name]
 		switch {
-		case isOurs(t) && m != nil:
+		case isOurs(t) && m != nil && (t.inBlock || !f.hasBlock()):
 			f.mark(t, f.inside(t), drop)
 		case isOurs(t):
 			if f.lastLine(t) > f.close {

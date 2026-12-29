@@ -19,6 +19,9 @@ type file struct {
 	// open and close are the lines of the markers, len(lines) without a block.
 	open, close int
 	tables      []table
+	// strayMarker says that a marker had lost its other half, as when Codex deletes
+	// a server with the comment above it.
+	strayMarker bool
 }
 
 // table is one table of the file with the comments right above it. The text
@@ -42,6 +45,9 @@ func (t table) server() string {
 	}
 	return t.path[1]
 }
+
+// isServer reports whether t is the main table of a server.
+func (t table) isServer() bool { return len(t.path) == 2 && t.path[0] == RootKey }
 
 func split(doc string) (*file, error) {
 	f := &file{lines: strings.SplitAfter(doc, "\n")}
@@ -90,13 +96,21 @@ func split(doc string) (*file, error) {
 	}
 	f.tables[len(f.tables)-1].end = len(f.lines)
 
-	if f.findBlock() {
-		was, err := read(doc)
-		if err != nil {
-			return nil, err
-		}
-		if is, err := read(strings.Join(f.lines, "")); err != nil || !reflect.DeepEqual(is, was) {
-			return nil, fmt.Errorf("one of its texts has a line like %q, SquadAI's marker for its own part", marker.HashOpenTag(sectionID))
+	was := slices.Clone(f.lines)
+	if f.strayMarker = f.findBlock(); f.strayMarker {
+		for _, t := range f.tables {
+			// Table by table, because a table that is there twice is for the caller to judge.
+			from := max(t.header, 0)
+			had, err := read(strings.Join(was[from:t.end], ""))
+			if err != nil {
+				if _, whole := read(doc); whole != nil {
+					err = whole
+				}
+				return nil, err
+			}
+			if has, err := read(strings.Join(f.lines[from:t.end], "")); err != nil || !reflect.DeepEqual(has, had) {
+				return nil, fmt.Errorf("one of its texts has a line like %q, SquadAI's marker for its own part", marker.HashOpenTag(sectionID))
+			}
 		}
 	}
 	for i := range f.tables {
@@ -180,6 +194,18 @@ func (f *file) inside(t table) int {
 // text returns t without the blank lines and comments after it.
 func (f *file) text(t table) string {
 	return strings.TrimRight(f.between(t.first, f.lastLine(t)), "\r\n")
+}
+
+// isRemains reports whether t is what is left of an older block of SquadAI's that
+// lost a marker: the same server as in, the one in the block, with nothing added.
+func (f *file) isRemains(t, in table) bool {
+	if !f.strayMarker || t.inBlock || !t.isServer() || !in.inBlock {
+		return false
+	}
+	more := slices.ContainsFunc(f.tables, func(o table) bool {
+		return !o.inBlock && o.server() == t.server() && len(o.path) > 2 && o.path[2] != "tools"
+	})
+	return !more && reflect.DeepEqual(serverIn(f.text(t)), serverIn(f.text(in)))
 }
 
 // serverText returns the server name with main as its main table, which may be

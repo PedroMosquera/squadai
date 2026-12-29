@@ -1,6 +1,7 @@
 package codexconfig
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,6 +51,12 @@ type Plan struct {
 	// Adopted are the servers that this project changes although it did not set them
 	// up: a project that is gone did, or an older version, which kept no record.
 	Adopted []string
+	// Clashes names, for a server that is left out, the config file of a project
+	// with one of that name. Codex reads both files there and would refuse them.
+	Clashes map[string]string
+	// Stuck says the same for a server that stays all the same: the user added
+	// settings to it, or another project only changes a setting of it.
+	Stuck map[string]string
 	// Problem says why the file has to stay as it is.
 	Problem error
 
@@ -85,8 +92,6 @@ func (p Plan) fill(projectDir string, servers map[string]string) (Plan, error) {
 	p.was, p.known = p.records[path]
 	p.Unknown = map[string][]string{}
 	wrote := p.wrote(servers)
-	want := p.resolve(servers, wrote)
-
 	leftovers := map[string]string{}
 	for name := range maps.Keys(servers) {
 		leftovers[name] = ""
@@ -98,6 +103,7 @@ func (p Plan) fill(projectDir string, servers map[string]string) (Plan, error) {
 	}
 	maps.Copy(leftovers, wrote)
 
+	want := p.resolve(servers, wrote, leftovers)
 	res, err := Set(p.Now, want, leftovers, p.Adopted)
 	if err != nil {
 		p.Problem = err
@@ -112,6 +118,8 @@ func (p Plan) fill(projectDir string, servers map[string]string) (Plan, error) {
 		delete(want, name)
 		delete(p.Shared, name)
 		delete(p.Replaced, name)
+		delete(p.Clashes, name)
+		delete(p.Stuck, name)
 	}
 	maps.DeleteFunc(p.Unknown, func(name string, settings []string) bool {
 		return len(settings) == 0 || len(p.Dropped[name]) > 0 || slices.Contains(res.Kept, name)
@@ -127,8 +135,9 @@ func (p Plan) fill(projectDir string, servers map[string]string) (Plan, error) {
 // first definition of a name stays while another project asks for it, so that
 // projects neither take turns nor change each other's servers. Only the one that
 // SquadAI itself offers beats it. A project gets the definition it lost out with
-// when it applies again, never through another project.
-func (p *Plan) resolve(servers, wrote map[string]string) map[string]string {
+// when it applies again, never through another project. A definition that would
+// stop Codex in one of the projects does not count.
+func (p *Plan) resolve(servers, wrote, leftovers map[string]string) map[string]string {
 	p.next.Projects = map[string]map[string]string{}
 	for dir, tables := range p.was.Projects {
 		if sameDir(dir, p.project) {
@@ -146,15 +155,26 @@ func (p *Plan) resolve(servers, wrote map[string]string) map[string]string {
 		}
 		return ""
 	}
+	if len(servers) > 0 {
+		p.next.Projects[p.project] = maps.Clone(servers)
+	}
+	// All projects look at the same files, or they would take turns.
+	layers := layersIn(projectsIn(p.Now, slices.Sorted(maps.Keys(p.next.Projects))), p.Path)
+	refused := p.refusal(layers, servers, wrote, leftovers)
 
 	want := map[string]string{}
 	p.Shared, p.Replaced = map[string]string{}, map[string]string{}
 	for name, table := range servers {
+		if refused(name, table) {
+			continue
+		}
 		want[name] = table
 		now := wrote[name]
 		dir := holder(name, now)
 		switch {
 		case now == table:
+		case dir != "" && refused(name, now):
+			p.Adopted = append(p.Adopted, name)
 		case dir == "":
 			if now != "" && p.mine[name] != now && !isOffer(name, table, false) && differs(now, table) {
 				p.Adopted = append(p.Adopted, name)
@@ -167,15 +187,54 @@ func (p *Plan) resolve(servers, wrote map[string]string) map[string]string {
 	}
 	for _, dir := range dirs {
 		for name := range p.next.Projects[dir] {
-			if want[name] == "" && (holder(name, wrote[name]) != "" || isOffer(name, wrote[name], true)) {
+			if want[name] == "" && !refused(name, wrote[name]) && (holder(name, wrote[name]) != "" || isOffer(name, wrote[name], true)) {
 				want[name] = wrote[name]
+				if servers[name] != "" {
+					p.Shared[name] = cmp.Or(holder(name, wrote[name]), dir)
+				}
 			}
 		}
 	}
-	if len(servers) > 0 {
-		p.next.Projects[p.project] = maps.Clone(servers)
+
+	p.Clashes, p.Stuck = map[string]string{}, map[string]string{}
+	for _, tables := range p.next.Projects {
+		for name, table := range tables {
+			if servers[name] == "" && wrote[name] == "" {
+				continue
+			}
+			file := refusedIn(layers, name, serverIn(cmp.Or(want[name], servers[name], table)))
+			switch {
+			case file == "":
+			case want[name] == "":
+				p.Clashes[name] = file
+			default:
+				p.Stuck[name] = file
+			}
+		}
 	}
 	return want
+}
+
+// refusal returns a function that says whether a definition of a server must not
+// count, because Codex would not start with it in a project. A server in the file
+// that cannot go without a loss, and one of the user's, count as before.
+func (p *Plan) refusal(layers []layer, servers, wrote, leftovers map[string]string) func(name, table string) bool {
+	if len(layers) == 0 {
+		return func(string, string) bool { return false }
+	}
+	theirs, _ := Set(p.Now, servers, leftovers, nil)
+	now, err := split(p.Now)
+	stays := func(name string) bool {
+		return err == nil && now.mainTable(name) != nil && (leansOn(layers, name) || len(now.added(name, wrote[name])) > 0)
+	}
+	return func(name, table string) bool {
+		server, was := serverIn(table), serverIn(wrote[name])
+		if refusedIn(layers, name, server) == "" || slices.Contains(theirs.Kept, name) {
+			return false
+		}
+		sameKind := was != nil && (was["url"] == nil) == (server["url"] == nil)
+		return !sameKind || !stays(name)
+	}
 }
 
 // StartsAsBefore reports whether Next has the server name with the command or
@@ -201,35 +260,48 @@ func (p Plan) UserFields() map[string][]string {
 	if err != nil {
 		return nil
 	}
-	mainOf := func(f *file, name string) *table {
-		if i := slices.IndexFunc(f.tables, func(t table) bool { return t.server() == name && len(t.path) == 2 }); i >= 0 {
-			return &f.tables[i]
-		}
-		return nil
-	}
 	fields := map[string][]string{}
 	for name, table := range p.wrote(nil) {
-		if mainOf(now, name) == nil || mainOf(next, name) != nil {
+		if now.mainTable(name) == nil || next.mainTable(name) != nil {
 			continue
 		}
-		was := serverIn(table)
-		for key, value := range serverIn(now.serverText(name, mainOf(now, name))) {
-			if key == "tools" || reflect.DeepEqual(value, was[key]) {
-				continue // Codex adds tools when the user approves one
-			}
-			parts, _ := value.(map[string]any)
-			had, _ := was[key].(map[string]any)
-			for part, v := range parts {
-				if !reflect.DeepEqual(v, had[part]) {
-					fields[name] = append(fields[name], key+"."+part)
-				}
-			}
-			if len(parts) == 0 {
-				fields[name] = append(fields[name], key)
+		if added := now.added(name, table); len(added) > 0 {
+			fields[name] = added
+		}
+	}
+	return fields
+}
+
+// mainTable returns the table of the server name itself, or nil.
+func (f *file) mainTable(name string) *table {
+	if i := slices.IndexFunc(f.tables, func(t table) bool { return t.server() == name && len(t.path) == 2 }); i >= 0 {
+		return &f.tables[i]
+	}
+	return nil
+}
+
+// added names what the user added to or changed in the server name since SquadAI
+// wrote it as table. A tool that is only approved does not count: Codex asks again.
+func (f *file) added(name, table string) []string {
+	was := serverIn(table)
+	var fields []string
+	for key, value := range serverIn(f.serverText(name, f.mainTable(name))) {
+		if reflect.DeepEqual(value, was[key]) {
+			continue
+		}
+		parts, _ := value.(map[string]any)
+		had, _ := was[key].(map[string]any)
+		for part, v := range parts {
+			approval := key == "tools" && reflect.DeepEqual(v, map[string]any{"approval_mode": "approve"})
+			if !approval && !reflect.DeepEqual(v, had[part]) {
+				fields = append(fields, key+"."+part)
 			}
 		}
-		slices.Sort(fields[name])
+		if len(parts) == 0 {
+			fields = append(fields, key)
+		}
 	}
+	slices.Sort(fields)
 	return fields
 }
 
@@ -375,12 +447,12 @@ func (p *Plan) wrote(servers map[string]string) map[string]string {
 		return out
 	}
 	twice := func(name string) bool {
-		return slices.ContainsFunc(f.tables, func(o table) bool { return !o.inBlock && len(o.path) == 2 && o.server() == name })
+		return slices.ContainsFunc(f.tables, func(o table) bool { return !o.inBlock && o.isServer() && o.server() == name })
 	}
-	older := !p.known || slices.ContainsFunc(f.tables, func(t table) bool { return t.inBlock && len(t.path) == 2 && twice(t.server()) })
+	older := !p.known || slices.ContainsFunc(f.tables, func(t table) bool { return t.inBlock && t.isServer() && twice(t.server()) })
 	for _, t := range f.tables {
 		name := t.server()
-		if !t.inBlock || len(t.path) != 2 {
+		if !t.inBlock || !t.isServer() {
 			continue
 		}
 		in := serverIn(f.text(t))

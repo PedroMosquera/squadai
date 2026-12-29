@@ -44,6 +44,9 @@ func (i *Installer) tomlPlan(agent domain.AgentID, path string) (codexconfig.Pla
 	for _, name := range p.Kept {
 		notes = append(notes, fmt.Sprintf("Codex keeps your own %s server from %s, so SquadAI left its own out.", name, path))
 	}
+	for _, name := range slices.Sorted(maps.Keys(p.Clashes)) {
+		notes = append(notes, fmt.Sprintf("%s. SquadAI left its own out, for all projects. To have it, give the one there another name and run 'squadai apply' again.", codexconfig.Clash(name, p.Clashes[name])))
+	}
 	for _, name := range slices.Sorted(maps.Keys(p.Replaced)) {
 		notes = append(notes, fmt.Sprintf("Codex has one %s server for all projects: SquadAI's own one replaces the one that %s set up. Settings that you add to it in %s stay.", name, p.Replaced[name], path))
 	}
@@ -84,6 +87,9 @@ func (i *Installer) planTOMLConfigFile(adapter domain.Adapter, targetPath string
 	for _, name := range slices.Sorted(maps.Keys(p.Shared)) {
 		i.notes = append(i.notes, fmt.Sprintf("Codex has one %s server for all projects, and keeps the one that %s set up. To change it, change the setup of both projects and run 'squadai apply' in each. Settings that you add to it in %s stay.", name, p.Shared[name], targetPath))
 	}
+	for _, name := range slices.Sorted(maps.Keys(p.Stuck)) {
+		i.notes = append(i.notes, stuckNote(p, name))
+	}
 	action := domain.PlannedAction{
 		ID:         fmt.Sprintf("%s-mcp", adapter.ID()),
 		Agent:      adapter.ID(),
@@ -91,7 +97,7 @@ func (i *Installer) planTOMLConfigFile(adapter domain.Adapter, targetPath string
 		Action:     domain.ActionUpdate,
 		TargetPath: targetPath,
 	}
-	without := withoutServers(p.Kept)
+	without := withoutServers(p.Kept, "you have your own") + withoutServers(slices.Sorted(maps.Keys(p.Clashes)), "Codex would not start in a project with another one")
 	switch {
 	case p.Problem != nil:
 		action.Action = domain.ActionSkip
@@ -116,6 +122,10 @@ func (i *Installer) planTOMLConfigFile(adapter domain.Adapter, targetPath string
 	}
 	i.notes = append(i.notes, notes...)
 	return []domain.PlannedAction{action}, nil
+}
+
+func stuckNote(p codexconfig.Plan, name string) string {
+	return fmt.Sprintf("%s. SquadAI left its own in %s, because you added settings to it, or another project only changes a setting of it. Give one of the two another name.", codexconfig.Clash(name, p.Stuck[name]), p.Path)
 }
 
 func (i *Installer) applyTOMLConfigFile(action domain.PlannedAction) error {
@@ -153,9 +163,16 @@ func (i *Installer) verifyTOMLConfigFile(adapter domain.Adapter, targetPath stri
 		current.Message = fmt.Sprintf("Codex may not start, or lacks MCP servers, because of a problem in %s: %v", targetPath, p.Problem)
 	case !p.Current():
 		current.Message = "MCP server block does not match expected state: " + targetPath
+		for _, name := range slices.Sorted(maps.Keys(p.Clashes)) {
+			current.Message += ". " + codexconfig.Clash(name, p.Clashes[name])
+		}
 	}
 	if current.Message != "" {
 		current.Passed, current.Severity = false, domain.SeverityError
 	}
-	return []domain.VerifyResult{exists, current}, nil
+	results := []domain.VerifyResult{exists, current}
+	for _, name := range slices.Sorted(maps.Keys(p.Stuck)) {
+		results = append(results, domain.VerifyResult{Check: "mcp-toml-clash", Passed: true, Severity: domain.SeverityWarning, Component: "mcp", Message: stuckNote(p, name)})
+	}
+	return results, nil
 }
