@@ -77,7 +77,7 @@ func TestBackupPrune_AC_2_LeavesOtherProjectsAlone(t *testing.T) {
 	if got := backupsOf(t, home, b); strings.Join(got, " ") != strings.Join(ofB[:2], " ") {
 		t.Errorf("b has %v, want its newest two of %v", got, ofB)
 	}
-	for _, want := range []string{"Pruned 2 backups (kept 2 most recent).", "1 backup of another project stays."} {
+	for _, want := range []string{"Pruned 2 backups (kept 2 most recent).", "Other backups stay. Of other folders: 1.\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("prune does not say %q:\n%s", want, out)
 		}
@@ -85,7 +85,7 @@ func TestBackupPrune_AC_2_LeavesOtherProjectsAlone(t *testing.T) {
 
 	t.Chdir(t.TempDir())
 	out = output(t, RunBackupPrune, "--keep=1")
-	if got := len(backupsOf(t, home, a)) + len(backupsOf(t, home, b)); got != 3 || !strings.Contains(out, "3 backups of other projects stay.") {
+	if got := len(backupsOf(t, home, a)) + len(backupsOf(t, home, b)); got != 3 || !strings.Contains(out, "Other backups stay. Of other folders: 3.\n") {
 		t.Errorf("prune in a folder without backups left %d of 3:\n%s", got, out)
 	}
 }
@@ -98,8 +98,11 @@ func TestBackupPrune_AC_2_KeepsWhatNamesNoProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	applyProject(t)
+	if out := output(t, RunBackupPrune, "--help"); !strings.Contains(out, "squadai backup delete <id>") {
+		t.Errorf("the help does not say how to delete the others:\n%s", out)
+	}
 	out := output(t, RunBackupPrune, "--keep=1")
-	if _, err := store.Get(unknown.ID); err != nil || !strings.Contains(out, "2 backups of other projects stay, 1 of them does not name its project.") {
+	if _, err := store.Get(unknown.ID); err != nil || !strings.Contains(out, "Other backups stay. Of other folders: 1. Without a known project: 1.\n") {
 		t.Errorf("a backup without a project: %v\n%s", err, out)
 	}
 }

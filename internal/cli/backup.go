@@ -116,9 +116,10 @@ func RunBackupPrune(args []string, stdout io.Writer) error {
 			fmt.Fprintln(stdout, "Usage: squadai backup prune [--keep=N] [--json]")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "Remove all but the N most recent backup snapshots of the current project, and")
-			fmt.Fprintln(stdout, "permanently delete the rest of them. The backups of other projects stay, and so do")
-			fmt.Fprintln(stdout, "those that do not name their project. Use 'squadai backup list' to see available")
-			fmt.Fprintln(stdout, "backups before pruning.")
+			fmt.Fprintln(stdout, "permanently delete the rest of them. Run it in the project folder itself. The")
+			fmt.Fprintln(stdout, "backups of other folders stay, and so do those that do not name their project.")
+			fmt.Fprintln(stdout, "When you moved or deleted a project, find its backups with 'squadai backup list'")
+			fmt.Fprintln(stdout, "and delete each one with 'squadai backup delete <id>'.")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "Flags:")
 			fmt.Fprintln(stdout, "  --keep=N   Number of recent backups to keep (default 10).")
@@ -207,19 +208,18 @@ func staysNote(manifests []backup.Manifest, ours int) string {
 			unknown++
 		}
 	}
-	note := ""
-	switch others := len(manifests) - ours; others {
-	case 0:
+	others := len(manifests) - ours - unknown
+	if others+unknown == 0 {
 		return ""
-	case 1:
-		note = "1 backup of another project stays"
-	default:
-		note = fmt.Sprintf("%d backups of other projects stay", others)
+	}
+	note := "Other backups stay."
+	if others > 0 {
+		note += fmt.Sprintf(" Of other folders: %d.", others)
 	}
 	if unknown > 0 {
-		note += fmt.Sprintf(", %d of them does not name its project", unknown)
+		note += fmt.Sprintf(" Without a known project: %d.", unknown)
 	}
-	return note + ".\n"
+	return note + "\n"
 }
 
 // RunBackupCreate creates a manual backup snapshot of all managed files.

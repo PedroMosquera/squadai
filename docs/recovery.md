@@ -72,7 +72,7 @@ Backups (3, 2 of this project):
   20261226T080000Z-9c0d1e2f             apply       2      complete     this project
 ```
 
-`squadai backup prune --keep=N` deletes the older backups of the project you are in. Those of other projects stay.
+`squadai backup prune --keep=N` deletes the older backups of the project you are in. Run it in the project folder itself. Those of other projects stay. Delete the backups of a project that you moved or deleted with `squadai backup delete <id>`.
 
 ### Backup Statuses
 

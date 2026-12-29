@@ -528,7 +528,9 @@ Remove old backups of the current project, keeping the N most recent.
 squadai backup prune [--keep=N] [--json]
 ```
 
-Sorts the backups of the current project by creation time and deletes all but the most recent N. Default retention is 10 backups. The backups of other projects stay, and so do those of older versions that do not name their project. The output says how many. Take one of those out with `squadai backup delete`.
+Sorts the backups of the current project by creation time and deletes all but the most recent N. Default retention is 10 backups. The current project is the folder you are in, so run it in the project folder and not in a subfolder. The backups of other folders stay, and so do those of older versions that do not name their project. The output says how many.
+
+Backups of a project that you moved or deleted never go with `prune`. `squadai backup list` shows their folder. Delete them with `squadai backup delete <id>`.
 
 | Flag | Description |
 |------|-------------|
@@ -540,7 +542,7 @@ Sorts the backups of the current project by creation time and deletes all but th
 ```sh
 $ squadai backup prune --keep=3
 Pruned 5 backups (kept 3 most recent).
-2 backups of other projects stay.
+Other backups stay. Of other folders: 2.
 ```
 
 ---
