@@ -39,7 +39,7 @@ func TestHistory_AC_5_RestoresTheBackupOfThisProject(t *testing.T) {
 	if n := len(a.m.history.backups); n != 2 {
 		t.Fatalf("want the two backups of this project and not the other one, got %d", n)
 	}
-	a.shows("just now", "before apply. Restoring writes")
+	a.shows("just now", "before apply")
 	a.press("enter")
 	a.shows("Written back", "AGENTS.md")
 	a.press("y")
@@ -90,6 +90,51 @@ func TestHistory_AC_6_SaysWhatHappensToCodexsConfig(t *testing.T) {
 			a.shows(tc.want)
 		})
 	}
+}
+
+func TestHistory_AC_5_LooksAtTheFilesWhenABackupIsOpened(t *testing.T) {
+	a := newAppliedApp(t)
+	a.openHistory()
+	path := filepath.Join(a.home, ".codex", "config.toml")
+	text, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(text, "\n[mcp_servers.mine]\ncommand = \"x\"\n"...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.press("enter")
+	a.shows("Only the part of this project goes back: 2 files")
+}
+
+func TestHistory_AC_6_WarnsAboutABackupWithoutAProject(t *testing.T) {
+	a := newAppliedApp(t)
+	store := backup.NewStore(filepath.Join(a.home, ".squadai", "backups"))
+	path := filepath.Join(a.home, ".codex", "config.toml")
+	if _, err := store.SnapshotFiles("", []string{filepath.Join(a.project, "AGENTS.md"), path}, "apply"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("model = \"x\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.openHistory()
+	a.press("enter")
+	a.shows("! All of ~/.codex/config.toml goes back")
+}
+
+func TestHistory_AC_12_NamesALaterBackupThatItCannotRead(t *testing.T) {
+	a := newAppliedApp(t)
+	store := backup.NewStore(filepath.Join(a.home, ".squadai", "backups"))
+	later, err := store.SnapshotFiles(a.project, []string{filepath.Join(a.project, "AGENTS.md")}, "apply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(a.home, ".squadai", "backups", later.ID, "manifest.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.openHistory()
+	a.press("enter")
+	a.shows("! Backup " + later.ID + " was made after this one and cannot be")
 }
 
 func TestHistory_EmptyAndUnreadable(t *testing.T) {

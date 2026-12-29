@@ -14,6 +14,7 @@ import (
 )
 
 type historyMsg struct {
+	store      *backup.Store
 	backups    []backup.Manifest
 	backupsErr error
 	events     []governance.Event
@@ -43,22 +44,6 @@ func projectBackups(homeDir, projectDir string) (*backup.Store, []backup.Manifes
 	}), nil
 }
 
-// restorable is projectBackups with all files that a restore of each one changes.
-func restorable(homeDir, projectDir string) ([]backup.Manifest, error) {
-	store, backups, err := projectBackups(homeDir, projectDir)
-	if err != nil {
-		return nil, err
-	}
-	ofProject := backup.Of(backups, projectDir)
-	out := make([]backup.Manifest, len(backups))
-	for i, b := range backups {
-		if out[i] = b; b.ProjectDir() != "" {
-			out[i] = store.AsOf(b, backup.Since(b, ofProject))
-		}
-	}
-	return out, nil
-}
-
 func (m Model) startHistory() (Model, tea.Cmd) {
 	m = m.show(screenHistory)
 	m.history = nil
@@ -71,7 +56,7 @@ func (m Model) loadHistory() tea.Cmd {
 	return func() tea.Msg {
 		var h historyMsg
 		dir := workingDir()
-		h.backups, h.backupsErr = restorable(homeDir, dir)
+		h.store, h.backups, h.backupsErr = projectBackups(homeDir, dir)
 		h.events, h.eventsErr = governance.OpenAuditLog(dir).Read(0, "")
 		return h
 	}
@@ -94,7 +79,9 @@ func (m Model) handleHistoryKey(key string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if key == "enter" && m.listCursor < len(m.history.backups) {
-		m.restoring = m.history.backups[m.listCursor]
+		b, h := m.history.backups[m.listCursor], m.history
+		m.restoring = h.store.AsOf(b, backup.Since(b, backup.Of(h.backups, b.ProjectDir())))
+		m.unreadable = h.store.Unreadable(b)
 		m.scroll = 0
 		m.screen = screenRestoreConfirm
 	}
@@ -128,11 +115,7 @@ func (m Model) historyPage() page {
 		now := time.Now()
 		var options []option
 		for _, b := range m.history.backups {
-			back, gone, _, _ := restoreEffect(b, workingDir(), m.homeDir)
-			desc := "before " + visible(b.Command) + ". Restoring writes " + count(len(back), "file", "files")
-			if len(gone) > 0 {
-				desc += " and deletes " + count(len(gone), "file", "files")
-			}
+			desc := "before " + visible(b.Command)
 			if b.Status == "restored" {
 				desc += ". Restored once already"
 			}
@@ -230,6 +213,9 @@ func (m Model) restorePage() page {
 		if f.Whole != "" {
 			p.add(styled(warnStyle, wrap("! All of "+visible(showPath(f.Path, workingDir(), m.homeDir))+" goes back, also what other projects have there, because "+visible(f.Whole)+".", width))...)
 		}
+	}
+	for _, id := range m.unreadable {
+		p.add(styled(warnStyle, wrap("! "+visible(cli.UnreadableNote(id)), width))...)
 	}
 	section := func(title string, paths []string, mark string) {
 		if len(paths) == 0 {
