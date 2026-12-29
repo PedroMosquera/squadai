@@ -310,6 +310,9 @@ func TestInstaller_AC_6_SaysThatARuleWithADotAndASlashMatchesNoFile(t *testing.T
 		"a deny of a folder":         {oldRead + `,"./src/*":"deny"`, `"src/*"`},
 		"nothing behind the slash":   {oldRead + `,"./":"allow"`, ""},
 		"two of them":                {oldRead + `,"././x":"deny"`, ""},
+		"other letters, one sign":    {oldRead + `,"./.EN?":"allow"`, ""},
+		"other letters, the twin":    {oldRead + `,"./.ENV*":"allow"`, ""},
+		"other letters, one file":    {oldRead + `,"./.ENV.example":"allow"`, `".ENV.example"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := olderProject(t, `{"permission":{"read":{`+tc.read+`}}}`, [][]string{{"read", oldEnv}})

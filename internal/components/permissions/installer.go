@@ -328,7 +328,7 @@ func overruling(key string, rules []rule, overlay map[string]any) []weakRule {
 				continue
 			}
 			idle := weakRule{name: key + "." + later.section + " " + jsonNote(later.glob), idle: true}
-			if without := (rule{later.section, glob, later.effect}); wanted(without) == nil && !opensMore(without, overlay) {
+			if without := (rule{later.section, strings.ToLower(glob), later.effect}); wanted(without) == nil && !opensMore(without, overlay) {
 				idle.instead = jsonNote(glob)
 			}
 			found = append(found, idle)
@@ -355,7 +355,7 @@ func overruling(key string, rules []rule, overlay map[string]any) []weakRule {
 }
 
 // opensMore reports whether r would lift a rule of overlay for more than an exception
-// from it, or matches no file either.
+// from it, or matches no file either. OpenCode 2 can ignore letter case, so r is in lower case.
 func opensMore(r rule, overlay map[string]any) bool {
 	if r.glob == "" || strings.HasPrefix(r.glob, "./") {
 		return true
