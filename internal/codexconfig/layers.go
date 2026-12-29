@@ -120,6 +120,19 @@ func Clash(name, file string) string {
 	return fmt.Sprintf("Codex does not start in a project with two %s servers of a different kind, one with a command and one with a URL, and %s has the other one", name, file)
 }
 
+// Clashing reports whether Codex would refuse a server of SquadAI's in text, as the
+// config at path, because of one that project or a trusted project has itself.
+func Clashing(text, path, project string) bool {
+	f, err := split(text)
+	if err != nil {
+		return false
+	}
+	layers := layersIn(projectsIn(text, []string{realDir(project)}), path)
+	return slices.ContainsFunc(f.tables, func(t table) bool {
+		return t.inBlock && t.isServer() && refusedIn(layers, t.server(), serverIn(f.serverText(t.server(), &t))) != ""
+	})
+}
+
 // Check reports whether there is a config at path, and says why Codex would not
 // start with it in project or in a project that it trusts.
 func Check(path, project string) (found bool, err error) {

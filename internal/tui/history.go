@@ -162,9 +162,12 @@ func (m Model) eventLines(width int) []string {
 
 // restoreEffect splits a backup into the files a restore writes back and the
 // ones it deletes, with those of which it changes only the part of this project, and
-// reports how many of them are outside the project.
+// reports how many of them are outside the project. A file that has to stay is in none.
 func restoreEffect(b backup.Manifest, projectDir, homeDir string) (back, gone, part []string, outside int) {
 	for _, f := range b.AffectedFiles {
+		if f.Plan != nil && f.Plan.Problem != nil {
+			continue
+		}
 		if _, ok := within(f.Path, projectDir); !ok {
 			outside++
 		}
@@ -210,12 +213,14 @@ func (m Model) restorePage() page {
 		p.add(styled(warnStyle, wrap("! "+count(outside, "file is", "files are")+" outside this project.", width))...)
 	}
 	for _, f := range b.AffectedFiles {
-		if f.Whole != "" {
-			p.add(styled(warnStyle, wrap("! All of "+visible(showPath(f.Path, workingDir(), m.homeDir))+" goes back, also what other projects have there, because "+visible(f.Whole)+".", width))...)
+		if f.Plan != nil && f.Plan.Problem != nil {
+			p.add(styled(warnStyle, wrap("! "+visible(showPath(f.Path, workingDir(), m.homeDir))+" stays as it is: "+visible(f.Plan.Problem.Error()), width))...)
+		} else if f.Because != "" && !f.Part {
+			p.add(styled(warnStyle, wrap("! All of "+visible(showPath(f.Path, workingDir(), m.homeDir))+" goes back, also what other projects have there, because "+visible(f.Because)+".", width))...)
 		}
 	}
-	for _, id := range m.unreadable {
-		p.add(styled(warnStyle, wrap("! "+visible(cli.UnreadableNote(id)), width))...)
+	for _, note := range cli.RestoreNotes(b, m.unreadable) {
+		p.add(styled(warnStyle, wrap("! "+visible(note), width))...)
 	}
 	section := func(title string, paths []string, mark string) {
 		if len(paths) == 0 {

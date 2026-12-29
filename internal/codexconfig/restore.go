@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/fileutil"
@@ -22,8 +23,8 @@ func ConfigPath() (string, error) {
 // AskedThen returns the servers that project asked for when the config at path held was
 // and records had the content saved. ok is false when nobody can tell which servers were
 // whose, then or now: SquadAI has its block there and no record of it, as in versions
-// before 0.11.1. sameTime says whether saved is as old as was: a later record that does
-// not have the project says nothing about it.
+// before 0.11.1. sameTime says whether saved is as old as was. A later record counts only
+// when it fits the servers in was.
 func AskedThen(path, project, was string, saved []byte, sameTime bool) (servers map[string]string, ok bool) {
 	now, _ := fileutil.ReadText(path)
 	records, err := readRecords()
@@ -37,10 +38,42 @@ func AskedThen(path, project, was string, saved []byte, sameTime bool) (servers 
 	r, known := then[path]
 	for dir, tables := range r.Projects {
 		if sameDir(dir, realDir(project)) {
-			return tables, true
+			return tables, sameTime || r.fits(tables, was)
 		}
 	}
 	return nil, known && sameTime || !HasBlock(was)
+}
+
+// fits reports whether the servers that SquadAI has in the config was are those on record,
+// and those that a project asks for are among them.
+func (r record) fits(asked map[string]string, was string) bool {
+	f, err := split(was)
+	if err != nil {
+		return false
+	}
+	had := map[string]bool{}
+	for _, t := range f.tables {
+		if !t.inBlock || !t.isServer() {
+			continue
+		}
+		name := t.server()
+		had[name] = true
+		has, wrote := serverIn(f.serverText(name, &t)), r.Wrote[name]
+		if !sameStart(has, serverIn(wrote)) {
+			return false
+		}
+		for key, value := range settingsOf(wrote) {
+			if !slices.Contains(keyHolders, key) && len(missing(key, value, has[key])) > 0 {
+				return false
+			}
+		}
+	}
+	for name := range asked {
+		if !had[name] {
+			return false
+		}
+	}
+	return true
 }
 
 // Unusable says why nobody can read the config when SquadAI cannot repair it either.

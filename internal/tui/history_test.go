@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,8 @@ import (
 	"time"
 
 	"github.com/PedroMosquera/squadai/internal/backup"
+	"github.com/PedroMosquera/squadai/internal/cli"
+	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/governance"
 )
 
@@ -88,6 +91,41 @@ func TestHistory_AC_6_SaysWhatHappensToCodexsConfig(t *testing.T) {
 			a.openHistory()
 			a.press("enter")
 			a.shows(tc.want)
+		})
+	}
+}
+
+func TestHistory_AC_10_SaysWhatARestoreCannotBringBack(t *testing.T) {
+	for name, tc := range map[string]struct {
+		config string
+		wants  []string
+		not    string
+	}{
+		"the user has a server of that name": {"[mcp_servers.context7]\ncommand = \"mine\"\n",
+			[]string{"! Codex keeps your own context7 server", "Only the part of this project goes back: 2 files"}, "stays as it is"},
+		"SquadAI cannot change the file": {"mcp_servers = { mine = { command = \"x\" } }\n",
+			[]string{"! ~/.codex/config.toml stays as it is: SquadAI cannot add its servers"}, "Only the part of this project"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newAppliedApp(t)
+			a.edit(func(cfg *domain.ProjectConfig) { delete(cfg.MCP, "context7") })
+			if err := cli.RunApply([]string{"--no-review"}, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(a.home, ".codex", "config.toml"), []byte(tc.config), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			a.openHistory()
+			a.press("enter")
+			body := strings.Join(strings.Fields(a.body()), " ")
+			for _, want := range tc.wants {
+				if !strings.Contains(body, want) {
+					t.Errorf("the screen does not say %q:\n%s", want, body)
+				}
+			}
+			if strings.Contains(body, tc.not) {
+				t.Errorf("the screen must not say %q:\n%s", tc.not, body)
+			}
 		})
 	}
 }

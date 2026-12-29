@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/PedroMosquera/squadai/internal/backup"
+	"github.com/PedroMosquera/squadai/internal/codexconfig"
 	"github.com/PedroMosquera/squadai/internal/components/mcp"
 	"github.com/PedroMosquera/squadai/internal/config"
 	"github.com/PedroMosquera/squadai/internal/domain"
@@ -397,45 +398,42 @@ func sharedNotes(store *backup.Store, m, undo backup.Manifest) string {
 	for _, f := range m.AffectedFiles {
 		switch {
 		case f.Plan != nil:
-			because, without := "something else changed it since the backup", ","
-			if len(f.Plan.Clashes) > 0 {
-				because = "Codex would not start with all that was in it"
-			}
-			if out := slices.Sorted(slices.Values(slices.Concat(f.Plan.Kept, slices.Collect(maps.Keys(f.Plan.Clashes)), slices.Collect(maps.Keys(f.Plan.Shared))))); len(out) > 0 {
+			without := ","
+			out := slices.Sorted(slices.Values(slices.Concat(f.Plan.Kept, slices.Collect(maps.Keys(f.Plan.Clashes)), slices.Collect(maps.Keys(f.Plan.Shared)))))
+			if len(out) > 0 {
 				without = ", without " + strings.Join(out, ", ") + ", and"
 			}
-			fmt.Fprintf(&notes, "Note: %s is for all projects, and %s. Only the servers of this project went back%s the rest stays as it was.", f.Path, because, without)
+			fmt.Fprintf(&notes, "Note: %s is for all projects, and %s. Only the servers of this project went back%s the rest stays as it was.", f.Path, f.Because, without)
 			if then := copyIn(m, f.Path); then != "" {
 				fmt.Fprintf(&notes, " The whole file at the time of the backup is in %s.", then)
 			}
 			fmt.Fprintln(&notes)
-		case f.Whole != "":
-			fmt.Fprintf(&notes, "Note: %s went back as a whole, because %s. What you, Codex or other projects changed there since is in %s.\n", f.Path, domain.OneLine(f.Whole), copyIn(undo, f.Path))
+		case f.Because != "":
+			fmt.Fprintf(&notes, "Note: %s went back as a whole, because %s. What you, Codex or other projects changed there since is in %s.\n", f.Path, domain.OneLine(f.Because), copyIn(undo, f.Path))
+		}
+		if config, _ := codexconfig.ConfigPath(); f.Path == config && !f.Part {
+			if _, err := codexconfig.Check(config, m.ProjectDir()); err != nil {
+				fmt.Fprintf(&notes, "Note: %s needs a look before you start Codex: %s.\n", config, domain.OneLine(err.Error()))
+			}
 		}
 	}
 	return notes.String()
 }
 
-// planNotes says what a restore of m cannot bring back as it was, before or after it.
-func planNotes(m backup.Manifest, unreadable []string) string {
-	var notes strings.Builder
+// RestoreNotes says what a restore of m cannot bring back as it was, before or after it.
+// unreadable are the later backups that nobody can read.
+func RestoreNotes(m backup.Manifest, unreadable []string) (notes []string) {
 	for _, f := range m.AffectedFiles {
-		if f.Plan == nil {
-			continue
-		}
-		for _, note := range mcp.RestoreNotes(*f.Plan) {
-			fmt.Fprintf(&notes, "Note: %s\n", domain.OneLine(note))
+		if f.Plan != nil {
+			for _, note := range mcp.RestoreNotes(*f.Plan) {
+				notes = append(notes, domain.OneLine(note))
+			}
 		}
 	}
 	for _, id := range unreadable {
-		fmt.Fprintf(&notes, "Note: %s\n", UnreadableNote(id))
+		notes = append(notes, "Backup "+id+" was made after this one and cannot be read. If it is of this project, what SquadAI changed in that run stays as it is now.")
 	}
-	return notes.String()
-}
-
-// UnreadableNote says what a restore does not know because of the later backup id.
-func UnreadableNote(id string) string {
-	return "Backup " + id + " was made after this one and cannot be read. If it is of this project, what SquadAI changed in that run stays as it is now."
+	return notes
 }
 
 // gone returns the files that were there when backup m was made and are not now.
@@ -525,7 +523,10 @@ func RunRestore(args []string, stdout io.Writer) error {
 	hasSetup := slices.ContainsFunc(manifest.AffectedFiles, func(f backup.FileSnapshot) bool { return f.Path == setup })
 	later := backup.Since(*manifest, backup.Of(all, manifest.ProjectDir()))
 	*manifest = store.AsOf(*manifest, later)
-	notes := planNotes(*manifest, store.Unreadable(*manifest))
+	notes := ""
+	for _, note := range RestoreNotes(*manifest, store.Unreadable(*manifest)) {
+		notes += "Note: " + note + "\n"
+	}
 	since := ""
 	if len(later) > 0 {
 		since = fmt.Sprintf("What SquadAI changed in this project since then goes back too (later backups: %d).\n", len(later))
@@ -554,8 +555,8 @@ func RunRestore(args []string, stdout io.Writer) error {
 			} else {
 				fmt.Fprintf(stdout, "  remove  %s\n", f.Path)
 			}
-			if f.Whole != "" {
-				fmt.Fprintf(stdout, "    all of it, because %s\n", domain.OneLine(f.Whole))
+			if f.Because != "" && !f.Part {
+				fmt.Fprintf(stdout, "    all of it, because %s\n", domain.OneLine(f.Because))
 			}
 		}
 		fmt.Fprint(stdout, notes)
