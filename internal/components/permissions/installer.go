@@ -62,6 +62,17 @@ func openCodeRules() map[string]any {
 	return rules
 }
 
+// firstOpenCodeRules returns those of the versions that recorded no single rule. Any
+// other rule in their files is the user's.
+func firstOpenCodeRules() map[string]any {
+	rules, _ := overlayForAgent(domain.AgentOpenCode)["permission"].(map[string]any)
+	delete(rules, "read")
+	for _, glob := range denyPaths {
+		setRule(rules, []string{"read", glob}, "deny")
+	}
+	return rules
+}
+
 // confirmCommands lists Bash patterns that require user confirmation before
 // execution.
 var confirmCommands = []string{
@@ -80,7 +91,7 @@ func init() {
 	for _, agent := range []domain.AgentID{domain.AgentClaudeCode, domain.AgentOpenCode, domain.AgentVSCodeCopilot} {
 		for key, overlay := range overlayForAgent(agent) {
 			if agent == domain.AgentOpenCode {
-				overlay = openCodeRules()
+				overlay = firstOpenCodeRules()
 			}
 			managed.RegisterLegacyOwnership(key, metaKey, func(current any) [][]string {
 				if _, isMap := overlay.(map[string]any); !isMap && reflect.DeepEqual(overlay, current) {
@@ -255,8 +266,9 @@ func chosenByUser(doc map[string]any, agent domain.AgentID) []string {
 type weakRule struct {
 	name string
 	is   any
-	// instead says which rule of SquadAI's it stands for.
+	// instead says which rule of SquadAI's it stands for, or how to write an idle one.
 	instead string
+	idle    bool // it matches no file
 }
 
 // weakRules finds the rules in doc that are weaker than SquadAI's for the very
@@ -270,7 +282,7 @@ func weakRules(doc map[string]any, order *fileutil.KeyOrder, agent domain.AgentI
 		for _, pattern := range slices.Sorted(maps.Keys(wants)) {
 			is, set := has[pattern]
 			if want := wants[pattern]; set && (want == true && is != true || managed.RuleStrength(is) < managed.RuleStrength(want)) {
-				found = append(found, weakRule{where + " " + jsonNote(pattern), is, jsonNote(want)})
+				found = append(found, weakRule{name: where + " " + jsonNote(pattern), is: is, instead: jsonNote(want)})
 			}
 		}
 	}
@@ -324,7 +336,11 @@ func overruling(key string, rules []rule, overlay map[string]any) []weakRule {
 		if more := len(over) - 1; more > 0 {
 			instead = fmt.Sprintf("%s and %d more", instead, more)
 		}
-		found = append(found, weakRule{key + "." + later.section + " " + jsonNote(later.glob), later.effect, instead})
+		weak := weakRule{name: key + "." + later.section + " " + jsonNote(later.glob), is: later.effect, instead: instead}
+		if glob, dotted := strings.CutPrefix(later.glob, "./"); dotted && later.section == "read" {
+			weak.idle, weak.instead = true, jsonNote(glob)
+		}
+		found = append(found, weak)
 	}
 	return found
 }
@@ -341,6 +357,10 @@ func keptNotes(agent domain.AgentID, doc map[string]any, order *fileutil.KeyOrde
 		notes = append(notes, fmt.Sprintf("%s=%s kept, you set it yourself", key, jsonNote(doc[key])))
 	}
 	for _, r := range weakRules(doc, order, agent) {
+		if r.idle {
+			notes = append(notes, fmt.Sprintf("%s matches no file, write it as %s", r.name, r.instead))
+			continue
+		}
 		notes = append(notes, fmt.Sprintf("%s=%s kept, SquadAI would set %s", r.name, jsonNote(r.is), r.instead))
 	}
 	if agent == domain.AgentOpenCode {
@@ -578,12 +598,16 @@ func SetByUser(projectDir, path string, agent domain.AgentID) []domain.VerifyRes
 		})
 	}
 	for _, r := range weakRules(doc, orderOf(projectDir, path), agent) {
+		message := fmt.Sprintf("%s has %s: %s, which lets more through than SquadAI's own rule, %s", path, r.name, jsonNote(r.is), r.instead)
+		if r.idle {
+			message = fmt.Sprintf("%s has %s, which matches no file, because OpenCode compares with the path from the project on. Write it as %s below SquadAI's rules", path, r.name, r.instead)
+		}
 		results = append(results, domain.VerifyResult{
 			Check:     "permissions-weaker-rule",
 			Passed:    true,
 			Severity:  domain.SeverityWarning,
 			Component: string(domain.ComponentPermissions),
-			Message:   fmt.Sprintf("%s has %s: %s, which lets more through than SquadAI's own rule, %s", path, r.name, jsonNote(r.is), r.instead),
+			Message:   message,
 		})
 	}
 	return results
@@ -1041,7 +1065,11 @@ func (t toolSwitches) without(permission any, order *fileutil.KeyOrder, own [][]
 func withoutRules(permission map[string]any, order *fileutil.KeyOrder, paths [][]string) (map[string]any, *fileutil.KeyOrder) {
 	rest, places := maps.Clone(permission), order.Clone()
 	for _, path := range paths {
-		section := maps.Clone(rest[path[0]].(map[string]any))
+		section, there := rest[path[0]].(map[string]any)
+		if !there {
+			continue
+		}
+		section = maps.Clone(section)
 		delete(section, path[1])
 		places.Child(path[0]).Remove(path[1])
 		if rest[path[0]] = section; len(section) == 0 {

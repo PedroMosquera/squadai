@@ -251,6 +251,60 @@ func TestInstaller_AC_4_RulesOfTheUserStayInAnOlderSetup(t *testing.T) {
 	}
 }
 
+func TestInstaller_AC_4_RemoveKeepsTheUsersRulesAfterAVersionWithoutARecordOfRules(t *testing.T) {
+	const mine = `".env*":"deny","**/.env*":"deny","secrets/**":"deny",".aws/credentials":"deny",".ssh/id_*":"deny","*.pem":"deny"`
+	want := decoded(t, `{"permission":{"read":{`+mine+`}}}`)
+	for name, read := range map[string]string{"below": oldRead + "," + mine, "above": mine + "," + oldRead} {
+		for _, applies := range []bool{false, true} {
+			p := olderProject(t, `{"`+metaKey+`":"managed","permission":{"bash":{`+oldBash+`},"read":{`+read+`}}}`, nil)
+			if applies {
+				p.apply()
+			}
+			if got := p.removed(); !reflect.DeepEqual(got, want) {
+				t.Errorf("%s, apply first %v: remove leaves\n%v\nwant\n%v", name, applies, got, want)
+			}
+		}
+	}
+}
+
+func TestInstaller_AC_4_ARuleTwiceOnRecordIsNoProblem(t *testing.T) {
+	p := olderProject(t, `{"`+metaKey+`":"managed","permission":{"read":{"./.env*":"deny"}}}`, [][]string{{"read", oldEnv}})
+	record := filepath.Join(p.dir, ".squadai", "managed.json")
+	data, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	paths := doc["managed_files"].(map[string]any)["opencode.json"].(map[string]any)["managed_paths"].(map[string]any)
+	paths["permission"] = append(paths["permission"].([]any), paths["permission"].([]any)...)
+	if data, err = json.Marshal(doc); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(record, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wantAnswers(t, p.apply(), secretFiles, "deny")
+}
+
+func TestInstaller_AC_6_SaysThatARuleWithADotAndASlashMatchesNoFile(t *testing.T) {
+	const rule = `"./.env.example":"allow"`
+	p := olderProject(t, `{"permission":{"read":{`+oldRead+`,`+rule+`}}}`, [][]string{{"read", oldEnv}})
+	p.apply()
+	var said []string
+	for _, r := range SetByUser(p.dir, p.path(), domain.AgentOpenCode) {
+		said = append(said, r.Message)
+	}
+	if all := strings.Join(said, "\n"); len(said) != 1 || !strings.Contains(all, "matches no file") || !strings.Contains(all, `".env.example"`) || strings.Contains(all, "lets more through") {
+		t.Errorf("got:\n%s", all)
+	}
+	if _, again := p.plan(); !strings.Contains(again.Description, "matches no file") {
+		t.Errorf("apply says: %s", again.Description)
+	}
+}
+
 func TestInstaller_AC_4_AnOldPatternThatTheSetupAsksForStays(t *testing.T) {
 	p := olderProject(t, `{"_squadai_permissions":"managed","permission":{"read":{`+oldRead+`},"bash":{`+oldBash+`}}}`, addedPaths(nil, oldOverlay()))
 	p.declared = map[string]domain.AdapterConfig{"opencode": {Settings: map[string]any{"permission": map[string]any{"read": map[string]any{oldEnv: "deny"}}}}}
