@@ -1,11 +1,9 @@
 package cli
 
 import (
-	"fmt"
-	"reflect"
+	"io"
 	"slices"
 
-	"github.com/PedroMosquera/squadai/internal/config"
 	"github.com/PedroMosquera/squadai/internal/domain"
 )
 
@@ -25,15 +23,18 @@ type SetupSwitches struct {
 	Before *domain.ProjectConfig
 }
 
-// SaveSwitches turns parts of an existing setup on or off. `init --merge` only
-// adds parts, so it cannot carry an answer of "no", it brings back default parts
-// that the user deleted, and it detects the project details again. A server or plugin that is off keeps its
+// ChangeSetup runs init with args and turns parts of the setup on or off in the same
+// step, so there is one backup to undo it. An existing setup is merged. `init --merge`
+// alone only adds parts: it cannot carry an answer of "no", and it brings back default
+// parts that the user deleted. notes says what stayed although the project looks
+// different, and how to undo the change.
+func ChangeSetup(args []string, stdout io.Writer, s SetupSwitches) (notes []string, err error) {
+	return runInit(args, stdout, s.turn)
+}
+
+// turn puts the answers into cfg. A server or plugin that is off keeps its
 // definition. A tool may be on without being installed here.
-func SaveSwitches(projectDir string, s SetupSwitches) error {
-	cfg, err := config.LoadProject(projectDir)
-	if err != nil {
-		return fmt.Errorf("load project config: %w", err)
-	}
+func (s SetupSwitches) turn(cfg *domain.ProjectConfig) {
 	for id, on := range s.Tools {
 		tool, known := cfg.Adapters[id]
 		if !known && !on {
@@ -70,9 +71,6 @@ func SaveSwitches(projectDir string, s SetupSwitches) error {
 			needed = []domain.ComponentID{domain.ComponentAgents, domain.ComponentCommands}
 		}
 		dropRestored(cfg, s.Before, needed)
-		if !reflect.DeepEqual(s.Before.Meta, domain.ProjectMeta{}) {
-			cfg.Meta = s.Before.Meta
-		}
 	}
 	setComponent(cfg, domain.ComponentMemory, s.Memory)
 	if serverOn {
@@ -81,7 +79,6 @@ func SaveSwitches(projectDir string, s SetupSwitches) error {
 	if pluginOn {
 		setComponent(cfg, domain.ComponentPlugins, true)
 	}
-	return config.SaveProject(projectDir, cfg)
 }
 
 // dropRestored takes out the default skills and components that before did not

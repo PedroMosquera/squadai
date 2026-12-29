@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"bytes"
+	"cmp"
+	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
@@ -158,7 +161,8 @@ func buildSmartProjectConfig(meta domain.ProjectMeta, adapters []domain.Adapter,
 // preserving user customizations while adding newly-detected items.
 //
 // Merge rules:
-//   - Version, Meta: always taken from fresh (latest version, re-detected metadata)
+//   - Version: always taken from fresh
+//   - Meta: existing values are kept, missing ones are filled in from fresh
 //   - Adapters, Components, Skills, MCP, Plugins: map-merge — new keys from fresh are
 //     added, but existing keys are never overwritten (user customizations preserved)
 //   - Methodology: if methodologyExplicit is true, overwrite from fresh; otherwise preserve
@@ -170,9 +174,8 @@ func buildSmartProjectConfig(meta domain.ProjectMeta, adapters []domain.Adapter,
 func mergeProjectConfigs(existing, fresh *domain.ProjectConfig, methodologyExplicit bool, modelTierExplicit bool) *domain.ProjectConfig {
 	result := *existing
 
-	// Always overwrite version and meta from fresh.
 	result.Version = fresh.Version
-	result.Meta = fresh.Meta
+	result.Meta = mergeMeta(existing.Meta, fresh.Meta)
 	if fresh.Preset != "" {
 		result.Preset = fresh.Preset
 	}
@@ -278,6 +281,100 @@ func mergeProjectConfigs(existing, fresh *domain.ProjectConfig, methodologyExpli
 	}
 
 	return &result
+}
+
+// mergeMeta fills in what mine leaves open. The commands that belong to a
+// language come only with that language.
+func mergeMeta(mine, found domain.ProjectMeta) domain.ProjectMeta {
+	mine.Name = cmp.Or(mine.Name, found.Name)
+	if mine.Language != "" && !strings.EqualFold(mine.Language, found.Language) {
+		return mine
+	}
+	mine.Language = cmp.Or(mine.Language, found.Language)
+	if len(mine.Languages) == 0 {
+		mine.Languages = found.Languages
+	}
+	mine.Framework = cmp.Or(mine.Framework, found.Framework)
+	mine.TestCommand = cmp.Or(mine.TestCommand, found.TestCommand)
+	mine.BuildCommand = cmp.Or(mine.BuildCommand, found.BuildCommand)
+	mine.LintCommand = cmp.Or(mine.LintCommand, found.LintCommand)
+	mine.PackageManager = cmp.Or(mine.PackageManager, found.PackageManager)
+	return mine
+}
+
+// keptNotes names the values that stay although the project looks different now.
+func keptNotes(mine, found domain.ProjectMeta) (notes []string) {
+	for _, v := range []struct {
+		name, mine, found string
+		same              func(a, b string) bool
+	}{
+		{name: "name", mine: mine.Name, found: found.Name},
+		{"language", mine.Language, found.Language, strings.EqualFold},
+		{"languages", strings.Join(mine.Languages, ", "), strings.Join(found.Languages, ", "), strings.EqualFold},
+		{"framework", mine.Framework, found.Framework, strings.EqualFold},
+		{name: "test_command", mine: mine.TestCommand, found: found.TestCommand},
+		{name: "build_command", mine: mine.BuildCommand, found: found.BuildCommand},
+		{name: "lint_command", mine: mine.LintCommand, found: found.LintCommand},
+		{"package_manager", mine.PackageManager, found.PackageManager, strings.EqualFold},
+	} {
+		same := v.mine == v.found || v.same != nil && v.same(v.mine, v.found)
+		if v.mine != "" && v.found != "" && !same {
+			notes = append(notes, fmt.Sprintf("kept    %s %q (found %q)", v.name, v.mine, v.found))
+		}
+	}
+	if len(notes) > 0 {
+		notes = append(notes, "        To use what was found, change it under \"meta\" in .squadai/project.json.")
+	}
+	return notes
+}
+
+// addedItems names what a merge brought in.
+func addedItems(before, after *domain.ProjectConfig) (lines []string) {
+	add := func(kind, hint string, names []string) {
+		if len(names) > 0 {
+			slices.Sort(names)
+			lines = append(lines, fmt.Sprintf("added   %s: %s%s", kind, strings.Join(names, ", "), hint))
+		}
+	}
+	add("tools", " (for one that SquadAI should leave out, set \"enabled\": false in .squadai/project.json)", newKeys(before.Adapters, after.Adapters))
+	add("parts", "", newKeys(before.Components, after.Components))
+	add("servers", "", newKeys(before.MCP, after.MCP))
+	add("skills", "", newKeys(before.Skills, after.Skills))
+	add("plugins", "", newKeys(before.Plugins, after.Plugins))
+	return lines
+}
+
+func newKeys[V any](before, after map[string]V) (names []string) {
+	for name := range after {
+		if _, had := before[name]; !had {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// sameConfig compares what a and b look like in the file, where an empty map and
+// none are the same.
+func sameConfig(a, b *domain.ProjectConfig) bool {
+	x, errA := json.Marshal(a)
+	y, errB := json.Marshal(b)
+	return errA == nil && errB == nil && bytes.Equal(x, y)
+}
+
+// unknownKey returns the first key in project.json at path that has no place in
+// domain.ProjectConfig, in quotes, or "". Writing the file drops it.
+func unknownKey(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(new(domain.ProjectConfig)); err != nil {
+		_, name, _ := strings.Cut(err.Error(), "unknown field ")
+		return name
+	}
+	return ""
 }
 
 func isZeroMemoryConfig(c domain.MemoryConfig) bool {
@@ -392,7 +489,7 @@ func selectMultiStandards(languages []string) string {
 // starterSkills are the skills that init writes into .squadai/skills.
 var starterSkills = []string{"code-review", "testing", "pr-description", "find-skills"}
 
-// backupSetup backs up the files that init --force writes. The function that it
+// backupSetup backs up the files that init can replace. The function that it
 // returns is for afterwards: it gives the id of the backup, or drops the backup when
 // no file has changed. In a new project there is nothing to back up.
 func backupSetup(homeDir, projectDir string) (func() (string, error), error) {

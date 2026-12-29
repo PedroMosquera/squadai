@@ -141,6 +141,7 @@ func (m Model) canceledPage() page {
 	p.add("You closed the review, so your AI tools have not changed.")
 	if m.setupFlow {
 		p.add(mutedStyle.Render("Your choices are saved in .squadai/project.json."))
+		p.add(goodToKnow(m.setupNotes, width)...)
 	}
 	p.add("")
 	p.list(optionList(m.canceledOptions(), m.listCursor, width))

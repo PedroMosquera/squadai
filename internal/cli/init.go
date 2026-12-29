@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -26,13 +27,20 @@ type initResult struct {
 	MCPServers    []string        `json:"mcp_servers"`
 	Plugins       []string        `json:"plugins"`
 	PolicyCreated bool            `json:"policy_created"`
-	BackupID      string          `json:"backup_id,omitempty"` // of what --force replaced
+	BackupID      string          `json:"backup_id,omitempty"` // of what --force or --merge replaced
 }
 
 // RunInit creates .squadai/project.json and optionally .squadai/policy.json
 // in the current working directory. It detects adapters, selects language-specific
 // standards, and writes starter skill files.
-func RunInit(args []string, stdout io.Writer) (err error) {
+func RunInit(args []string, stdout io.Writer) error {
+	_, err := runInit(args, stdout, nil)
+	return err
+}
+
+// runInit lets change, if it is not nil, have the last word about the setup. notes says
+// what a merge kept or dropped and how to undo it.
+func runInit(args []string, stdout io.Writer, change func(*domain.ProjectConfig)) (notes []string, err error) {
 	withPolicy := false
 	withMemory := true     // memory scaffold is opt-out
 	memoryScaffold := true // --no-memory-scaffold: keep memory enabled but skip the docs/memory scaffold
@@ -72,7 +80,7 @@ func RunInit(args []string, stdout io.Writer) (err error) {
 				modelTier = domain.ModelTier(val)
 				modelTierExplicit = true
 			default:
-				return exitcode.ErrUnknownValue("--model-tier", val, "balanced, performance, starter, manual")
+				return nil, exitcode.ErrUnknownValue("--model-tier", val, "balanced, performance, starter, manual")
 			}
 			continue
 		}
@@ -91,7 +99,7 @@ func RunInit(args []string, stdout io.Writer) (err error) {
 				domain.PresetCustom:
 				presetValue = val
 			default:
-				return exitcode.ErrUnknownValue("--preset", val, "solo-minimal, solo-power, team-standard, enterprise-locked, full-squad, lean, custom")
+				return nil, exitcode.ErrUnknownValue("--preset", val, "solo-minimal, solo-power, team-standard, enterprise-locked, full-squad, lean, custom")
 			}
 			continue
 		}
@@ -163,6 +171,7 @@ func RunInit(args []string, stdout io.Writer) (err error) {
 			fmt.Fprintln(stdout, "                 replaces goes to a backup first. Name the MCP servers and plugins to")
 			fmt.Fprintln(stdout, "                 keep with --mcp and --plugins.")
 			fmt.Fprintln(stdout, "  --merge        Re-run init, merging new config on top of existing (preserves user customizations).")
+			fmt.Fprintln(stdout, "                 Says which values of project.json differ from what it finds, and backs up what it changes.")
 			fmt.Fprintln(stdout, "  --json         Output the init result as JSON instead of human-readable text.")
 			fmt.Fprintln(stdout)
 			fmt.Fprintln(stdout, "Examples:")
@@ -177,9 +186,9 @@ func RunInit(args []string, stdout io.Writer) (err error) {
 			fmt.Fprintln(stdout, "  squadai init --force")
 			fmt.Fprintln(stdout, "  squadai init --merge")
 			fmt.Fprintln(stdout, "  squadai init --json")
-			return nil
+			return nil, nil
 		default:
-			return fmt.Errorf("unknown flag %q for init", arg)
+			return nil, fmt.Errorf("unknown flag %q for init", arg)
 		}
 	}
 
@@ -200,7 +209,7 @@ func RunInit(args []string, stdout io.Writer) (err error) {
 	}
 
 	if merge && force {
-		return exitcode.ErrFlagConflict("--merge and --force")
+		return nil, exitcode.ErrFlagConflict("--merge and --force")
 	}
 
 	// Parse MCP selections from flag.
@@ -233,13 +242,13 @@ func RunInit(args []string, stdout io.Writer) (err error) {
 		case domain.MethodologyTDD, domain.MethodologySDD, domain.MethodologyConventional:
 			// valid
 		default:
-			return exitcode.ErrUnknownValue("--methodology", methodology, "tdd, sdd, conventional")
+			return nil, exitcode.ErrUnknownValue("--methodology", methodology, "tdd, sdd, conventional")
 		}
 	}
 
 	projectDir, err := os.Getwd()
 	if err != nil {
-		return fmt.Errorf("resolve working directory: %w", err)
+		return nil, fmt.Errorf("resolve working directory: %w", err)
 	}
 
 	homeDir, err := os.UserHomeDir()
@@ -250,7 +259,7 @@ func RunInit(args []string, stdout io.Writer) (err error) {
 	// When --global is set, target the home directory instead of the project directory.
 	if global {
 		if homeDir == "" {
-			return fmt.Errorf("--global: could not determine home directory")
+			return nil, fmt.Errorf("--global: could not determine home directory")
 		}
 		projectDir = homeDir
 	}
@@ -295,10 +304,51 @@ func RunInit(args []string, stdout io.Writer) (err error) {
 		}
 	}
 
+	exists := statErr == nil
+	merge = merge || change != nil && exists && !force
+
+	var existing, proj *domain.ProjectConfig
+	writes := true
+	if !force && !merge && !os.IsNotExist(statErr) {
+		info, err := os.Stat(projectPath)
+		if err != nil || !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("cannot load existing .squadai/project.json: expected a readable regular file")
+		}
+		if existing, err = config.LoadProject(projectDir); err != nil {
+			return nil, fmt.Errorf("cannot load existing .squadai/project.json: check its permissions and contents")
+		}
+		writes = false
+	} else if exists && merge {
+		if existing, err = config.LoadProject(projectDir); err != nil {
+			return nil, fmt.Errorf("load existing project config for merge: %w", err)
+		}
+	}
+	proj = buildSmartProjectConfig(meta, selectedAdapters, meth, mcpSelections, pluginSelections, modelTier)
+	withFlags(proj)
+	switch {
+	case existing == nil:
+	case merge:
+		proj = mergeProjectConfigs(existing, proj, methodologyExplicit, modelTierExplicit)
+		if startWithOrchestrator {
+			proj.Claude.StartWithOrchestrator = &startWithOrchestrator
+		}
+	default:
+		// Only the MCP list describes the saved project on skip.
+		proj.MCP = existing.MCP
+	}
+	if change != nil {
+		change(proj)
+	}
+	if merge && existing != nil {
+		writes = !sameConfig(existing, proj)
+	}
+
 	keepReplaced := func() (string, error) { return "", nil }
-	if force && homeDir != "" {
+	if replaces := force || merge && exists && writes; replaces && homeDir == "" {
+		fmt.Fprintln(humanOut, "  There is no backup of the files as they were, because there is no home folder.")
+	} else if replaces {
 		if keepReplaced, err = backupSetup(homeDir, projectDir); err != nil {
-			return fmt.Errorf("nothing was changed, because the current setup cannot be backed up first: %w", err)
+			return nil, fmt.Errorf("nothing was changed, because the current setup cannot be backed up first: %w", err)
 		}
 		defer func() {
 			if err == nil {
@@ -310,49 +360,34 @@ func RunInit(args []string, stdout io.Writer) (err error) {
 		}()
 	}
 
-	var proj *domain.ProjectConfig
-	if !force && !merge && !os.IsNotExist(statErr) {
-		info, err := os.Stat(projectPath)
-		if err != nil || !info.Mode().IsRegular() {
-			return fmt.Errorf("cannot load existing .squadai/project.json: expected a readable regular file")
-		}
-		existing, loadErr := config.LoadProject(projectDir)
-		if loadErr != nil {
-			return fmt.Errorf("cannot load existing .squadai/project.json: check its permissions and contents")
-		}
-		// Only the MCP list describes the saved project on skip.
-		proj = buildSmartProjectConfig(meta, selectedAdapters, meth, mcpSelections, pluginSelections, modelTier)
-		withFlags(proj)
-		proj.MCP = existing.MCP
-		fmt.Fprintf(humanOut, "  exists  %s\n", relPath(projectDir, projectPath))
-	} else if statErr == nil && merge {
-		// Merge mode: load existing, build fresh detection, merge together.
-		existing, loadErr := config.LoadProject(projectDir)
-		if loadErr != nil {
-			return fmt.Errorf("load existing project config for merge: %w", loadErr)
-		}
-		fresh := buildSmartProjectConfig(meta, selectedAdapters, meth, mcpSelections, pluginSelections, modelTier)
-		withFlags(fresh)
-		proj = mergeProjectConfigs(existing, fresh, methodologyExplicit, modelTierExplicit)
-		if startWithOrchestrator {
-			proj.Claude.StartWithOrchestrator = &startWithOrchestrator
-		}
+	var dropped string
+	if merge && writes {
+		dropped = unknownKey(projectPath)
+	}
+	if writes {
 		if err := config.WriteJSON(projectDir, projectPath, proj); err != nil {
-			return fmt.Errorf("write project config: %w", err)
+			return nil, fmt.Errorf("write project config: %w", err)
 		}
-		fmt.Fprintf(humanOut, "  merged  %s\n", relPath(projectDir, projectPath))
-	} else {
-		// New or force: build fresh config.
-		proj = buildSmartProjectConfig(meta, selectedAdapters, meth, mcpSelections, pluginSelections, modelTier)
-		withFlags(proj)
-		if err := config.WriteJSON(projectDir, projectPath, proj); err != nil {
-			return fmt.Errorf("write project config: %w", err)
+	}
+	verb := "created"
+	switch {
+	case existing != nil && !merge:
+		verb = "exists "
+	case existing != nil:
+		verb = "merged "
+	case exists:
+		verb = "overwritten"
+	}
+	fmt.Fprintf(humanOut, "  %s %s\n", verb, relPath(projectDir, projectPath))
+	if merge && existing != nil {
+		notes = keptNotes(proj.Meta, meta)
+		if dropped != "" {
+			notes = append(notes, "dropped "+dropped+", which this version of SquadAI does not know")
 		}
-		if statErr == nil && force {
-			fmt.Fprintf(humanOut, "  overwritten %s\n", relPath(projectDir, projectPath))
-		} else {
-			fmt.Fprintf(humanOut, "  created %s\n", relPath(projectDir, projectPath))
+		for _, line := range slices.Concat(notes, addedItems(existing, proj)) {
+			fmt.Fprintf(humanOut, "  %s\n", line)
 		}
+		meta = proj.Meta
 	}
 
 	// Create policy config if requested.
@@ -364,7 +399,7 @@ func RunInit(args []string, stdout io.Writer) (err error) {
 		} else {
 			pol := domain.DefaultPolicyConfig()
 			if err := config.WriteJSON(projectDir, policyPath, pol); err != nil {
-				return fmt.Errorf("write policy config: %w", err)
+				return nil, fmt.Errorf("write policy config: %w", err)
 			}
 			fmt.Fprintf(humanOut, "  created %s\n", relPath(projectDir, policyPath))
 			policyCreated = true
@@ -425,11 +460,13 @@ func RunInit(args []string, stdout io.Writer) (err error) {
 
 	backupID, err := keepReplaced()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	keepReplaced = func() (string, error) { return backupID, nil }
 	if backupID != "" {
-		fmt.Fprintf(humanOut, "  The files as they were are in a backup. To undo: squadai restore %s\n", backupID)
+		undo := "The files as they were are in a backup. To undo: squadai restore " + backupID
+		notes = append(notes, undo)
+		fmt.Fprintf(humanOut, "  %s\n", undo)
 	}
 
 	// Create memory scaffold unless --without-memory or --no-memory-scaffold was passed.
@@ -477,10 +514,10 @@ func RunInit(args []string, stdout io.Writer) (err error) {
 		}
 		data, err := json.MarshalIndent(result, "", "  ")
 		if err != nil {
-			return fmt.Errorf("marshal init result: %w", err)
+			return nil, fmt.Errorf("marshal init result: %w", err)
 		}
 		fmt.Fprintln(stdout, string(data))
-		return nil
+		return notes, nil
 	}
 
 	// Print post-init report.
@@ -528,5 +565,5 @@ func RunInit(args []string, stdout io.Writer) (err error) {
 	fmt.Fprintln(stdout, "  1. Review .squadai/project.json and adjust settings if needed.")
 	fmt.Fprintln(stdout, "  2. Run 'squadai apply' to configure your agent environment.")
 	fmt.Fprintln(stdout, "  3. Run 'squadai verify' to confirm everything is correctly applied.")
-	return nil
+	return notes, nil
 }
