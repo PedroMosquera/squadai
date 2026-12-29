@@ -311,7 +311,7 @@ func validateMCPDefs(mcpServers map[string]domain.MCPServerDef) []string {
 	var issues []string
 	catalog := domain.DefaultMCPServers()
 	for name, def := range mcpServers {
-		def = completeServer(def, catalog[name])
+		def = withType(completeServer(def, catalog[name]))
 		if def.Type == "" {
 			issues = append(issues, fmt.Sprintf("MCP server %q must have a type", name))
 		} else {
@@ -483,7 +483,7 @@ func validatePluginDefs(plugins map[string]domain.PluginDef, methodology domain.
 	var issues []string
 	catalog := domain.DefaultPlugins()
 	for name, def := range plugins {
-		def = completePlugin(def, catalog[name])
+		def = def.From(catalog[name])
 		if def.InstallMethod == "" {
 			issues = append(issues, fmt.Sprintf("plugin %q must have an install_method", name))
 		} else {

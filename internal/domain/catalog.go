@@ -25,6 +25,27 @@ func DefaultMCPServers() map[string]MCPServerDef {
 	return servers
 }
 
+// Short reports whether d only switches a server on or off and does not say how to
+// start it.
+func (d MCPServerDef) Short() bool { return len(d.Command) == 0 && d.URL == "" }
+
+// Short reports whether d does not say how to install the plugin.
+func (d PluginDef) Short() bool {
+	return d.InstallMethod == "" && d.PluginID == "" && d.Package == ""
+}
+
+// From returns d, or base switched like d when d is short.
+func (d PluginDef) From(base PluginDef) PluginDef {
+	if !d.Short() || base.Short() {
+		return d
+	}
+	base.Enabled = d.Enabled
+	if len(d.SupportedAgents) > 0 {
+		base.SupportedAgents = d.SupportedAgents
+	}
+	return base
+}
+
 // DefaultPlugins returns the full catalog of available plugins.
 func DefaultPlugins() map[string]PluginDef {
 	return map[string]PluginDef{

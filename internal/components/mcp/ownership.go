@@ -188,9 +188,10 @@ func (i *Installer) mergeServers(agent domain.AgentID, path, projectDir string, 
 		lost := !recorded && same && namesVersion(have) && namesVersion(want) && cfg.sameValues(have, want)
 
 		merged := want
-		conflict, moved := false, !codexconfig.SameServer(name, have, want, i.offers(name, want))
+		startsNothing := len(codexconfig.StartOf(have)) == 0
+		conflict, moved := false, !startsNothing && !codexconfig.SameServer(name, have, want, i.offers(name, want))
 		switch {
-		case current[name] == nil:
+		case current[name] == nil, isMap && len(have) == 0:
 			claimed = true
 		case !owned[name] && reflect.DeepEqual(have, want):
 			continue

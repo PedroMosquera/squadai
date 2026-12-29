@@ -64,18 +64,20 @@ func Set(doc string, servers, wrote map[string]string, moved []string) (Result, 
 	ours := map[string]table{}
 	for _, t := range f.tables {
 		name := t.server()
-		if len(t.path) != 2 || wrote[name] == "" {
+		if _, mayBe := wrote[name]; !mayBe || len(t.path) != 2 {
 			continue
 		}
 		was := serverIn(wrote[name])
 		is := serverIn(f.serverText(name, &t))
-		if t.inBlock && sameStart(is, was) {
+		// Versions before 0.11 wrote servers that start nothing, and Codex refuses those.
+		empty := was == nil && len(StartOf(is)) == 0 && (servers[name] != "" || len(is) == 0)
+		if t.inBlock && (sameStart(is, was) || empty) {
 			ours[name] = t
 		}
 		// Codex deletes a marker together with the server below it, and adds the
 		// approvals of tools. Apart from those it has to be what SquadAI wrote.
 		delete(is, "tools")
-		if !f.hasBlock() && reflect.DeepEqual(is, was) {
+		if wrote[name] != "" && !f.hasBlock() && reflect.DeepEqual(is, was) {
 			ours[name] = t
 		}
 	}

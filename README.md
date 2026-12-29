@@ -176,7 +176,7 @@ To enforce a standard setup and stop individuals from overriding it, create `.sq
 }
 ```
 
-Fields listed under `locked` cannot be overridden by a developer's `~/.squadai/config.json`. A required server or plugin with only `enabled` takes the rest from the project, or from SquadAI's catalog. The `allowed` block limits which MCP servers, models, hook commands and plugin sources project config and committed harness files may declare. The lists also apply to what SquadAI configures itself, which is why the example allows `squadai`.
+Fields listed under `locked` cannot be overridden by a developer's `~/.squadai/config.json`. A required server or plugin with only `enabled` takes the rest from the project, or from SquadAI's catalog. A locked one takes it from the catalog first. The `allowed` block limits which MCP servers, models, hook commands and plugin sources project config and committed harness files may declare. The lists also apply to what SquadAI configures itself, which is why the example allows `squadai`.
 
 `squadai validate-policy` checks the policy file and the project config against it. `squadai verify --ci` fails on a violation, and `squadai scan` reports hand-added servers and hooks as SCAN-007. See [`docs/policy.md`](docs/policy.md).
 

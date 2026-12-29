@@ -592,11 +592,15 @@ func TestValidateProject_MCPMissingType(t *testing.T) {
 			"memory": {Enabled: true},
 		},
 		MCP: map[string]domain.MCPServerDef{
-			"bad": {URL: "https://example.com", Enabled: true},
+			"bad":  {Enabled: true},
+			"good": {URL: "https://example.com", Enabled: true},
 		},
 	}
 	issues := ValidateProject(cfg)
 	assertContainsIssue(t, issues, `MCP server "bad" must have a type`)
+	if len(issues) != 1 {
+		t.Errorf("the type of a server with a URL is known, got %v", issues)
+	}
 }
 
 func TestValidateProject_MCPUnknownType(t *testing.T) {

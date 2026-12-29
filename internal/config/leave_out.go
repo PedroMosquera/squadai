@@ -28,7 +28,7 @@ func LeaveOut(cfg *domain.MergedConfig, projectDir string) {
 	leaveOutNames(cfg, domain.ComponentPlugins, "plugin", cfg.Plugins, func(p domain.PluginDef) (on, file bool) { return p.Enabled, p.InstallMethod == "skill_files" })
 
 	for _, name := range slices.Sorted(maps.Keys(cfg.MCP)) {
-		if def := cfg.MCP[name]; def.Enabled && shortServer(def) && cfg.Components[string(domain.ComponentMCP)].Enabled {
+		if def := cfg.MCP[name]; def.Enabled && def.Short() && cfg.Components[string(domain.ComponentMCP)].Enabled {
 			delete(cfg.MCP, name)
 			cfg.LeftOut = append(cfg.LeftOut, domain.LeftOutItem{Component: domain.ComponentMCP, Name: name, Why: fmt.Sprintf("MCP server %q has no command and no url", name)})
 		}

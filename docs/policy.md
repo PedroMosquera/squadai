@@ -136,7 +136,9 @@ The following fields can be locked by policy:
 | `mcp.<name>` | An MCP server |
 | `plugins.<name>` | A plugin |
 
-A required server without a `command` and a `url`, or a required plugin without an `install_method`, only says whether it is on. The rest comes from `.squadai/project.json`, or from SquadAI's catalog when the project does not have it. To fix the command too, write the whole server in the policy or limit it with `allowed.mcp_servers`. A server that is in neither place is left out, and `apply` and `verify` say so.
+A required server without a `command` and a `url`, or a required plugin with only `enabled`, says whether it is on. The rest comes from `.squadai/project.json`, or from SquadAI's catalog when the project does not have it. A server that is in neither place is left out, and `apply` and `verify` say so.
+
+Under `locked`, such an entry stands for the server or plugin in SquadAI's catalog. The project can choose the version of its package, but not another command, address, variable or header: put those into the policy. When the catalog does not have it, the lock only holds `enabled`, so write the whole server or plugin in the policy.
 
 ## How Locking Works
 

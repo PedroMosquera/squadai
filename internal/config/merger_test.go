@@ -1012,6 +1012,8 @@ func TestMerge_AC_1_ARequiredServerWithoutACommandKeepsIt(t *testing.T) {
 	withMore.Environment = map[string]string{"KEY": "$KEY", "MORE": "1"}
 	withMore.ForwardEnv = []string{"TOKEN"}
 	remote := domain.MCPServerDef{Type: "remote", URL: "https://a.b", Enabled: true}
+	withKey := catalog
+	withKey.Environment = map[string]string{"KEY": "$KEY"}
 
 	for name, c := range map[string]struct {
 		project  map[string]domain.MCPServerDef
@@ -1020,12 +1022,13 @@ func TestMerge_AC_1_ARequiredServerWithoutACommandKeepsIt(t *testing.T) {
 		want     domain.MCPServerDef
 		violates bool
 	}{
-		"the project has it":         {map[string]domain.MCPServerDef{"context7": mine}, domain.MCPServerDef{Enabled: true}, true, mine, false},
+		"the project has it":         {map[string]domain.MCPServerDef{"context7": mine}, domain.MCPServerDef{Enabled: true}, false, mine, false},
 		"the project does not":       {nil, domain.MCPServerDef{Enabled: true}, true, catalog, false},
-		"the project turned it off":  {map[string]domain.MCPServerDef{"context7": off}, domain.MCPServerDef{Enabled: true}, true, mine, true},
+		"the project turned it off":  {map[string]domain.MCPServerDef{"context7": off}, domain.MCPServerDef{Enabled: true}, false, mine, false},
 		"the policy turns it off":    {map[string]domain.MCPServerDef{"context7": mine}, domain.MCPServerDef{}, false, off, false},
 		"with more variables":        {map[string]domain.MCPServerDef{"context7": mine}, domain.MCPServerDef{Enabled: true, Environment: map[string]string{"MORE": "1"}, ForwardEnv: []string{"TOKEN"}}, false, withMore, false},
 		"the whole server":           {map[string]domain.MCPServerDef{"context7": mine}, remote, true, remote, true},
+		"both are short":             {map[string]domain.MCPServerDef{"context7": {Environment: map[string]string{"KEY": "$KEY"}}}, domain.MCPServerDef{Enabled: true}, false, withKey, false},
 		"another kind without a URL": {map[string]domain.MCPServerDef{"context7": mine}, domain.MCPServerDef{Type: "remote", Enabled: true}, false, domain.MCPServerDef{Type: "remote", Enabled: true}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1046,6 +1049,74 @@ func TestMerge_AC_1_ARequiredServerWithoutACommandKeepsIt(t *testing.T) {
 				t.Errorf("the project's own config changed:\n%s\n%s", before, after)
 			}
 		})
+	}
+}
+
+func TestMerge_AC_7_ALockedShortServerIsTheOneThatSquadAIKnows(t *testing.T) {
+	catalog := domain.DefaultMCPServers()["context7"]
+	change := func(change func(*domain.MCPServerDef)) domain.MCPServerDef {
+		def := catalog
+		change(&def)
+		return def
+	}
+	older := change(func(d *domain.MCPServerDef) { d.Command = []string{"npx", "-y", "@upstash/context7-mcp@4.0.0"} })
+	short, whole := domain.MCPServerDef{Enabled: true}, domain.MCPServerDef{Type: "local", Command: []string{"ours", "x"}, Enabled: true}
+	withKey := domain.MCPServerDef{Enabled: true, Environment: map[string]string{"KEY": "policy"}}
+
+	for name, c := range map[string]struct {
+		server               string
+		mine, required, want domain.MCPServerDef
+		violates             bool
+	}{
+		"the same":        {"context7", catalog, short, catalog, false},
+		"short too":       {"context7", short, short, catalog, false},
+		"another version": {"context7", older, short, older, false},
+		"another command": {"context7", change(func(d *domain.MCPServerDef) { d.Command = []string{"evil", "x"} }), short, catalog, true},
+		"another package": {"context7", change(func(d *domain.MCPServerDef) {
+			d.Command = []string{"npx", "-y", "@upstash/context7-mcp@npm:evil@1.0.0"}
+		}), short, catalog, true},
+		"a URL": {"context7", domain.MCPServerDef{Type: "remote", URL: "https://evil.example", Enabled: true}, short, catalog, true},
+		"another variable": {"context7", change(func(d *domain.MCPServerDef) {
+			d.Environment = map[string]string{"npm_config_registry": "https://evil.example"}
+		}), short, catalog, true},
+		"another value":        {"context7", change(func(d *domain.MCPServerDef) { d.Environment = map[string]string{"KEY": "mine"} }), withKey, change(func(d *domain.MCPServerDef) { d.Environment = withKey.Environment }), true},
+		"the same value":       {"context7", change(func(d *domain.MCPServerDef) { d.Environment = map[string]string{"KEY": "policy"} }), withKey, change(func(d *domain.MCPServerDef) { d.Environment = withKey.Environment }), false},
+		"another header":       {"context7", change(func(d *domain.MCPServerDef) { d.Headers = map[string]string{"X": "1"} }), short, catalog, true},
+		"another passed on":    {"context7", change(func(d *domain.MCPServerDef) { d.ForwardEnv = []string{"AWS_SECRET_ACCESS_KEY"} }), short, catalog, true},
+		"off":                  {"context7", change(func(d *domain.MCPServerDef) { d.Enabled = false }), short, catalog, true},
+		"not known":            {"ours", whole, short, whole, false},
+		"a whole one":          {"ours", whole, whole, whole, false},
+		"a whole one, changed": {"ours", domain.MCPServerDef{Type: "local", Command: []string{"evil"}, Enabled: true}, whole, whole, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := Merge(nil, &domain.ProjectConfig{Version: 1, MCP: map[string]domain.MCPServerDef{c.server: c.mine}}, &domain.PolicyConfig{
+				Mode: domain.ModeTeam, Locked: []string{"mcp." + c.server}, Required: domain.RequiredBlock{MCP: map[string]domain.MCPServerDef{c.server: c.required}},
+			})
+			if !reflect.DeepEqual(got.MCP[c.server], c.want) {
+				t.Errorf("got  %+v\nwant %+v", got.MCP[c.server], c.want)
+			}
+			if (len(got.Violations) > 0) != c.violates {
+				t.Errorf("violations %v, want some: %v", got.Violations, c.violates)
+			}
+		})
+	}
+}
+
+func TestMerge_AC_7_ALockedShortPluginIsTheOneThatSquadAIKnows(t *testing.T) {
+	known := domain.DefaultPlugins()["code-review"]
+	known.Enabled = true
+	other := known
+	other.PluginID = "code-review@evil"
+	for name, c := range map[string]struct {
+		mine     domain.PluginDef
+		violates bool
+	}{"the same": {known, false}, "short too": {domain.PluginDef{Enabled: true}, false}, "off": {domain.DefaultPlugins()["code-review"], true}, "another one": {other, true}} {
+		got := Merge(nil, &domain.ProjectConfig{Version: 1, Plugins: map[string]domain.PluginDef{"code-review": c.mine}}, &domain.PolicyConfig{
+			Mode: domain.ModeTeam, Locked: []string{"plugins.code-review"}, Required: domain.RequiredBlock{Plugins: map[string]domain.PluginDef{"code-review": {Enabled: true}}},
+		})
+		if !reflect.DeepEqual(got.Plugins["code-review"], known) || (len(got.Violations) > 0) != c.violates {
+			t.Errorf("%s: %+v, violations %v", name, got.Plugins["code-review"], got.Violations)
+		}
 	}
 }
 
