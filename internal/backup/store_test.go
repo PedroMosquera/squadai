@@ -289,7 +289,7 @@ func TestRestore_RestoresFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := store.Restore(manifest.ID); err != nil {
+	if err := store.Restore(*manifest); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
 
@@ -438,14 +438,14 @@ func TestStore_Prune_KeepsN(t *testing.T) {
 	// time.Now so they may share a second — we just care about count).
 	var ids []string
 	for i := 0; i < 7; i++ {
-		m, err := store.SnapshotFiles("", []string{file}, "test")
+		m, err := store.SnapshotFiles(dir, []string{file}, "test")
 		if err != nil {
 			t.Fatalf("SnapshotFiles[%d]: %v", i, err)
 		}
 		ids = append(ids, m.ID)
 	}
 
-	deleted, err := store.Prune(3)
+	deleted, err := store.Prune(dir, 3)
 	if err != nil {
 		t.Fatalf("Prune: %v", err)
 	}
@@ -477,12 +477,12 @@ func TestStore_Prune_NothingToPrune(t *testing.T) {
 	}
 
 	for i := 0; i < 2; i++ {
-		if _, err := store.SnapshotFiles("", []string{file}, "test"); err != nil {
+		if _, err := store.SnapshotFiles(dir, []string{file}, "test"); err != nil {
 			t.Fatalf("SnapshotFiles[%d]: %v", i, err)
 		}
 	}
 
-	deleted, err := store.Prune(5)
+	deleted, err := store.Prune(dir, 5)
 	if err != nil {
 		t.Fatalf("Prune: %v", err)
 	}
@@ -501,7 +501,7 @@ func TestStore_Prune_NothingToPrune(t *testing.T) {
 
 func TestStore_Prune_KeepZero_Error(t *testing.T) {
 	store := NewStore(t.TempDir())
-	_, err := store.Prune(0)
+	_, err := store.Prune(t.TempDir(), 0)
 	if err == nil {
 		t.Fatal("Prune(0) should return an error")
 	}
@@ -512,7 +512,7 @@ func TestStore_Prune_KeepZero_Error(t *testing.T) {
 
 func TestStore_Prune_EmptyStore(t *testing.T) {
 	store := NewStore(t.TempDir())
-	deleted, err := store.Prune(5)
+	deleted, err := store.Prune(t.TempDir(), 5)
 	if err != nil {
 		t.Fatalf("Prune on empty store should not error: %v", err)
 	}
@@ -661,7 +661,7 @@ func TestRestore_GivesTheModeBack(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := store.Restore(m.ID); err != nil {
+			if err := store.Restore(*m); err != nil {
 				t.Fatal(err)
 			}
 			if got := modeOf(t, path); got != tt.want {
@@ -702,7 +702,7 @@ func TestRestore_LeavesWhatIsOutsideTheProjectAndRestoresTheRest(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := store.Restore(m.ID); err == nil || !strings.Contains(err.Error(), filepath.Join(folder, "x")) {
+	if err := store.Restore(*m); err == nil || !strings.Contains(err.Error(), filepath.Join(folder, "x")) {
 		t.Errorf("restore must name what it leaves, got %v", err)
 	}
 	for path, want := range map[string]string{filepath.Join(outside, "x"): "changed", filepath.Join(outside, "new"): "changed", plain: "mine"} {
@@ -734,7 +734,7 @@ func TestRestore_KeepsALinkWhoseFileWasMissing(t *testing.T) {
 	if err := os.WriteFile(target, []byte("squadai"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Restore(m.ID); err != nil {
+	if err := store.Restore(*m); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(path); err != nil {
@@ -788,7 +788,7 @@ func TestRestore_OfABackupThatNamesNoProjectFollowsNoLink(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := store.Restore(m.ID); err == nil || !strings.Contains(err.Error(), linked) {
+			if err := store.Restore(*m); err == nil || !strings.Contains(err.Error(), linked) {
 				t.Errorf("restore must name the link, got %v", err)
 			}
 			want := map[string]string{private: "new", inside: "old", plain: "old"}
@@ -836,7 +836,7 @@ func TestRestore_LeavesTheFileBehindALinkThatIsNewer(t *testing.T) {
 				if err := os.Symlink("AGENTS.md", path); err != nil {
 					t.Skipf("no symbolic links here: %v", err)
 				}
-				if err := store.Restore(m.ID); err != nil {
+				if err := store.Restore(*m); err != nil {
 					t.Fatal(err)
 				}
 				if body, err := os.ReadFile(mine); err != nil || string(body) != "mine" {
@@ -911,7 +911,7 @@ func TestRestore_LeavesFilesThatALaterLinkLeadsTo(t *testing.T) {
 				t.Fatal(err)
 			}
 			tt.after(t, dir)
-			if err := store.Restore(m.ID); (err != nil) != tt.refused {
+			if err := store.Restore(*m); (err != nil) != tt.refused {
 				t.Errorf("restore: %v, want it refused: %v", err, tt.refused)
 			}
 			if body, err := os.ReadFile(mine); err != nil || string(body) != "mine" {
@@ -941,7 +941,7 @@ func TestRestore_KeepsTheLinkWhenTheBackupIsDamaged(t *testing.T) {
 	if err := os.Symlink("AGENTS.md", path); err != nil {
 		t.Skipf("no symbolic links here: %v", err)
 	}
-	if err := NewStore(base).Restore(m.ID); err == nil {
+	if err := NewStore(base).Restore(*m); err == nil {
 		t.Error("a backup without the file must fail")
 	}
 	if to, _ := os.Readlink(path); to != "AGENTS.md" {
@@ -966,7 +966,7 @@ func TestRestore_OfAProjectThatMovedAndLeftALinkBehind(t *testing.T) {
 	if err := os.Symlink(moved, old); err != nil {
 		t.Skipf("no symbolic links here: %v", err)
 	}
-	if err := store.Restore(m.ID); err != nil {
+	if err := store.Restore(*m); err != nil {
 		t.Error(err)
 	}
 	if body, err := os.ReadFile(filepath.Join(moved, "docs", "AGENTS.md")); err != nil || string(body) != "old" {

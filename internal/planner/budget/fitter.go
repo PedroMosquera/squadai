@@ -85,8 +85,8 @@ var componentPriority = []domain.ComponentID{
 // budgetFileName is the persisted budget sidecar under .squadai/.
 const budgetFileName = ".applied-budget.json"
 
-// budgetPath returns the absolute path to the persisted budget file.
-func budgetPath(projectDir string) string {
+// Path returns the absolute path to the persisted budget file.
+func Path(projectDir string) string {
 	return filepath.Join(projectDir, ".squadai", budgetFileName)
 }
 
@@ -315,7 +315,7 @@ func Persist(projectDir string, result *FitResult) error {
 		return fmt.Errorf("marshal applied budget: %w", err)
 	}
 	data = append(data, '\n')
-	if _, err := fileutil.WriteAtomic(projectDir, budgetPath(projectDir), data, 0o644); err != nil {
+	if _, err := fileutil.WriteAtomic(projectDir, Path(projectDir), data, 0o644); err != nil {
 		return fmt.Errorf("write applied budget: %w", err)
 	}
 	return nil
@@ -324,7 +324,7 @@ func Persist(projectDir string, result *FitResult) error {
 // Load reads the persisted budget from .squadai/.applied-budget.json. It returns
 // (nil, nil) when the file does not exist.
 func Load(projectDir string) (*FitResult, error) {
-	data, err := os.ReadFile(budgetPath(projectDir))
+	data, err := os.ReadFile(Path(projectDir))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil

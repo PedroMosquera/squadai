@@ -489,14 +489,18 @@ func selectMultiStandards(languages []string) string {
 // starterSkills are the skills that init writes into .squadai/skills.
 var starterSkills = []string{"code-review", "testing", "pr-description", "find-skills"}
 
-// backupSetup backs up the files that init can replace. The function that it
-// returns is for afterwards: it gives the id of the backup, or drops the backup when
-// no file has changed. In a new project there is nothing to back up.
-func backupSetup(homeDir, projectDir string) (func() (string, error), error) {
+// backupSetup backs up the files that init writes: when it replaces some, and when there are
+// backups of the project, because a restore of one has to know what came later. The
+// function that it returns is for afterwards: it gives the id of the backup, or drops the
+// backup when no file has changed. In a new project there is nothing to back up.
+func backupSetup(homeDir, projectDir string, replaces, withPolicy bool) (func() (string, error), error) {
 	dir := filepath.Join(projectDir, config.ProjectConfigDir)
 	paths := []string{config.ProjectConfigPath(projectDir), filepath.Join(dir, ".gitignore-suggestion"), filepath.Join(dir, "templates", "team-standards.md")}
 	for _, skill := range starterSkills {
 		paths = append(paths, filepath.Join(dir, "skills", skill+".md"))
+	}
+	if withPolicy {
+		paths = append(paths, config.PolicyConfigPath(projectDir))
 	}
 	present := false
 	paths = slices.DeleteFunc(paths, func(path string) bool {
@@ -504,17 +508,20 @@ func backupSetup(homeDir, projectDir string) (func() (string, error), error) {
 		present = present || err == nil && !info.IsDir()
 		return err == nil && info.IsDir()
 	})
-	if !present {
-		return func() (string, error) { return "", nil }, nil
-	}
 	store := backupStore(homeDir)
+	if !replaces || !present {
+		all, err := store.List()
+		if err != nil || len(backup.Of(all, projectDir)) == 0 {
+			return func() (string, error) { return "", nil }, nil
+		}
+	}
 	manifest, err := store.SnapshotFiles(projectDir, paths, "init")
 	if err != nil {
 		return nil, err
 	}
 	return func() (string, error) {
 		for _, f := range manifest.AffectedFiles {
-			if now, err := backup.ChecksumFile(f.Path); f.ExistedBefore && (err != nil || now != f.ChecksumBefore) {
+			if now, err := backup.ChecksumFile(f.Path); f.ExistedBefore != (err == nil) || now != f.ChecksumBefore {
 				return manifest.ID, nil
 			}
 		}

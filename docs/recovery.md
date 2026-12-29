@@ -45,7 +45,7 @@ Create a snapshot at any time:
 squadai backup create
 ```
 
-This snapshots all files managed by the planner, including those already in desired state. Useful before manual edits or as a safety checkpoint.
+This snapshots all files managed by the planner, including those already in desired state, the setup in `.squadai/project.json` and the record of what SquadAI wrote. Use it as a safety checkpoint, for example before you try another way of working: `squadai restore` with its ID brings the project back to that moment.
 
 ```sh
 $ squadai backup create
@@ -60,17 +60,19 @@ Backup created: e7f8a9b0-c1d2-...
 squadai backup list
 ```
 
-Shows all backups sorted by time (newest first):
+Shows the backups of all projects sorted by time (newest first), with the project of each:
 
 ```sh
 $ squadai backup list
-Backups (3):
+Backups (3, 2 of this project):
 
-  ID                                    COMMAND     FILES  STATUS
-  e7f8a9b0-c1d2-...                     manual      2      complete
-  a1b2c3d4-e5f6-...                     apply       2      rolled_back
-  f3g4h5i6-j7k8-...                     apply       2      complete
+  ID                                    COMMAND     FILES  STATUS       PROJECT
+  20261228T101500Z-1a2b3c4d             manual      2      complete     this project
+  20261227T090000Z-5e6f7a8b             apply       2      rolled_back  /home/me/other
+  20261226T080000Z-9c0d1e2f             apply       2      complete     this project
 ```
+
+`squadai backup prune --keep=N` deletes the older backups of the project you are in. Run it in the project folder itself. Those of other projects stay. Delete the backups of a project that you moved or deleted with `squadai backup delete <id>`.
 
 ### Backup Statuses
 
@@ -82,7 +84,7 @@ Backups (3):
 
 ## Restoring from Backup
 
-Restore files to their state at the time of a backup:
+Bring the project back to the moment of a backup:
 
 ```sh
 squadai restore <backup-id>
@@ -93,6 +95,7 @@ squadai restore <backup-id>
 ```sh
 $ squadai restore a1b2c3d4 --dry-run
 Dry run: would restore 2 file(s) from backup a1b2c3d4
+What SquadAI changed in this project since then goes back too (later backups: 1).
   restore ~/.opencode/memory/protocol.md
   restore .github/copilot-instructions.md
 ```
@@ -102,6 +105,7 @@ Dry run: would restore 2 file(s) from backup a1b2c3d4
 ```sh
 $ squadai restore a1b2c3d4
 Restored 2 file(s) from backup a1b2c3d4.
+What SquadAI changed in this project since then goes back too (later backups: 1).
   restored ~/.opencode/memory/protocol.md
   restored .github/copilot-instructions.md
 To undo: squadai restore e5f6a7b8
@@ -109,8 +113,31 @@ To undo: squadai restore e5f6a7b8
 
 ### Restore Behavior
 
-- Files that **existed before** the backup are restored to their original content
-- Files that **did not exist** before (created during the operation) are removed
+What goes back:
+
+- The files in the backup, and the files that only later backups of the same project have. Each file gets the content from the oldest of these backups, so it is as it was at the moment you restore. That takes back what later runs of `apply`, `init` and `remove` did, together with the setup in `.squadai/project.json` and the record of what SquadAI wrote. `apply` goes on from there
+- Files that **did not exist** then are removed, and so are the folders that this leaves empty
+- Your own changes since then in these files. The backup that the restore makes first has them
+
+What stays:
+
+- Files that no backup of the project from that moment on has, so your code and your own roles, skills and notes
+- `docs/memory` and the Git hooks
+- The files of other projects. When the backup is of another project than the one you are in, the first line of the output says which one it changes
+
+Codex has one `~/.codex/config.toml` for all projects, and you and Codex change it too:
+
+- When nothing else changed the file since the backup, it goes back byte for byte, and is removed if it did not exist.
+- Otherwise only the servers of this project go back to those of that time. Everything else stays as it is now: your settings and servers, the folders you trust and the servers of other projects. The output says so, and names the copy of the whole file from that time
+- The output names the servers of this project that stay out, because Codex would not start with them, because you have one of that name now, or because another project set it up differently. It also names the settings that you added to a server that goes
+- The file goes back as a whole when it is gone or cannot be read now, or when SquadAI's servers were in it without a record of whose they are. That is so for backups of versions before v0.11.1, and for those that v0.11.1 and v0.11.2 made with `backup create`. When that takes something away, the output says why, and names the copy of the file as it was before the restore
+- When Codex would not start with the file of that time, because it is broken or a project has a server of the same name and another kind by now, the output says so. `squadai apply` repairs what is SquadAI's in it
+
+More details:
+
+- When a later backup cannot be read, the output names it: SquadAI does not know what that run changed, and it stays
+- Of a later backup, only the files inside the project and those for Codex's configuration count
+- When you deleted a later backup, or a backup is of an older version that does not name its project, SquadAI does not know what that run changed. Such a file stays as it is now. Backups of older versions often do not have `.squadai/project.json` either. The output says so, because the next `apply` goes by that file. A backup that names no project restores only its own files
 - A **link** comes back as a link, and the file behind it gets its original content. When the link would lead to another place now, for example because its folder is gone, the original content comes back as a file instead
 - The files as they are now go into a backup of their own first. The last line of the output has its ID, so you can undo the restore
 - A file that cannot be changed is named and left as it is, the others are restored, and the command exits non-zero
@@ -135,6 +162,7 @@ Each manifest contains:
 - Timestamp (UTC)
 - Command that triggered the backup
 - List of affected files with checksums
+- For Codex's configuration, a checksum of what the run left there
 - Current status
 
 File contents are stored as numbered copies in the `files/` subdirectory. SHA-256 checksums are recorded for integrity verification.
@@ -172,4 +200,4 @@ Check that `~/.squadai/backups/` exists and is writable. The directory is create
 
 **Files changed between backup and restore**
 
-The restore always writes the backed-up content, regardless of what's currently in the file. If you've made manual edits since the backup, those edits will be overwritten. The backup that the restore makes first has them: run the `squadai restore` command from the last line of its output.
+The restore writes the backed-up content, regardless of what is in the file now. Edits that you made since then in a file that SquadAI writes are overwritten. `squadai restore <backup-id> --dry-run` names every such file. The backup that the restore makes first has your edits: run the `squadai restore` command from the last line of its output.

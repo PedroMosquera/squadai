@@ -22,6 +22,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
 	"github.com/PedroMosquera/squadai/internal/marker"
+	"github.com/PedroMosquera/squadai/internal/pipeline"
 	"github.com/PedroMosquera/squadai/internal/planner"
 	"github.com/PedroMosquera/squadai/internal/state"
 )
@@ -343,6 +344,11 @@ func RunRemove(args []string, stdout io.Writer) error {
 		settings = append(settings, files...)
 	}
 	settings = append(settings, codexRecord(result)...)
+	for _, path := range userFiles {
+		if codexconfig.Asks(path, projectDir) {
+			settings = append(settings, pipeline.BackupPaths("", []string{path})...)
+		}
+	}
 	var backupID string
 	if toBackup := slices.Concat(result.Deleted, result.Stripped, settings); len(toBackup) > 0 {
 		manifest, err := store.SnapshotFiles(projectDir, toBackup, "remove")
@@ -364,6 +370,9 @@ func RunRemove(args []string, stdout io.Writer) error {
 		if err := managed.ForgetFile(projectDir, path); err != nil {
 			return err
 		}
+	}
+	if backupID != "" {
+		_ = store.NoteLeft(backupID)
 	}
 	result.BackupID = backupID
 	removedDirs := removeEmptyManagedDirs(projectDir, result.Deleted)
@@ -677,9 +686,7 @@ func applyRemovals(projectDir string, removals []removal) error {
 // codexRecord returns what a backup needs along with Codex's own configuration.
 func codexRecord(result removeResult) []string {
 	if record, err := codexconfig.RecordPath(); err == nil && slices.ContainsFunc(slices.Concat(result.Deleted, result.Stripped), codexconfig.IsConfig) {
-		if _, err := os.Stat(record); err == nil {
-			return []string{record}
-		}
+		return []string{record}
 	}
 	return nil
 }

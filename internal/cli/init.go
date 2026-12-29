@@ -27,7 +27,7 @@ type initResult struct {
 	MCPServers    []string        `json:"mcp_servers"`
 	Plugins       []string        `json:"plugins"`
 	PolicyCreated bool            `json:"policy_created"`
-	BackupID      string          `json:"backup_id,omitempty"` // of what --force or --merge replaced
+	BackupID      string          `json:"backup_id,omitempty"` // of the files as they were
 }
 
 // RunInit creates .squadai/project.json and optionally .squadai/policy.json
@@ -344,11 +344,15 @@ func runInit(args []string, stdout io.Writer, change func(*domain.ProjectConfig)
 	}
 
 	keepReplaced := func() (string, error) { return "", nil }
-	if replaces := force || merge && exists && writes; replaces && homeDir == "" {
+	replaces := force || merge && exists && writes
+	if replaces && homeDir == "" {
 		fmt.Fprintln(humanOut, "  There is no backup of the files as they were, because there is no home folder.")
-	} else if replaces {
-		if keepReplaced, err = backupSetup(homeDir, projectDir); err != nil {
+	} else if homeDir != "" {
+		keepReplaced, err = backupSetup(homeDir, projectDir, replaces, withPolicy)
+		if err != nil && replaces {
 			return nil, fmt.Errorf("nothing was changed, because the current setup cannot be backed up first: %w", err)
+		} else if err != nil {
+			keepReplaced = func() (string, error) { return "", nil } // init only adds files here
 		}
 		defer func() {
 			if err == nil {

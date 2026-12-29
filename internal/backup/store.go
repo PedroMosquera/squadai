@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"syscall"
 	"time"
 
@@ -146,35 +147,50 @@ func (s *Store) closeOldBackups() {
 
 // Rollback restores all files from a backup and marks the manifest as "rolled_back".
 func (s *Store) Rollback(id string) error {
-	manifest, err := s.restoreFiles(id)
-	if err != nil {
-		return err
-	}
-	manifest.Status = "rolled_back"
-	return s.writeManifest(id, manifest)
-}
-
-// Restore restores all files from a backup and marks the manifest as "restored".
-func (s *Store) Restore(id string) error {
-	manifest, err := s.restoreFiles(id)
-	if err != nil {
-		return err
-	}
-	manifest.Status = "restored"
-	return s.writeManifest(id, manifest)
-}
-
-// SnapshotCurrent backs up the files that restoring a backup would change, as they
-// are now.
-func (s *Store) SnapshotCurrent(id, command string) (*Manifest, error) {
 	manifest, err := s.Get(id)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	project := manifest.project()
+	if err := s.restoreFiles(*manifest); err != nil {
+		return err
+	}
+	if err := s.setStatus(id, "rolled_back"); err != nil {
+		return err
+	}
+	_ = s.NoteLeft(id) // best effort, the files are back
+	return nil
+}
+
+// Restore restores all files of m, which can come from AsOf, and marks its manifest as
+// "restored".
+func (s *Store) Restore(m Manifest) error {
+	if err := s.restoreFiles(m); err != nil {
+		return err
+	}
+	return s.setStatus(m.ID, "restored")
+}
+
+func (s *Store) setStatus(id, status string) error {
+	manifest, err := s.Get(id)
+	if err != nil {
+		return err
+	}
+	manifest.Status = status
+	return s.writeManifest(id, manifest)
+}
+
+// CopyOf returns the file with the content that f, a file of m, had.
+func (s *Store) CopyOf(m Manifest, f FileSnapshot) string {
+	return filepath.Join(s.baseDir, m.ID, filepath.FromSlash(f.BackupFile))
+}
+
+// SnapshotCurrent backs up the files that Restore of manifest would change, as they
+// are now.
+func (s *Store) SnapshotCurrent(manifest Manifest, command string) (*Manifest, error) {
+	project := manifest.ProjectDir()
 	paths := make([]string, 0, len(manifest.AffectedFiles))
 	add := func(snap FileSnapshot) {
-		if whyLeftAlone(project, snap) == nil {
+		if snap.Part || whyLeftAlone(project, snap) == nil {
 			paths = append(paths, snap.Path)
 		}
 	}
@@ -191,10 +207,26 @@ func (s *Store) SnapshotCurrent(id, command string) (*Manifest, error) {
 	return s.snapshot(project, paths, command, true)
 }
 
+// folder returns the folder of the backup with id. An id can come from the command
+// line or a manifest, and must not lead anywhere else.
+func (s *Store) folder(id string) (string, error) {
+	dir := filepath.Join(s.baseDir, id)
+	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, `/\:`) {
+		return "", fmt.Errorf("backup %q not found", id)
+	}
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return "", fmt.Errorf("backup %q not found", id)
+	}
+	return dir, nil
+}
+
 // Get loads a manifest by ID.
 func (s *Store) Get(id string) (*Manifest, error) {
-	path := filepath.Join(s.baseDir, id, "manifest.json")
-	data, err := os.ReadFile(path)
+	dir, err := s.folder(id)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, fmt.Errorf("backup %q not found", id)
@@ -205,6 +237,10 @@ func (s *Store) Get(id string) (*Manifest, error) {
 	var m Manifest
 	if err := json.Unmarshal(data, &m); err != nil {
 		return nil, fmt.Errorf("parse manifest: %w", err)
+	}
+	m.ID = id
+	for i := range m.AffectedFiles {
+		m.AffectedFiles[i].Part = false
 	}
 	return &m, nil
 }
@@ -238,10 +274,123 @@ func (s *Store) List() ([]Manifest, error) {
 	return manifests, nil
 }
 
-// Prune removes all but the most recent `keep` backups.
+// Of returns those of manifests that belong to project, in the same order.
+func Of(manifests []Manifest, project string) []Manifest {
+	var out []Manifest
+	for _, m := range manifests {
+		if dir := m.ProjectDir(); dir != "" && project != "" && fileutil.SameFile(dir, project) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// Since returns those of ofProject that were made after m, oldest first. ofProject has
+// the order of List.
+func Since(m Manifest, ofProject []Manifest) []Manifest {
+	var later []Manifest
+	for _, b := range slices.Backward(ofProject) {
+		if b.ID != m.ID && !b.Timestamp.Before(m.Timestamp) {
+			later = append(later, b)
+		}
+	}
+	return later
+}
+
+// AsOf returns m with every file that brings the project back to the moment of m: what
+// m has, and what only the later backups of the project have, each from the oldest one.
+// A run backs up a file before it changes it, so that is how the file was until then.
+// Only m itself can name files outside the project that are not Codex's.
+func (s *Store) AsOf(m Manifest, later []Manifest) Manifest {
+	project, runs := m.ProjectDir(), append([]Manifest{m}, later...)
+	var files []FileSnapshot
+	listed, oldest := map[string]bool{}, map[string]FileSnapshot{}
+	_, _, shared := sharedPaths(project)
+	for i, b := range runs {
+		runs[i].AffectedFiles = slices.Clone(b.AffectedFiles)
+		for j, snap := range b.AffectedFiles {
+			runs[i].AffectedFiles[j].Path = nameNow(snap.Path, b.ProjectDir(), project, shared)
+		}
+	}
+	for _, b := range runs {
+		for _, snap := range b.AffectedFiles {
+			if b.ID != m.ID {
+				if snap.ExistedBefore && !filepath.IsLocal(filepath.FromSlash(snap.BackupFile)) {
+					continue
+				}
+				snap.BackupFile = "../" + b.ID + "/" + snap.BackupFile
+				if _, in := within(project, snap.Path); !in && !slices.Contains(shared, snap.Path) {
+					continue
+				}
+			}
+			file := snap.file(project)
+			if first, ok := oldest[file]; ok {
+				snap.setContent(first)
+			} else {
+				oldest[file] = snap
+				if listed[snap.Path] && snap.Target != "" {
+					// The path is a link since, and SquadAI changed the file behind it.
+					if _, in := within(project, file); !in {
+						continue
+					}
+					behind := FileSnapshot{Path: file}
+					behind.setContent(snap)
+					snap = behind
+				}
+			}
+			if !listed[snap.Path] {
+				listed[snap.Path] = true
+				files = append(files, snap)
+			}
+		}
+	}
+	m.AffectedFiles = s.sharedFiles(project, files, runs)
+	return m
+}
+
+// nameNow returns the name that path, from a run in dir, has for project and in shared.
+// Two runs can call the project or the home folder by different names, such as a link.
+func nameNow(path, dir, project string, shared []string) string {
+	for _, p := range shared {
+		if filepath.Base(p) == filepath.Base(path) && fileutil.SameFile(filepath.Dir(p), filepath.Dir(path)) {
+			return p
+		}
+	}
+	if rel, in := within(dir, path); in {
+		return filepath.Join(project, rel)
+	}
+	return path
+}
+
+func within(dir, path string) (rel string, in bool) {
+	rel, err := filepath.Rel(dir, path)
+	return rel, err == nil && filepath.IsLocal(rel)
+}
+
+// Unreadable returns the ids of the backups made after m whose manifest cannot be read.
+// They can be of any project. A backup without a project does not look at later ones.
+func (s *Store) Unreadable(m Manifest) (ids []string) {
+	if m.ProjectDir() == "" {
+		return nil
+	}
+	entries, _ := os.ReadDir(s.baseDir)
+	for _, entry := range entries {
+		stamp, _, _ := strings.Cut(entry.Name(), "-")
+		made, err := time.Parse(idTime, stamp)
+		if err != nil || made.Before(m.Timestamp.Truncate(time.Second)) {
+			continue
+		}
+		if _, err := s.Get(entry.Name()); err != nil {
+			ids = append(ids, entry.Name())
+		}
+	}
+	return ids
+}
+
+// Prune removes all but the most recent `keep` backups of project.
 // Returns the number of deleted backups.
 // Returns an error if keep < 1.
-func (s *Store) Prune(keep int) (int, error) {
+func (s *Store) Prune(project string, keep int) (int, error) {
 	if keep < 1 {
 		return 0, fmt.Errorf("keep must be at least 1, got %d", keep)
 	}
@@ -249,6 +398,7 @@ func (s *Store) Prune(keep int) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	manifests = Of(manifests, project)
 	if len(manifests) <= keep {
 		return 0, nil
 	}
@@ -264,25 +414,21 @@ func (s *Store) Prune(keep int) (int, error) {
 
 // Delete removes a backup and all its files.
 func (s *Store) Delete(id string) error {
-	dir := filepath.Join(s.baseDir, id)
-	if _, err := os.Stat(dir); os.IsNotExist(err) {
-		return fmt.Errorf("backup %q not found", id)
+	dir, err := s.folder(id)
+	if err != nil {
+		return err
 	}
 	return os.RemoveAll(dir)
 }
 
 // restoreFiles is the shared implementation for Rollback and Restore.
-// It restores all files from the backup to their original locations. A file
+// It restores all files of manifest to their original locations. A file
 // that cannot be restored does not stop the others.
-func (s *Store) restoreFiles(id string) (*Manifest, error) {
-	manifest, err := s.Get(id)
-	if err != nil {
-		return nil, err
-	}
-	dir, project := filepath.Join(s.baseDir, id), manifest.project()
+func (s *Store) restoreFiles(manifest Manifest) error {
+	dir, project := filepath.Join(s.baseDir, manifest.ID), manifest.ProjectDir()
 	var files, links []FileSnapshot
 	for _, snap := range manifest.AffectedFiles {
-		if snap.Link == "" {
+		if snap.Link == "" || snap.Part {
 			files = append(files, snap)
 		} else {
 			links = append(links, snap)
@@ -303,7 +449,7 @@ func (s *Store) restoreFiles(id string) (*Manifest, error) {
 		links = slices.DeleteFunc(links, func(snap FileSnapshot) bool { return restoreLink(dir, project, snap) })
 	}
 	restore(links)
-	return manifest, errors.Join(failed...)
+	return errors.Join(failed...)
 }
 
 // whyLeftAlone returns why a restore must not touch the file of snap, or nil.
@@ -334,6 +480,9 @@ func whyLeftAlone(project string, snap FileSnapshot) error {
 }
 
 func restoreFile(backupDir, project string, snap FileSnapshot) error {
+	if snap.Part {
+		return restorePart(project, snap)
+	}
 	if err := whyLeftAlone(project, snap); err != nil {
 		return err
 	}

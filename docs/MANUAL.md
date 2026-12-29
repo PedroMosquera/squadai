@@ -79,7 +79,7 @@ squadai restore <backup-id> --dry-run
 squadai restore <backup-id>
 ```
 
-Backups are stored at `~/.squadai/backups/`. To keep the backup store tidy:
+Backups are stored at `~/.squadai/backups/`. To keep only the newest ones of the project you are in:
 
 ```sh
 squadai backup prune --keep=5

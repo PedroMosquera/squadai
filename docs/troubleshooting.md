@@ -176,15 +176,17 @@ mkdir -p ~/.squadai/backups
 
 **Restore overwrote content I wanted to keep**
 
-Restore always writes the backed-up content, regardless of what is currently in the file. If you had manual edits since the backup, they are overwritten. To avoid this, create a manual backup before making edits:
+Restore brings the files that SquadAI writes back to the moment of the backup, and your edits in these files since then go too. Before it changes anything it backs up the files as they are. The last line of its output says how to get them back:
 
 ```sh
-squadai backup create
+squadai restore <id from the last line>
 ```
+
+`squadai restore <backup-id> --dry-run` names every file first. See [Restore Behavior](recovery.md#restore-behavior) for what goes back and what stays.
 
 **Too many backups accumulating**
 
-Prune old backups, keeping only the most recent N:
+Prune the old backups of the project you are in, keeping only the most recent N:
 
 ```sh
 squadai backup prune --keep=10

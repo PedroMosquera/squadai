@@ -147,6 +147,7 @@ type Model struct {
 	history       *historyMsg // nil while it loads
 	historyEvents bool
 	restoring     backup.Manifest
+	restoreNotes  []string
 
 	removePlan  removePlan
 	removeErr   error

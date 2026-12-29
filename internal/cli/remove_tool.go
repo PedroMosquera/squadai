@@ -122,6 +122,7 @@ func removeTools(tools []string, homeDir, projectDir string, dryRun, jsonOut boo
 		if err != nil {
 			return fmt.Errorf("%w (to undo what is done already, run: squadai restore %s)", err, result.BackupID)
 		}
+		_ = store.NoteLeft(result.BackupID)
 		result.Deleted = append(result.Deleted, removeEmptyManagedDirs(projectDir, slices.Clone(result.Deleted))...)
 	}
 

@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/PedroMosquera/squadai/internal/codexconfig"
+	"github.com/PedroMosquera/squadai/internal/fileutil"
 )
 
 // Manifest records a backup snapshot for rollback/restore.
@@ -36,11 +39,47 @@ type FileSnapshot struct {
 	Target string `json:"target,omitempty"`
 	// Link is what Path said when it was a link. Versions up to 0.11.1 ignore it.
 	Link string `json:"link,omitempty"`
+	// Left says what the run left at Path, for a file that all projects share: a
+	// checksum or noFile. It is empty when that is unknown.
+	Left string `json:"left,omitempty"`
+
+	// Part says that a restore changes only what the project has in the file. AsOf
+	// decides that, and no manifest does.
+	Part bool `json:"part,omitempty"`
+	// Whole says why the file goes back as a whole although others changed it.
+	Whole string `json:"-"`
+	// Plan is what happens to Codex's config when it has Part.
+	Plan  *codexconfig.Plan `json:"-"`
+	mayGo bool
 }
 
-// project returns the project whose files are in the backup. Older versions did
-// not name it, but most of their backups hold its settings or its record.
-func (m *Manifest) project() string {
+// file returns where the content of snap was, links followed.
+func (snap FileSnapshot) file(project string) string {
+	path := snap.Target
+	if path == "" {
+		folder := snap.Folder
+		if folder == "" {
+			folder = filepath.Dir(snap.Path)
+			if now, err := fileutil.Follow(project, folder); err == nil {
+				folder = now
+			}
+		}
+		path = filepath.Join(folder, filepath.Base(snap.Path))
+	}
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(project, path)
+	}
+	return path
+}
+
+func (snap *FileSnapshot) setContent(of FileSnapshot) {
+	snap.ExistedBefore, snap.ChecksumBefore, snap.BackupFile, snap.Mode = of.ExistedBefore, of.ChecksumBefore, of.BackupFile, of.Mode
+}
+
+// ProjectDir returns the project whose files are in the backup, or "" when nobody can
+// tell. Older versions did not name it, but most of their backups hold its settings or
+// its record.
+func (m *Manifest) ProjectDir() string {
 	if m.Project != "" {
 		return m.Project
 	}
@@ -54,6 +93,8 @@ func (m *Manifest) project() string {
 	return ""
 }
 
+const idTime = "20060102T150405Z"
+
 // GenerateID creates a unique backup ID based on timestamp + random suffix.
 // Returns an error when crypto/rand fails; callers propagate rather than
 // panic so the pipeline can surface a clean failure.
@@ -63,7 +104,7 @@ func GenerateID() (string, error) {
 	if _, err := rand.Read(b); err != nil {
 		return "", fmt.Errorf("crypto/rand: %w", err)
 	}
-	return fmt.Sprintf("%s-%s", now.Format("20060102T150405Z"), hex.EncodeToString(b)), nil
+	return fmt.Sprintf("%s-%s", now.Format(idTime), hex.EncodeToString(b)), nil
 }
 
 // Checksum computes SHA-256 hex digest of the given data.

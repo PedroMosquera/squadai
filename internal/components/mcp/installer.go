@@ -143,7 +143,7 @@ func (i *Installer) leave(path, note string) {
 }
 
 func wentNote(name, path string, settings []string) string {
-	return fmt.Sprintf("The setup does not use the %s server now, so it goes from %s, together with: %s. The backup that apply makes has them.", name, path, strings.Join(settings, ", "))
+	return fmt.Sprintf("The setup does not use the %s server now, so it goes from %s, together with: %s. The backup that is made first has them.", name, path, strings.Join(settings, ", "))
 }
 
 func staysNote(name, path string, _ []string) string {

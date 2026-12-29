@@ -117,7 +117,7 @@ func TestServerFields_NamesWhatGoesWithTheLastServer(t *testing.T) {
 					t.Errorf("%s still has the key", file)
 				}
 			}
-			if out := runApplyOutput(t); strings.Contains(out, "backup that apply makes") {
+			if out := runApplyOutput(t); strings.Contains(out, " goes from ") {
 				t.Errorf("a later apply names it again:\n%s", out)
 			}
 		})

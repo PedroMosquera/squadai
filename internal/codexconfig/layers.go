@@ -127,20 +127,25 @@ func Check(path, project string) (found bool, err error) {
 	if err != nil {
 		return !os.IsNotExist(err), err
 	}
-	doc, err := read(string(data))
+	return true, CheckText(string(data), path, project)
+}
+
+// CheckText does the same for text, as the content of the config at path.
+func CheckText(text, path, project string) error {
+	doc, err := read(text)
 	if err != nil {
-		return true, err
+		return err
 	}
-	layers := layersIn(projectsIn(string(data), []string{realDir(project)}), path)
+	layers := layersIn(projectsIn(text, []string{realDir(project)}), path)
 	servers, _ := doc[RootKey].(map[string]any)
 	for _, name := range slices.Sorted(maps.Keys(servers)) {
 		server, _ := servers[name].(map[string]any)
 		if err := Problem(server); err != nil {
-			return true, fmt.Errorf("the %s server: %w", name, err)
+			return fmt.Errorf("the %s server: %w", name, err)
 		}
 		if file := refusedIn(layers, name, server); file != "" {
-			return true, errors.New(Clash(name, file))
+			return errors.New(Clash(name, file))
 		}
 	}
-	return true, nil
+	return nil
 }

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,33 +14,34 @@ import (
 )
 
 type historyMsg struct {
+	store      *backup.Store
 	backups    []backup.Manifest
 	backupsErr error
 	events     []governance.Event
 	eventsErr  error
 }
 
-// projectBackups lists the backups that hold files of a project, newest first.
-// All projects share one backup folder.
-func projectBackups(homeDir, projectDir string) ([]backup.Manifest, error) {
+// projectBackups lists the backups of a project, newest first, and those that name no
+// project but hold files of this one. All projects share one backup folder.
+func projectBackups(homeDir, projectDir string) (*backup.Store, []backup.Manifest, error) {
 	dir := "~/.squadai/backups"
 	if cfg, err := cli.LoadAndMerge(homeDir, projectDir); err == nil && cfg.Paths.BackupDir != "" {
 		dir = cfg.Paths.BackupDir
 	}
-	all, err := backup.NewStore(backup.ResolveBackupDir(dir, homeDir)).List()
+	store := backup.NewStore(backup.ResolveBackupDir(dir, homeDir))
+	all, err := store.List()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var out []backup.Manifest
-	for _, b := range all {
-		for _, f := range b.AffectedFiles {
-			if _, ok := within(f.Path, projectDir); ok {
-				out = append(out, b)
-				break
-			}
+	return store, slices.DeleteFunc(all, func(b backup.Manifest) bool {
+		if b.ProjectDir() != "" {
+			return len(backup.Of([]backup.Manifest{b}, projectDir)) == 0
 		}
-	}
-	return out, nil
+		return !slices.ContainsFunc(b.AffectedFiles, func(f backup.FileSnapshot) bool {
+			_, ok := within(f.Path, projectDir)
+			return ok
+		})
+	}), nil
 }
 
 func (m Model) startHistory() (Model, tea.Cmd) {
@@ -54,7 +56,7 @@ func (m Model) loadHistory() tea.Cmd {
 	return func() tea.Msg {
 		var h historyMsg
 		dir := workingDir()
-		h.backups, h.backupsErr = projectBackups(homeDir, dir)
+		h.store, h.backups, h.backupsErr = projectBackups(homeDir, dir)
 		h.events, h.eventsErr = governance.OpenAuditLog(dir).Read(0, "")
 		return h
 	}
@@ -77,7 +79,9 @@ func (m Model) handleHistoryKey(key string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if key == "enter" && m.listCursor < len(m.history.backups) {
-		m.restoring = m.history.backups[m.listCursor]
+		b, h := m.history.backups[m.listCursor], m.history
+		m.restoring = h.store.AsOf(b, backup.Since(b, backup.Of(h.backups, b.ProjectDir())))
+		m.restoreNotes = cli.RestoreNotes(h.store, m.restoring)
 		m.scroll = 0
 		m.screen = screenRestoreConfirm
 	}
@@ -111,11 +115,7 @@ func (m Model) historyPage() page {
 		now := time.Now()
 		var options []option
 		for _, b := range m.history.backups {
-			back, gone, _ := restoreEffect(b, workingDir(), m.homeDir)
-			desc := "before " + visible(b.Command) + ". Restoring writes " + count(len(back), "file", "files")
-			if len(gone) > 0 {
-				desc += " and deletes " + count(len(gone), "file", "files")
-			}
+			desc := "before " + visible(b.Command)
 			if b.Status == "restored" {
 				desc += ". Restored once already"
 			}
@@ -161,20 +161,27 @@ func (m Model) eventLines(width int) []string {
 }
 
 // restoreEffect splits a backup into the files a restore writes back and the
-// ones it deletes, and reports how many of them are outside the project.
-func restoreEffect(b backup.Manifest, projectDir, homeDir string) (back, gone []string, outside int) {
+// ones it deletes, with those of which it changes only the part of this project, and
+// reports how many of them are outside the project. A file that has to stay is in none.
+func restoreEffect(b backup.Manifest, projectDir, homeDir string) (back, gone, part []string, outside int) {
 	for _, f := range b.AffectedFiles {
+		if f.Plan != nil && f.Plan.Problem != nil {
+			continue
+		}
 		if _, ok := within(f.Path, projectDir); !ok {
 			outside++
 		}
 		shown := visible(showPath(f.Path, projectDir, homeDir))
-		if f.ExistedBefore {
+		switch {
+		case f.Part:
+			part = append(part, shown)
+		case f.ExistedBefore:
 			back = append(back, shown)
-		} else {
+		default:
 			gone = append(gone, shown)
 		}
 	}
-	return back, gone, outside
+	return back, gone, part, outside
 }
 
 func (m Model) handleRestoreKey(key string) (tea.Model, tea.Cmd) {
@@ -194,7 +201,7 @@ func (m Model) handleRestoreKey(key string) (tea.Model, tea.Cmd) {
 func (m Model) restorePage() page {
 	width := m.canvas().inner()
 	b := m.restoring
-	back, gone, outside := restoreEffect(b, workingDir(), m.homeDir)
+	back, gone, part, outside := restoreEffect(b, workingDir(), m.homeDir)
 	p := page{title: "Restore a backup", side: projectName(), scrolls: true}
 	p.add(facts(width,
 		[2]string{"Made", b.Timestamp.Local().Format("2 Jan 2006 15:04") + ", before " + visible(b.Command)},
@@ -204,6 +211,16 @@ func (m Model) restorePage() page {
 	p.add(styled(warnStyle, wrap("! This replaces the current files. A backup of them is made first.", width))...)
 	if outside > 0 {
 		p.add(styled(warnStyle, wrap("! "+count(outside, "file is", "files are")+" outside this project.", width))...)
+	}
+	for _, f := range b.AffectedFiles {
+		if f.Plan != nil && f.Plan.Problem != nil {
+			p.add(styled(warnStyle, wrap("! "+visible(showPath(f.Path, workingDir(), m.homeDir))+" stays as it is: "+visible(f.Plan.Problem.Error()), width))...)
+		} else if f.Whole != "" {
+			p.add(styled(warnStyle, wrap("! All of "+visible(showPath(f.Path, workingDir(), m.homeDir))+" goes back, also what other projects have there, because "+visible(f.Whole)+".", width))...)
+		}
+	}
+	for _, note := range m.restoreNotes {
+		p.add(styled(warnStyle, wrap("! "+visible(note), width))...)
 	}
 	section := func(title string, paths []string, mark string) {
 		if len(paths) == 0 {
@@ -215,6 +232,7 @@ func (m Model) restorePage() page {
 		}
 	}
 	section("Written back: "+count(len(back), "file", "files"), back, successStyle.Render("+"))
+	section("Only the part of this project goes back: "+count(len(part), "file", "files"), part, successStyle.Render("+"))
 	section("Deleted, because the backup was made before they existed: "+count(len(gone), "file", "files"), gone, errorStyle.Render("-"))
 	p.keys = []keyHint{{"y", "restore"}, {"↑↓", "scroll"}, {"esc", "back"}}
 	return p
