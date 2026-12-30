@@ -1031,6 +1031,18 @@ func TestVerify_AC_12_StillWarnsWhenADenyInTheProjectDoesNotHelp(t *testing.T) {
 	}
 }
 
+func TestVerify_AC_12_WarnsAboutAFileThatItCannotWrite(t *testing.T) {
+	for name, content := range map[string]string{
+		"comment":        "{\n// own\n\"permission\": {\"bash\": {\"git rebase*\": \"ask\"}}}",
+		"trailing comma": `{"permission": {"bash": {"git rebase*": "ask"}},}`,
+	} {
+		home, project := layers(t, true, map[string]string{globalFile: `{"permission": {"bash": "deny"}}`, projectFile: content})
+		if said := weakenWarning(t, New(), home, project); !strings.Contains(said, "of what your files deny") {
+			t.Errorf("%s: verify says %q", name, said)
+		}
+	}
+}
+
 func weakenWarning(t *testing.T, i *Installer, home, project string) (said string) {
 	t.Helper()
 	results, err := i.Verify(opencode.New(), home, project)

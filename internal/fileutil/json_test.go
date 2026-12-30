@@ -1,6 +1,7 @@
 package fileutil
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -81,6 +82,7 @@ func TestDecodeJSONObject_SaysWhereAndWhyAFileCannotBeRewritten(t *testing.T) {
 		"key twice":               {"{\n  \"b\": {\"a\": 1},\n  \"a\": 1,\n  \"b\":\n 2}", 4, `"b" twice`, map[string]any{"a": 1.0, "b": 2.0}},
 		"another encoding":        {"{\n  \"a\": \"Jos\xe9\"\n}", 2, "not in UTF-8", map[string]any{"a": "Jos\uFFFD"}},
 		"half a character":        {"{\"a\":\n\"\\ud83d\"}", 2, "not in UTF-8", map[string]any{"a": "\uFFFD"}},
+		"key twice after 1e400":   {"{\"n\": 1e400,\n\"b\": 1, \"b\": 2}", 2, `"b" twice`, map[string]any{"n": json.Number("1e400"), "b": 2.0}},
 		"key twice in a list":     {"{\"a\": [{\"b\": 1}, {\"b\": [],\n\"\\u0062\": 2}]}", 2, `"b" twice`, map[string]any{"a": []any{map[string]any{"b": 1.0}, map[string]any{"b": 2.0}}}},
 		"no comma":                {"{\n  \"a\": 1\n  \"b\": 2\n}", 3, "not valid JSON", nil},
 		"comment and no comma":    {"{ // why\n  \"a\": 1\n  \"b\": 2\n}", 3, "not valid JSON", nil},

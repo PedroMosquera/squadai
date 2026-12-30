@@ -228,7 +228,7 @@ Dry run: 2 action(s) would be executed.
 
 On failure, the output includes the backup ID and instructions for manual restore.
 
-When SquadAI's rules in `opencode.json` would weaken a stricter rule in another OpenCode file, `apply` asks in its review. Without a yes it leaves them out, writes the rest and exits 6 (`E-601`). See [Troubleshooting](troubleshooting.md).
+When SquadAI's rules in `opencode.json` would weaken a stricter rule in another OpenCode file, `apply` asks in its review. Without a yes it leaves them out, writes the rest and exits 6 (`E-601`), with `"success": false` in `--json`. See [Troubleshooting](troubleshooting.md).
 
 Ctrl-C (or `SIGTERM`) stops `apply` after the step it is in and puts every file back, as after a failed step, and removes the folders it made. It then exits 2 (`E-304`). A second Ctrl-C ends the program at once and can leave files half updated.
 

@@ -86,6 +86,7 @@ func DecodeJSONObject(data []byte) (map[string]any, error) {
 func lossy(data []byte) *JSONProblem {
 	const unknown = "\uFFFD" // what the decoder makes of such a character
 	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber() // a number can be too large for the decoder
 	var objects []map[string]bool // nil for a list
 	isKey := false
 	for {

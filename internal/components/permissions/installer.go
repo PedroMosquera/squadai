@@ -1,13 +1,16 @@
 package permissions
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -590,7 +593,8 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 
 	existing, err := readSettings(projectDir, targetPath, adapter.ID())
 	if managed.Unwritable(err) {
-		return SetByUser(projectDir, targetPath, adapter.ID()), nil
+		left, err := i.VerifyLeft(adapter, homeDir, projectDir)
+		return append(SetByUser(projectDir, targetPath, adapter.ID()), left...), err
 	}
 	if err != nil || existing == nil {
 		return []domain.VerifyResult{
@@ -637,7 +641,7 @@ func (i *Installer) VerifyLeft(adapter domain.Adapter, homeDir, projectDir strin
 	i.homeDir, i.projectDir = homeDir, projectDir
 	path := settingsPath(adapter, projectDir)
 	doc, err := readSettings(projectDir, path, adapter.ID())
-	if err != nil || doc == nil {
+	if err != nil && !managed.Unwritable(err) || doc == nil {
 		return nil, nil // a file that cannot be read has no rules to compare
 	}
 	return i.weakenedByOurs(path, doc)
@@ -1628,16 +1632,30 @@ func inOrder(permission any, order *fileutil.KeyOrder) []rule {
 	order = order.Clone()
 	var rules []rule
 	sections := openCodeSection(permission, order)
-	for _, name := range order.Keys() {
+	for _, name := range asEntries(order) {
 		globs := order.Child(name)
 		section := openCodeSection(sections[name], globs)
-		for _, glob := range globs.Keys() {
+		for _, glob := range asEntries(globs) {
 			if effect, isRule := section[glob].(string); isRule {
 				rules = append(rules, rule{name, glob, effect})
 			}
 		}
 	}
 	return rules
+}
+
+// asEntries returns the keys of order as a JavaScript program lists them: whole numbers first and
+// by size, and without "__proto__".
+func asEntries(order *fileutil.KeyOrder) []string {
+	place := func(key string) uint64 {
+		if n, err := strconv.ParseUint(key, 10, 32); err == nil && strconv.FormatUint(n, 10) == key {
+			return n
+		}
+		return math.MaxUint32 // the first number that is a name like any other
+	}
+	keys := slices.DeleteFunc(order.Keys(), func(key string) bool { return key == "__proto__" })
+	slices.SortStableFunc(keys, func(a, b string) int { return cmp.Compare(place(a), place(b)) })
+	return keys
 }
 
 // overlaps reports whether some string matches both globs.

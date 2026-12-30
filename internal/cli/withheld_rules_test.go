@@ -229,6 +229,36 @@ func TestApply_AC_12_ANumberThatIsTooLargeHidesNoRules(t *testing.T) {
 	}
 }
 
+func TestApply_AC_12_SeesThatOpenCodeReadsWholeNumbersFirst(t *testing.T) {
+	for _, tc := range []struct {
+		global string
+		files  map[string]string
+		want   int
+	}{
+		{`{}`, map[string]string{"opencode.jsonc": `{"permission": {"*": {"123": "allow"}, "read": {"*": "deny", "123": "allow"}}}`}, exitcode.Precondition},
+		{`{}`, map[string]string{"opencode.jsonc": `{"permission": {"*": {"x": "allow"}, "read": {"*": "deny", "x": "allow"}}}`}, 0},
+		{`{"permission": {"read": {"*": "deny", "123": "allow"}}}`, map[string]string{"opencode.json": `{"permission": {"read": "ask"}}`}, 0},
+		{`{"permission": {"read": {"*": "deny", "x": "allow"}}}`, map[string]string{"opencode.json": `{"permission": {"read": "ask"}}`}, exitcode.Precondition},
+	} {
+		project := denyInOpenCode(t, tc.global)
+		for name, content := range tc.files {
+			if err := os.WriteFile(filepath.Join(project, name), []byte(content), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got := 0
+		var known *exitcode.AppError
+		if err := RunApply([]string{"--no-review"}, &bytes.Buffer{}); errors.As(err, &known) {
+			got = known.Code
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if got != tc.want {
+			t.Errorf("%s then %s: apply exits with %d, want %d", tc.global, tc.files, got, tc.want)
+		}
+	}
+}
+
 func TestVerifyCI_AC_12_DoesNotFollowALinkOutOfTheRepository(t *testing.T) {
 	project := denyInOpenCode(t, `{"permission": {"*": "allow", "bash": {"sudo rm canary": "deny"}}}`)
 	home, err := os.UserHomeDir()

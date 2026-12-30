@@ -37,6 +37,10 @@ func TestRulesOf_AC_12_ReadsTheFilesAsOpenCodeDoes(t *testing.T) {
 		"rules above word":         {`{"permission": "ask"}`, `{"permission": "deny"}`, "* * deny", "* * ask; * * deny"},
 		"misspelt answers":         {`{"permission": {"bash": {"x*": "deny", "*": "alow"}}}`, `{"permission": {"bash": {"y*": "", "z*": "ask"}}}`, "bash x* deny; bash z* ask", "shell x* deny; shell z* ask"},
 		"same file: switch, rules": {`{}`, `{"tools": {"bash": false}, "permission": {"bash": {"z*": "ask"}}}`, "bash z* ask", "shell * deny; shell z* ask"},
+		"__proto__ is no rule":     {`{"permission": {"bash": {"__proto__": "deny", "b": "ask"}, "__proto__": {"b": "deny"}}}`, `{}`, "bash b ask", "shell b ask"},
+		"whole numbers come first": {`{"permission": {"bash": {"b": "ask", "7": "deny"}}}`, `{"permission": {"bash": {"001": "ask", "4294967295": "ask", "-1": "ask", "4294967294": "ask", "0": "allow"}}}`,
+			"bash 0 allow; bash 7 deny; bash 4294967294 ask; bash b ask; bash 001 ask; bash 4294967295 ask; bash -1 ask",
+			"shell 7 deny; shell b ask; shell 0 allow; shell 4294967294 ask; shell 001 ask; shell 4294967295 ask; shell -1 ask"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			files := []openCodeFile{openCodeFileOf(t, tc.global), openCodeFileOf(t, tc.project)}
