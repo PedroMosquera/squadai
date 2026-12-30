@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	pathpkg "path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -211,6 +212,9 @@ func (v openCodeVersion) paths(homeDir, projectDir string, real func(path string
 	if root != "" && machine && hasOpenCodeFileAbove(root) {
 		root = repositoryOf(root, real)
 	}
+	if root == "" && !machine {
+		root = dir
+	}
 	for ; dir != filepath.Dir(dir) && dir != root; folders = append(folders, dir) {
 		dir = filepath.Dir(dir)
 	}
@@ -226,6 +230,12 @@ func (v openCodeVersion) paths(homeDir, projectDir string, real func(path string
 		if dir = filepath.Join(dir, ".opencode"); !global[real(dir)] {
 			add(dir)
 		}
+	}
+	if !machine { // a link can lead out of the repository
+		paths = append(paths[:first], slices.DeleteFunc(slices.Clone(paths[first:]), func(path string) bool {
+			below, err := filepath.Rel(root, real(path))
+			return err != nil || !filepath.IsLocal(below)
+		})...)
 	}
 	if v == 1 && !slices.ContainsFunc(folders, func(dir string) bool { return real(dir) == real(homeDir) }) {
 		add(filepath.Join(homeDir, ".opencode"))
@@ -318,6 +328,31 @@ func (v openCodeVersion) rulesOf(files []openCodeFile) (rules []rule) {
 		rules = append(rules, listed(file.doc["permissions"])...)
 	}
 	return valid(rules)
+}
+
+// inHome returns the pattern that v compares for r, with the folder home for a "~" or "$HOME" at
+// its start. Version 2 does that only for tools that take a path, and tidies the path up.
+func (v openCodeVersion) inHome(home string, r rule) string {
+	below, found := strings.CutPrefix(r.glob, "$HOME")
+	if !found {
+		below, found = strings.CutPrefix(r.glob, "~")
+		found = found && (below == "" || below[0] == '/')
+	}
+	if v == 2 {
+		found = found && (below == "" || below[0] == '/' || below[0] == '\\') &&
+			slices.Contains([]string{"external_directory", "read", "edit"}, v.section(r.section))
+	}
+	if !found {
+		return r.glob
+	}
+	if v == 1 || below == "" {
+		return home + below
+	}
+	joined := pathpkg.Join(filepath.ToSlash(home), below[1:])
+	if strings.HasSuffix(below[1:], "/") {
+		joined += "/"
+	}
+	return joined
 }
 
 func valid(rules []rule) []rule {

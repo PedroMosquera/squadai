@@ -52,3 +52,51 @@ func TestRulesOf_AC_12_ReadsTheFilesAsOpenCodeDoes(t *testing.T) {
 		})
 	}
 }
+
+func TestInHome_C_1_PutsTheHomeFolderWhereOpenCodeDoes(t *testing.T) {
+	const home = "/home/me"
+	for glob, want := range map[string]struct{ first, second string }{
+		"~":         {"/home/me", "/home/me"},
+		"~/":        {"/home/me/", "/home/me"},
+		"~/a/*":     {"/home/me/a/*", "/home/me/a/*"},
+		"~/a/":      {"/home/me/a/", "/home/me/a/"},
+		"~//a":      {"/home/me//a", "/home/me/a"},
+		"~/../a":    {"/home/me/../a", "/home/a"},
+		"$HOME":     {"/home/me", "/home/me"},
+		"$HOME/a":   {"/home/me/a", "/home/me/a"},
+		"$HOME\\a":  {"/home/me\\a", "/home/me/a"},
+		"$HOMEa":    {"/home/mea", "$HOMEa"},
+		"~a":        {"~a", "~a"},
+		"~\\a":      {"~\\a", "~\\a"},
+		" ~/a":      {" ~/a", " ~/a"},
+		"rm -rf ~*": {"rm -rf ~*", "rm -rf ~*"},
+	} {
+		for _, section := range []string{"read", "edit", "write", "external_directory"} {
+			for v, want := range map[openCodeVersion]string{1: want.first, 2: want.second} {
+				if got := v.inHome(home, rule{section, glob, "deny"}); got != want {
+					t.Errorf("version %d compares %s %q as %q, want %q", v, section, glob, got, want)
+				}
+			}
+		}
+		for _, section := range []string{"bash", "shell", "*", "re*", "glob"} {
+			for v, want := range map[openCodeVersion]string{1: want.first, 2: glob} {
+				if got := v.inHome(home, rule{section, glob, "deny"}); got != want {
+					t.Errorf("version %d compares %s %q as %q, want %q", v, section, glob, got, want)
+				}
+			}
+		}
+	}
+}
+
+func TestRuleBehind_C_1_NamesTheRuleThatMatchesAsItIsWritten(t *testing.T) {
+	c := comparison{Installer: &Installer{homeDir: "/home/me"}, target: "/p/opencode.json"}
+	file := openCodeFileOf(t, `{"permission": {"read": {"?/a/*": "deny", "~/a/*": "deny"}}}`)
+	file.path = "/home/me/opencode.json"
+	for request, want := range map[string]string{"/home/me/a/x": "~/a/*", "~/a/x": "?/a/*"} {
+		for _, v := range []openCodeVersion{1, 2} {
+			if by, path := c.ruleBehind(v, []openCodeFile{file}, looser{tool: "read", request: request, was: "deny"}); by.glob != want || path != file.path {
+				t.Errorf("version %d names %q in %s for %s, want %q", v, by.glob, path, request, want)
+			}
+		}
+	}
+}

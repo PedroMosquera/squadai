@@ -1055,7 +1055,7 @@ func answersNow(home, project string, own *openCodeFile) answers {
 		if v == 1 && slices.ContainsFunc(files, func(f openCodeFile) bool { return f.doc["permissions"] != nil }) {
 			continue // it does not start with such a file
 		}
-		now[v] = v.answering(files)
+		now[v] = (&comparison{Installer: &Installer{homeDir: home}}).answering(v, files)
 	}
 	return now
 }

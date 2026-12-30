@@ -528,7 +528,9 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	}
 
 	if jsonOut {
-		data, err := json.MarshalIndent(report, "", "  ")
+		printed := *report
+		printed.Success = report.Success && withheldError(actions) == nil
+		data, err := json.MarshalIndent(printed, "", "  ")
 		if err != nil {
 			return fmt.Errorf("marshal apply report: %w", err)
 		}

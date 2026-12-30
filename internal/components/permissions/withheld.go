@@ -124,7 +124,7 @@ func (i *Installer) uncovers(action domain.PlannedAction, doc map[string]any, or
 // weakensToo compares next with file, and names what is weaker because of SquadAI's rules in next.
 func (c *comparison) weakensToo(file, next openCodeFile) weakened {
 	c.also = func(v openCodeVersion) change {
-		return change{before: v.answering(c.read(v, file)), after: v.answering(c.read(v, next))}
+		return change{before: c.answering(v, c.read(v, file)), after: c.answering(v, c.read(v, next))}
 	}
 	return c.weakens(next.less(c.oursIn(next)), next)
 }
@@ -132,7 +132,7 @@ func (c *comparison) weakensToo(file, next openCodeFile) weakened {
 // loosensAlone reports whether next lets through what file does not, each without any other file.
 func (c *comparison) loosensAlone(file, next openCodeFile) bool {
 	return slices.ContainsFunc([]openCodeVersion{1, 2}, func(v openCodeVersion) bool {
-		found, proven := loosened(v, &c.left, change{before: v.answering([]openCodeFile{file}), after: v.answering([]openCodeFile{next})})
+		found, proven := loosened(v, &c.left, change{before: c.answering(v, []openCodeFile{file}), after: c.answering(v, []openCodeFile{next})})
 		return len(found) > 0 || !proven
 	})
 }
@@ -187,14 +187,14 @@ func (c *comparison) weakens(before, after openCodeFile) (weaker weakened) {
 			weaker = weaker.with(loss{rule: c.short(files[n].path) + " may deny (the file " + files[n].bad + ")", unclear: true}, answer{version: v})
 			continue
 		}
-		changes := []change{{before: v.answering(files), after: v.answering(c.read(v, after))}}
+		changes := []change{{before: c.answering(v, files), after: c.answering(v, c.read(v, after))}}
 		if c.also != nil {
 			changes = append(changes, c.also(v))
 		}
 		found, proven := loosened(v, &c.left, changes...)
 		for _, f := range found {
 			rule := "it " + verb(f.was, 1) + " by itself"
-			if by, path := v.ruleBehind(files, f, c.target); path != "" {
+			if by, path := c.ruleBehind(v, files, f); path != "" {
 				rule = fmt.Sprintf("your files %s, such as %s %s in %s", verb(f.was, 2), strings.Trim(jsonNote(by.section), `"`), jsonNote(by.glob), c.short(path))
 			}
 			weaker = weaker.with(loss{rule: rule}, answer{v, f.is})
@@ -237,11 +237,11 @@ func (i *Installer) short(path string) string {
 
 // ruleBehind returns the rule in files that gives the answer found.was, and its file: that of
 // the project only when no other has one.
-func (v openCodeVersion) ruleBehind(files []openCodeFile, found looser, project string) (by rule, path string) {
+func (c *comparison) ruleBehind(v openCodeVersion, files []openCodeFile, found looser) (by rule, path string) {
 	for _, file := range slices.Backward(files) {
 		for _, r := range slices.Backward(v.rulesFor(found.tool, v.rulesOf([]openCodeFile{file}))) {
-			if r.effect == found.was && Covers(slashes(r.glob), found.request) {
-				if by, path = r, file.path; path != project {
+			if r.effect == found.was && Covers(slashes(v.inHome(c.homeDir, r)), found.request) {
+				if by, path = r, file.path; path != c.target {
 					return by, path
 				}
 				break
@@ -251,9 +251,13 @@ func (v openCodeVersion) ruleBehind(files []openCodeFile, found looser, project 
 	return by, path
 }
 
-// answering returns all rules of OpenCode when it reads files, its own first.
-func (v openCodeVersion) answering(files []openCodeFile) []rule {
-	return append(v.ownRules(), v.rulesOf(files)...)
+// answering returns all rules of OpenCode when it reads files, its own first, as it compares them.
+func (c *comparison) answering(v openCodeVersion, files []openCodeFile) []rule {
+	rules := v.rulesOf(files)
+	for i, r := range rules {
+		rules[i].glob = v.inHome(c.homeDir, r)
+	}
+	return append(v.ownRules(), rules...)
 }
 
 const toAccept = "To accept SquadAI's rules, run 'squadai apply' in a terminal and choose them in the review. "
@@ -331,7 +335,7 @@ func (i *Installer) weakenedByOurs(target string, doc map[string]any) ([]domain.
 	}
 	c, none := comparison{Installer: i, target: target, left: maxWork}, openCodeFile{order: &fileutil.KeyOrder{}}
 	c.also = func(v openCodeVersion) change {
-		return change{before: v.answering(c.read(v, none)), after: v.answering(c.read(v, file))}
+		return change{before: c.answering(v, c.read(v, none)), after: c.answering(v, c.read(v, file))}
 	}
 	weaker := c.weakens(file.less(ours), file)
 	if !slices.ContainsFunc(weaker, func(l loss) bool { return l.unclear || l.answers[0].effect != "" }) {

@@ -21,7 +21,9 @@ type KeyOrder struct {
 func ReadKeyOrder(data []byte) *KeyOrder {
 	rest, marked := bytes.CutPrefix(data, []byte(byteOrderMark))
 	rest, _ = blankNonJSON(rest)
-	o, err := readKeyOrder(json.NewDecoder(bytes.NewReader(rest)))
+	dec := json.NewDecoder(bytes.NewReader(rest))
+	dec.UseNumber() // a number can be too large for the decoder
+	o, err := readKeyOrder(dec)
 	if err != nil {
 		o = &KeyOrder{}
 	}

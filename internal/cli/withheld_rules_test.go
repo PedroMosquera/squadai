@@ -148,6 +148,121 @@ func TestVerifyAndDiff_AC_12_SayHowToGoOnAfterAStop(t *testing.T) {
 	}
 }
 
+func TestApply_AC_12_TheJSONReportIsNoSuccessWhenTheRulesWait(t *testing.T) {
+	for rules, want := range map[string]bool{`{"permission": {"bash": "deny"}}`: false, `{}`: true} {
+		denyInOpenCode(t, rules)
+		var out bytes.Buffer
+		err := RunApply([]string{"--json"}, &out)
+		var report domain.ApplyReport
+		if bad := json.Unmarshal(out.Bytes(), &report); bad != nil {
+			t.Fatalf("the report is no JSON: %v\n%s", bad, out.String())
+		}
+		if report.Success != want || (err == nil) != want {
+			t.Errorf("next to %s the report says success %v and apply returns %v, want both to say %v", rules, report.Success, err, want)
+		}
+		if report.BackupID == "" || len(report.Steps) == 0 {
+			t.Errorf("next to %s the report lacks the backup or the steps:\n%s", rules, out.String())
+		}
+	}
+}
+
+func TestVerifyCI_AC_12_DoesNotReadFoldersAboveAProjectWithoutGit(t *testing.T) {
+	project := denyInOpenCode(t, `{}`)
+	if err := RunApply([]string{"--no-review"}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(project, "opencode.json")); err != nil {
+		t.Fatal(err)
+	}
+	check := func() string {
+		var out bytes.Buffer
+		if err := RunVerify([]string{"--ci"}, &out); err == nil {
+			t.Errorf("verify --ci returned no error without the file:\n%s", out.String())
+		}
+		return out.String()
+	}
+	alone := check()
+	above := filepath.Join(filepath.Dir(project), "opencode.json")
+	if err := os.WriteFile(above, []byte(`{"permission": {"bash": "deny"}}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got := check(); got != alone {
+		t.Errorf("a file above the project changes what verify --ci says from\n%s\nto\n%s", alone, got)
+	}
+	if err := os.Remove(above); err != nil {
+		t.Fatal(err)
+	}
+	own := `{"permission": {"read": {"docs/**": "allow", "**/.env*": "deny"}}}`
+	if err := os.WriteFile(filepath.Join(project, "opencode.jsonc"), []byte(own), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if got := check(); !strings.Contains(got, "opencode.jsonc") {
+		t.Errorf("verify --ci does not name the file of the project with the stricter rule:\n%s", got)
+	}
+}
+
+func TestApply_AC_12_SeesWhatTheHomeFolderInARuleMeans(t *testing.T) {
+	for _, start := range []string{"~/", "$HOME/"} {
+		project := denyInOpenCode(t, `{}`)
+		home, err := os.UserHomeDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		rules := fmt.Sprintf(`{"permission": {"read": {%q: "allow", "**/.env*": "deny", %q: "deny"}}}`, start+"app/.env", "?"+start[1:]+"app/.env")
+		if err := os.WriteFile(filepath.Join(project, "opencode.jsonc"), []byte(rules), 0644); err != nil {
+			t.Fatal(err)
+		}
+		var known *exitcode.AppError
+		if err := RunApply([]string{"--no-review"}, &bytes.Buffer{}); !errors.As(err, &known) || known.Code != exitcode.Precondition {
+			t.Errorf("next to %s apply returned %v, want a stop: %s/app/.env was denied", rules, err, home)
+		} else if want := `read "**/.env*"`; !strings.Contains(known.Msg, want) {
+			t.Errorf("next to %s apply says %q, want the rule %s", rules, known.Msg, want)
+		}
+	}
+}
+
+func TestApply_AC_12_ANumberThatIsTooLargeHidesNoRules(t *testing.T) {
+	project := denyInOpenCode(t, `{"provider": {"x": {"options": {"limit": 1e400}}}, "permission": {"bash": "deny"}}`)
+	var known *exitcode.AppError
+	if err := RunApply([]string{"--no-review"}, &bytes.Buffer{}); !errors.As(err, &known) || known.Code != exitcode.Precondition {
+		t.Errorf("apply returned %v, want a stop:\n%s", err, openCodeFileText(t, project))
+	}
+}
+
+func TestVerifyCI_AC_12_DoesNotFollowALinkOutOfTheRepository(t *testing.T) {
+	project := denyInOpenCode(t, `{"permission": {"*": "allow", "bash": {"sudo rm canary": "deny"}}}`)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{".git/objects", ".git/refs", ".git/HEAD", ".opencode"} {
+		if err := os.MkdirAll(filepath.Join(project, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	global := filepath.Join(home, ".config", "opencode", "opencode.json")
+	check := func() string {
+		var out bytes.Buffer
+		if err := RunVerify([]string{"--ci"}, &out); err == nil {
+			t.Error("verify --ci returned no error before the first apply")
+		}
+		return out.String()
+	}
+	alone := check()
+	for _, link := range []string{"opencode.jsonc", ".opencode/opencode.json"} {
+		path := filepath.Join(project, link)
+		if err := os.Symlink(global, path); err != nil {
+			t.Skip(err)
+		}
+		if got := check(); got != alone {
+			t.Errorf("the link %s changes what verify --ci says from\n%s\nto\n%s", link, alone, got)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestVerifyCI_AC_12_SaysHowToGoOnWithADenyOfTheRepository(t *testing.T) {
 	project := denyInOpenCode(t, `{}`)
 	sub := filepath.Join(project, "app")
