@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/managed"
@@ -104,7 +105,7 @@ func lastMatch(rules []rule, matches func(glob string) bool) string {
 // every glob of some lists of rules. Texts that have got equally far in all of them are one state.
 type globWalk struct {
 	lists         [][]rule
-	letters       []rune   // of all globs one after the other, each with an end
+	letters       []rune   // of all globs one after the other in UTF-16, each with an end
 	star          []uint64 // where a "*" is
 	any           []uint64 // where a "?" is
 	at            map[rune][]uint64
@@ -140,7 +141,10 @@ func newGlobWalk(lists ...[]rule) *globWalk {
 				if _, there := number[glob]; !there {
 					number[glob] = len(w.globs)
 					from := len(w.letters)
-					w.letters = append(append(w.letters, []rune(glob)...), globEnd)
+					for _, unit := range utf16.Encode([]rune(glob)) {
+						w.letters = append(w.letters, rune(unit))
+					}
+					w.letters = append(w.letters, globEnd)
 					w.end[glob] = len(w.letters) - 1
 					w.globs = append(w.globs, walkedGlob{from: from, end: w.end[glob], last: slices.Repeat([]int{-1}, len(lists))})
 				}
@@ -351,13 +355,13 @@ func (w *globWalk) each(left *int, visit func(text string, matches func(glob str
 			*left = 0
 			return false
 		}
-		var letters []rune
+		var letters []uint16
 		for n := i; nodes[n].parent >= 0; n = nodes[n].parent {
-			letters = append(letters, nodes[n].letter)
+			letters = append(letters, uint16(nodes[n].letter))
 		}
 		slices.Reverse(letters)
 		state := nodes[i].state
-		if i > 0 && !visit(string(letters), func(glob string) bool {
+		if i > 0 && !visit(string(utf16.Decode(letters)), func(glob string) bool {
 			end := w.end[glob]
 			return state[end/64]&(1<<(end%64)) != 0
 		}) {

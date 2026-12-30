@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
@@ -1668,8 +1669,8 @@ func overlaps(a, b string) bool {
 // compareGlobs matches one glob against another. When expand is set, "*" and "?" in narrow stand
 // for any text and any letter. Otherwise they stand for themselves: only "*" matches "*".
 func compareGlobs(broad, narrow string, expand bool) bool {
-	a, b := []rune(broad), []rune(narrow)
-	next, cur := make([]bool, len(b)+1), make([]bool, len(b)+1) // next[j]: a[i+1:] matches b[j:]
+	a, b := utf16.Encode([]rune(broad)), utf16.Encode([]rune(narrow)) // OpenCode's "?" is one unit of it
+	next, cur := make([]bool, len(b)+1), make([]bool, len(b)+1)       // next[j]: a[i+1:] matches b[j:]
 	for i := len(a); i >= 0; i-- {
 		for j := len(b); j >= 0; j-- {
 			switch {

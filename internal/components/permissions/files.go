@@ -37,8 +37,8 @@ var (
 const hasVariables = "has {env:...} or {file:...} in its rules"
 
 // placeholder is valid JSON only inside quotes. Outside, or in a comment that it can end, the
-// real value decides whether version 2 reads the file at all.
-const placeholder = "*/VARIABLE"
+// real value decides whether version 2 reads the file at all. U+FDD0 is in no text that people write.
+const placeholder = "*/\uFDD0"
 
 // readRules returns the content of path, or why it is not known. A repository can hold a link to
 // a file that never ends.

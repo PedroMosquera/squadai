@@ -81,12 +81,13 @@ func DecodeJSONObject(data []byte) (map[string]any, error) {
 	return nil, problem
 }
 
-// lossy finds what a map cannot hold of the valid JSON data: a key that an
-// object has twice, and characters that are no Unicode text.
+// lossy finds what rewriting the valid JSON data would change: a key that an
+// object has twice, characters that are no Unicode text, and an escaped "{env:"
+// or "{file:", which OpenCode replaces when it is there without the escape.
 func lossy(data []byte) *JSONProblem {
 	const unknown = "\uFFFD" // what the decoder makes of such a character
 	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber() // a number can be too large for the decoder
+	dec.UseNumber()               // a number can be too large for the decoder
 	var objects []map[string]bool // nil for a list
 	isKey := false
 	for {
@@ -95,10 +96,14 @@ func lossy(data []byte) *JSONProblem {
 		if err != nil {
 			return nil
 		}
-		if text, _ := token.(string); strings.Contains(text, unknown) {
-			raw := string(data[from:dec.InputOffset()])
-			if !strings.Contains(raw, unknown) && !strings.Contains(strings.ToLower(raw), `\ufffd`) {
-				return &JSONProblem{Line: lineOf(data, int(dec.InputOffset())), Reason: "has a character that is not in UTF-8, which rewriting the file would lose"}
+		text, _ := token.(string)
+		raw := string(data[from:dec.InputOffset()])
+		if strings.Count(text, unknown) > strings.Count(raw, unknown)+strings.Count(strings.ToLower(raw), `\ufffd`) {
+			return &JSONProblem{Line: lineOf(data, int(dec.InputOffset())), Reason: "has a character that is not in UTF-8, which rewriting the file would lose"}
+		}
+		for _, reference := range []string{"{env:", "{file:"} {
+			if strings.Count(text, reference) > strings.Count(raw, reference) {
+				return &JSONProblem{Line: lineOf(data, int(dec.InputOffset())), Reason: "has an escaped " + reference + ", which rewriting the file would make a reference"}
 			}
 		}
 		last := len(objects) - 1

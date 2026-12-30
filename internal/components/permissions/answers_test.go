@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
@@ -22,11 +24,39 @@ func compared(v openCodeVersion, before, after []rule) (first *looser, proven bo
 	return first, proven
 }
 
+var matched = map[[2]string]bool{}
+
+// matchesInOpenCode is the function with which both versions compare a pattern. Its expression sees
+// UTF-16, so the halves of a character are letters of their own here.
+func matchesInOpenCode(pattern, text string) bool {
+	key := [2]string{pattern, text}
+	if known, there := matched[key]; there {
+		return known
+	}
+	halves := func(text string) string {
+		var out []rune
+		for _, unit := range utf16.Encode([]rune(strings.ReplaceAll(text, `\`, "/"))) {
+			letter := rune(unit)
+			if utf16.IsSurrogate(letter) {
+				letter += 0xF0000
+			}
+			out = append(out, letter)
+		}
+		return string(out)
+	}
+	expression := strings.ReplaceAll(strings.ReplaceAll(regexp.QuoteMeta(halves(pattern)), `\*`, ".*"), `\?`, ".")
+	if start, ends := strings.CutSuffix(expression, " .*"); ends {
+		expression = start + "( .*)?"
+	}
+	matched[key] = regexp.MustCompile("(?s)^" + expression + "$").MatchString(halves(text))
+	return matched[key]
+}
+
 // answerTo is what OpenCode does with one request: the last rule that matches decides, and without one it asks.
 func answerTo(v openCodeVersion, rules []rule, tool, request string) string {
 	answer := "ask"
 	for _, r := range rules {
-		if compareGlobs(v.section(r.section), tool, false) && slices.ContainsFunc(readings(slashes(r.glob)), func(glob string) bool { return compareGlobs(glob, request, false) }) {
+		if compareGlobs(v.section(r.section), tool, false) && matchesInOpenCode(r.glob, request) {
 			answer = r.effect
 		}
 	}
@@ -34,9 +64,9 @@ func answerTo(v openCodeVersion, rules []rule, tool, request string) string {
 }
 
 func TestLoosened_C_1_AgreesWithTryingEveryRequest(t *testing.T) {
-	requests := words("ab \\/", 4)[1:]
-	sections, globs := []string{"bash", "read", "shell", "edit", "*", "b*"}, slices.DeleteFunc(words("ab *?\\", 3), func(g string) bool { return g == "" })
-	globs = append(globs, "a **", "* **", "b ***", "a ** *")
+	requests := words("a \\/𠀀", 4)[1:]
+	sections, globs := []string{"bash", "read", "shell", "edit", "*", "b*"}, slices.DeleteFunc(words("a *?\\𠀀", 3), func(g string) bool { return g == "" })
+	globs = append(globs, "a **", "* **", "𠀀 ***", "a ** *")
 	effects := []string{"allow", "ask", "deny"}
 	r := rand.New(rand.NewSource(1))
 	random := func(n int) (rules []rule) {
@@ -88,6 +118,16 @@ func TestLoosened_C_1_AgreesWithTryingEveryRequest(t *testing.T) {
 	}
 	if seen[true] < 200 || seen[false] < 200 {
 		t.Errorf("the random rules are of one kind: %v", seen)
+	}
+}
+
+func TestCovers_C_1_MatchesAsOpenCodeDoes(t *testing.T) {
+	for _, glob := range words("a *?\\𠀀", 4) {
+		for _, text := range words("a /𠀀", 4) {
+			if got, want := Covers(slashes(glob), text), matchesInOpenCode(glob, text); got != want {
+				t.Fatalf("%q covers %q: %v, want %v", glob, text, got, want)
+			}
+		}
 	}
 }
 

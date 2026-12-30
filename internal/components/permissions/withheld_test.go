@@ -663,6 +663,7 @@ func TestPlan_AC_12_WritesRulesThatWeakenNothing(t *testing.T) {
 		"a long list and another deny":       {globalFile: longList("npm publish*")},
 		"many switches for other tools":      {globalFile: `{"tools": {` + manySwitches(5000) + `}}`},
 		"variables outside of the rules":     {globalFile: `{"model": "{env:MODEL}", "mcp": {"jira": {"url": "https://{env:JIRA}/{file:./path}"}}, "permission": {"edit": "deny"}}`},
+		"a file named like a placeholder":    {globalFile: `{"permission": {"read": {"**/VARIABLES.md": "deny", "*/VARIABLE": "deny"}}}`},
 		"many words between stars":           {globalFile: `{"permission": {"bash": {"*curl*": "ask", "*wget*": "ask", "*ssh*": "ask", "*nc *": "ask", "*sudo*": "ask", "*docker*": "ask", "*kubectl*": "ask", "*helm*": "ask", "*aws*": "ask", "*gcloud*": "ask", "*npm publish*": "ask", "*terraform*": "ask", "*psql*": "ask", "*mysql*": "ask"}}}`},
 	} {
 		t.Run(name, func(t *testing.T) {
