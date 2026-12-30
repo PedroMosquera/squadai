@@ -3,6 +3,7 @@ package skills
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -81,6 +82,38 @@ func TestPlan_OpenCode_NewSkills_ReturnsCreate(t *testing.T) {
 	expected := filepath.Join(project, ".agents", "skills", "deploy", "SKILL.md")
 	if actions[0].TargetPath != expected {
 		t.Errorf("TargetPath = %q, want %q", actions[0].TargetPath, expected)
+	}
+}
+
+func TestPlan_FindsOldCopiesInAFolderWithAnyName(t *testing.T) {
+	for _, name := range []string{"plain", "[client]", "a[b"} {
+		project := filepath.Join(t.TempDir(), name)
+		inst := New(testSkills(), nil, project)
+		actions, err := inst.Plan(opencode.New(), t.TempDir(), project)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if err := inst.Apply(actions[0]); err != nil {
+			t.Fatal(err)
+		}
+		content, err := os.ReadFile(actions[0].TargetPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := filepath.Join(project, ".opencode", "skills", "shared", "deploy", "SKILL.md")
+		if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(old, content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if actions, err = inst.Plan(opencode.New(), t.TempDir(), project); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.ContainsFunc(actions, func(a domain.PlannedAction) bool { return a.Action == domain.ActionDelete && a.TargetPath == old }) {
+			t.Errorf("%s: leaves the old copy, planned %+v", name, actions)
+		}
 	}
 }
 

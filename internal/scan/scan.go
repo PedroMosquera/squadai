@@ -476,8 +476,7 @@ func (s *scanner) skills(dir string) error {
 	if dir == "" {
 		return nil
 	}
-	paths, _ := filepath.Glob(filepath.Join(dir, "*", "SKILL.md"))
-	for _, p := range paths {
+	for _, p := range fileutil.Find(dir, "*", "SKILL.md") {
 		if err := s.text(p, "skill "+filepath.Base(filepath.Dir(p)), "skill instructions"); err != nil {
 			return err
 		}
@@ -488,9 +487,7 @@ func (s *scanner) skills(dir string) error {
 // piExtensions reads both layouts Pi auto-discovers: a single .ts file and a
 // directory with an index.ts.
 func (s *scanner) piExtensions(dir string) error {
-	single, _ := filepath.Glob(filepath.Join(dir, "*.ts"))
-	nested, _ := filepath.Glob(filepath.Join(dir, "*", "index.ts"))
-	for _, p := range append(single, nested...) {
+	for _, p := range append(fileutil.Find(dir, "*.ts"), fileutil.Find(dir, "*", "index.ts")...) {
 		name := filepath.Base(p)
 		if name == "index.ts" {
 			name = filepath.Base(filepath.Dir(p))
