@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -46,7 +49,54 @@ func ReadJSONFile(path string) (map[string]interface{}, error) {
 		}
 		return nil, err
 	}
-	return DecodeJSONObject(data)
+	return DecodeJSONFile(path, data)
+}
+
+// DecodeJSONFile is DecodeJSONObject for the content of the file at path. In
+// OpenCode's file, rewriting can also change a reference.
+func DecodeJSONFile(path string, data []byte) (map[string]any, error) {
+	doc, err := DecodeJSONObject(data)
+	if err == nil && filepath.Base(path) == "opencode.json" {
+		err = changesReference(data).orNil()
+	}
+	return doc, err
+}
+
+var reference = regexp.MustCompile(`\{(env|file):[^}]+\}`)
+
+// changesReference finds a reference in the valid JSON data that rewriting would
+// change or make. OpenCode looks for them before it reads a file as JSON, so an
+// escape counts as it is written, and one without a "}" goes on behind its text.
+func changesReference(data []byte) *JSONProblem {
+	const reason = "has a {env:...} or {file:...} that rewriting the file would change"
+	data = bytes.TrimPrefix(data, []byte(byteOrderMark))
+	dec := json.NewDecoder(bytes.NewReader(data))
+	same := func(a, b [][]byte) bool { return slices.EqualFunc(a, b, bytes.Equal) }
+	var inTexts [][]byte
+	for {
+		from := dec.InputOffset()
+		token, err := dec.Token()
+		if err != nil {
+			break
+		}
+		text, isText := token.(string)
+		if !isText {
+			continue
+		}
+		var after bytes.Buffer
+		if err := writeCompact(&after, text); err != nil {
+			break
+		}
+		now := reference.FindAll(data[from:dec.InputOffset()], -1)
+		if !same(now, reference.FindAll(after.Bytes(), -1)) {
+			return &JSONProblem{Line: lineOf(data, int(dec.InputOffset())), Reason: reason}
+		}
+		inTexts = append(inTexts, now...)
+	}
+	if !same(inTexts, reference.FindAll(data, -1)) {
+		return &JSONProblem{Reason: reason}
+	}
+	return nil
 }
 
 // DecodeJSONObject decodes data into a generic map. A byte order mark is
@@ -82,8 +132,7 @@ func DecodeJSONObject(data []byte) (map[string]any, error) {
 }
 
 // lossy finds what rewriting the valid JSON data would change: a key that an
-// object has twice, characters that are no Unicode text, and an escaped "{env:"
-// or "{file:", which OpenCode replaces when it is there without the escape.
+// object has twice, and characters that are no Unicode text.
 func lossy(data []byte) *JSONProblem {
 	const unknown = "\uFFFD" // what the decoder makes of such a character
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -98,13 +147,9 @@ func lossy(data []byte) *JSONProblem {
 		}
 		text, _ := token.(string)
 		raw := string(data[from:dec.InputOffset()])
-		if strings.Count(text, unknown) > strings.Count(raw, unknown)+strings.Count(strings.ToLower(raw), `\ufffd`) {
+		escapes := strings.ToLower(strings.ReplaceAll(raw, `\\`, ""))
+		if strings.Count(text, unknown) > strings.Count(raw, unknown)+strings.Count(escapes, `\ufffd`) {
 			return &JSONProblem{Line: lineOf(data, int(dec.InputOffset())), Reason: "has a character that is not in UTF-8, which rewriting the file would lose"}
-		}
-		for _, reference := range []string{"{env:", "{file:"} {
-			if strings.Count(text, reference) > strings.Count(raw, reference) {
-				return &JSONProblem{Line: lineOf(data, int(dec.InputOffset())), Reason: "has an escaped " + reference + ", which rewriting the file would make a reference"}
-			}
 		}
 		last := len(objects) - 1
 		switch key, isText := token.(string); {

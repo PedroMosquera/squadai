@@ -97,7 +97,7 @@ func inspectStale(projectRoot, path string, only, keep []string) (stale StaleCon
 			entry.Settings = nil // the settings component still uses those
 		}
 		stale.Stripped, stale.Found, stale.OnlySquadAI, stale.Left = stripOwnedJSON(projectRoot, data, entry)
-		obj, err := fileutil.DecodeJSONObject(data)
+		obj, err := fileutil.DecodeJSONFile(path, data)
 		if err != nil {
 			stale.Unreadable = len(entry.ManagedKeys) > 0 && (stale.Found || obj == nil)
 			stale.Stripped, stale.Found, stale.OnlySquadAI, stale.Left = data, false, false, nil

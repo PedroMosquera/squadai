@@ -403,9 +403,7 @@ func TestPlan_AC_12_KeepsRulesOutThatWeakenAnotherFile(t *testing.T) {
 		"a variable in the project":                  {map[string]string{projectFile: `{"permission": {"bash": "{env:BASH_RULE}"}}`}, []string{`p/sub/opencode.json` + fromElsewhere}},
 		"a variable behind a real deny":              {map[string]string{globalFile: `{"permission": {"*": "{env:RULE}", "read": "deny"}}`, projectFile: `{"permission": {"bash": "deny"}}`}, []string{shown + fromElsewhere}},
 		"a variable in the name of the rules":        {map[string]string{globalFile: `{"{env:PREFIX}permission": {"bash": "deny"}}`}, []string{shown + fromElsewhere}},
-		"a comment with half a variable":             {map[string]string{globalFile: "{\n// from {file:name\n\"permission\": {\"bash\": \"deny\"}\n}"}, []string{shown + fromElsewhere}},
-		"half a variable at the end of a text":       {map[string]string{globalFile: `{"username": "{env:NAME\\", "permission": "deny", "x": "}"}`}, []string{shown + fromElsewhere}},
-		"half a file named by a variable":            {map[string]string{globalFile: `{"username": "{file:{env:HOME}/key", "permission": "deny", "x": "}"}`}, []string{shown + fromElsewhere}},
+		"a comment with half a variable":             {map[string]string{globalFile: "\uFEFF // from {file:name\n{\"permission\": {\"bash\": \"deny\"}\n}"}, []string{` deny, such as bash "*" in ` + shown}},
 		"a variable beside the rules": {map[string]string{globalFile: `{"mcp": {"jira": {"url": "{env:JIRA}"}}, // {env:JIRA}` + "\n" + `"permission": {"bash": "deny"}}`},
 			[]string{` deny, such as bash "*" in ` + shown}},
 		"no JSON": {map[string]string{globalFile: `{"permission": {"bash": "deny"`}, []string{shown + ` may deny (the file is not valid JSON)`}},
@@ -544,6 +542,16 @@ func TestPlan_AC_12_ASwitchFromAVariableIsAsClearAsItsValue(t *testing.T) {
 	}
 }
 
+func TestPlan_AC_12_AValueCanHoldRules(t *testing.T) {
+	for value, clear := range map[string]bool{"dev": true, `dev", "permission": {"bash": "deny"}, "model": "a/b`: false} {
+		home, project := layers(t, true, map[string]string{globalFile: `{"username": "{env:SOME_NAME}"}`})
+		t.Setenv("SOME_NAME", value)
+		if a := planOpenCode(t, New(), home, project); a.NeedsYes() == clear {
+			t.Errorf("with %q it planned %s %q", value, a.Action, a.Description)
+		}
+	}
+}
+
 func TestPlan_AC_12_SmallFilesTakeLittleWork(t *testing.T) {
 	many := func(format string) string {
 		var all []string
@@ -553,10 +561,11 @@ func TestPlan_AC_12_SmallFilesTakeLittleWork(t *testing.T) {
 		return strings.Join(all, ", ")
 	}
 	for name, content := range map[string]string{
-		"nested":   `{"permission": ` + strings.Repeat(`{"a":`, 2000) + "1" + strings.Repeat("}", 2000) + "}",
-		"sections": `{"permission": {` + many(`"s%d": {"*": "deny"}`) + `}}`,
-		"switches": `{"tools": {` + many(`"s%d": false`) + `}}`,
-		"a name":   `{"permission": {"b` + strings.Repeat("*", 100000) + `h": {` + many(`"p%d": "deny"`) + `}}}`,
+		"nested":     `{"permission": ` + strings.Repeat(`{"a":`, 2000) + "1" + strings.Repeat("}", 2000) + "}",
+		"sections":   `{"permission": {` + many(`"s%d": {"*": "deny"}`) + `}}`,
+		"switches":   `{"tools": {` + many(`"s%d": false`) + `}}`,
+		"references": strings.Repeat(" ", 1<<18) + `{"username": "` + strings.Repeat("{file:a}", 80000) + `"}`,
+		"a name":     `{"permission": {"b` + strings.Repeat("*", 100000) + `h": {` + many(`"p%d": "deny"`) + `}}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			files := map[string]string{globalFile: `{"permission": {"bash": {"rm*": "deny"}}}`}
@@ -666,7 +675,9 @@ func TestPlan_AC_12_WritesRulesThatWeakenNothing(t *testing.T) {
 		"many switches for other tools":      {globalFile: `{"tools": {` + manySwitches(5000) + `}}`},
 		"variables outside of the rules":     {globalFile: `{"model": "{env:MODEL}", "mcp": {"jira": {"url": "https://{env:JIRA}/{file:./path}"}}, "permission": {"edit": "deny"}}`},
 		"a file named by a variable":         {globalFile: `{"agent": {"review": {"prompt": "{file:{env:HOME}/key}"}}, "permission": {"edit": "deny"}}`},
-		"a quote in a text like a variable":  {globalFile: `{"command": {"x": {"template": "use {env: \"prod\"} and {file: \"a\\\\b\"}"}}, "permission": {"edit": "deny"}}`},
+		"code in a text":                     {globalFile: `{"command": {"x": {"template": "use {env: {NODE_ENV: \"production\"}} and {file: \"a\"}"}}, "permission": {"edit": "deny"}}`},
+		"rules that a reference takes away":  {globalFile: "{\"model\": \"a/b\", // from {file:name\n\"permission\": {\"bash\": \"deny\"},\n\"username\": \"me\"}"},
+		"code in a comment":                  {globalFile: "{// {env:A or {env:B}\n\"command\": {\"x\": {\"template\": \"return {env: {\\\"A\\\": 1}} as JSON\"}}}"},
 		"a file named like a placeholder":    {globalFile: `{"permission": {"read": {"**/VARIABLES.md": "deny", "*/VARIABLE": "deny"}}}`},
 		"many words between stars":           {globalFile: `{"permission": {"bash": {"*curl*": "ask", "*wget*": "ask", "*ssh*": "ask", "*nc *": "ask", "*sudo*": "ask", "*docker*": "ask", "*kubectl*": "ask", "*helm*": "ask", "*aws*": "ask", "*gcloud*": "ask", "*npm publish*": "ask", "*terraform*": "ask", "*psql*": "ask", "*mysql*": "ask"}}}`},
 	} {

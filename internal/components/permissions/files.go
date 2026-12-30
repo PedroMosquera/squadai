@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/PedroMosquera/squadai/internal/fileutil"
 	"github.com/PedroMosquera/squadai/internal/managed"
@@ -27,18 +28,11 @@ type openCodeFile struct {
 	own   bool   // the project's opencode.json
 }
 
-// references is what OpenCode puts something else in for, in this order, before it reads a file as
-// JSON. It does that in most comments too, and one without an end can take rules with it.
-var references = []reference{newReference("env"), newReference("file")}
-
-type reference struct{ whole, endless *regexp.Regexp }
-
-func newReference(kind string) reference {
-	return reference{
-		whole:   regexp.MustCompile(`\{` + kind + `:[^}]+\}`),
-		endless: regexp.MustCompile(`\{` + kind + `:(\\["\\]|\\?[^}"{\r\n\\])*("|\\?[{\r\n])`),
-	}
-}
+// variable and fileText are what OpenCode puts something else in for, before it reads a file as JSON.
+var (
+	variable = regexp.MustCompile(`\{env:[^}]+\}`)
+	fileText = regexp.MustCompile(`\{file:[^}]+\}`)
+)
 
 const hasVariables = "has {env:...} or {file:...} in its rules"
 
@@ -84,24 +78,12 @@ func (v openCodeVersion) files(homeDir, projectDir string, own *openCodeFile) (f
 			continue
 		}
 		file := openCodeFile{path: path}
-		variables := false
-		for _, reference := range references {
-			if reference.endless.Match(data) {
-				file.bad = hasVariables
-			}
-			variables = variables || reference.whole.Match(data)
-			data = reference.whole.ReplaceAllFunc(data, func(variable []byte) []byte {
-				name, _ := strings.CutPrefix(strings.TrimSuffix(string(variable), "}"), "{env:")
-				if value := os.Getenv(name); value == "true" || value == "false" {
-					return []byte(value) // as in "enabled": {env:NAME}
-				}
-				return []byte(placeholder)
-			})
-		}
+		written := data
+		data = replaced(data)
 		// The rules in a file with comments count too, and it is not written here.
 		if file.doc, _ = fileutil.DecodeJSONObject(data); file.doc == nil {
 			file.bad = "is not valid JSON"
-			if variables {
+			if !bytes.Equal(data, written) {
 				file.bad += " without the values of {env:...} and {file:...}"
 			}
 		}
@@ -109,6 +91,32 @@ func (v openCodeVersion) files(homeDir, projectDir string, own *openCodeFile) (f
 		files = append(files, file.deciding())
 	}
 	return files
+}
+
+// replaced does with data what both versions do: first the variables, everywhere, and then the
+// files, but not on a line that starts with "//". The value of a variable is used where it can
+// change what the file says around it, as in "enabled": {env:NAME}.
+func replaced(data []byte) []byte {
+	data = variable.ReplaceAllFunc(data, func(reference []byte) []byte {
+		value := os.Getenv(string(reference[len("{env:") : len(reference)-1]))
+		if value == "true" || value == "false" || strings.Contains(value, `"`) {
+			return []byte(value)
+		}
+		return []byte(placeholder)
+	})
+	var out []byte
+	from, seen, comment := 0, 0, false
+	for _, at := range fileText.FindAllIndex(data, -1) {
+		if n := bytes.LastIndexByte(data[seen:at[0]], '\n'); n >= 0 || seen == 0 {
+			line := bytes.TrimLeftFunc(data[seen+n+1:at[0]], func(r rune) bool { return unicode.IsSpace(r) || r == '\uFEFF' })
+			comment = bytes.HasPrefix(line, []byte("//"))
+		}
+		if seen = at[0]; !comment {
+			out = append(append(out, data[from:at[0]]...), placeholder...)
+			from = at[1]
+		}
+	}
+	return append(out, data[from:]...)
 }
 
 // realPaths returns a function that says where a path leads to, in the same letters for each path
@@ -180,7 +188,7 @@ func (f openCodeFile) unclear() string {
 	}
 	sections := slices.Collect(maps.Keys(f.doc))
 	rules, err := json.Marshal([]any{sections, f.doc["permission"], f.doc["tools"], f.doc["permissions"]})
-	if err != nil || slices.ContainsFunc(references, func(r reference) bool { return r.whole.Match(rules) }) || bytes.Contains(rules, []byte(placeholder)) {
+	if err != nil || variable.Match(rules) || fileText.Match(rules) || bytes.Contains(rules, []byte(placeholder)) {
 		return hasVariables
 	}
 	return ""

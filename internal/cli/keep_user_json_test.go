@@ -191,6 +191,36 @@ func TestUserJSON_CommentAddedAfterApply(t *testing.T) {
 	}
 }
 
+func TestUserJSON_EscapedReferenceStaysOnlyWhereOpenCodeReadsIt(t *testing.T) {
+	for _, path := range jsonFiles {
+		t.Run(path, func(t *testing.T) {
+			userProject(t, allJSONTools, nil)
+			runApplyOutput(t)
+			mine := strings.Replace(readFile(t, path), "{", "{\n  \"mine\": \"\\u007benv:A}\",", 1)
+			writeUserFile(t, path, mine)
+			report, err := runVerifyOutput()
+			if err != nil {
+				t.Errorf("verify: %v\n%s", err, report)
+			}
+			runApplyOutput(t)
+			var out bytes.Buffer
+			if err := RunRemove([]string{"--force"}, &out); err != nil {
+				t.Fatalf("RunRemove: %v", err)
+			}
+
+			opencode := path == "opencode.json"
+			if stays := readFile(t, path) == mine; stays != opencode {
+				t.Errorf("remove leaves the file: %v, want %v\n%s", stays, opencode, readFile(t, path))
+			}
+			for command, output := range map[string]string{"verify": report, "remove": out.String()} {
+				if says := len(linesWith(output, path, "line 2", "{env:...}")) == 1; says != opencode {
+					t.Errorf("%s names the reference: %v, want %v\n%s", command, says, opencode, output)
+				}
+			}
+		})
+	}
+}
+
 func TestUserJSON_BlankFilesAndByteOrderMarks(t *testing.T) {
 	const bom = "\uFEFF"
 	for name, before := range map[string]string{

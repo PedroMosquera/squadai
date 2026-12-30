@@ -74,7 +74,7 @@ func ReadFileKeyOrder(projectDir, path string) (*KeyOrder, error) {
 		return nil, fmt.Errorf("read key order: %w", err)
 	}
 	order := ReadKeyOrder(data)
-	if _, err := DecodeJSONObject(data); err != nil {
+	if _, err := DecodeJSONFile(path, data); err != nil {
 		return order, fmt.Errorf("read key order: %w", err)
 	}
 	return order, nil
