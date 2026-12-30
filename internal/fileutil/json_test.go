@@ -84,6 +84,7 @@ func TestDecodeJSONObject_SaysWhereAndWhyAFileCannotBeRewritten(t *testing.T) {
 		"half a character":        {"{\"a\":\n\"\\ud83d\"}", 2, "not in UTF-8", map[string]any{"a": "\uFFFD"}},
 		"half beside a whole":     {"{\"a\":\n\"\\ufffd\\ud83d\"}", 2, "not in UTF-8", map[string]any{"a": "\uFFFD\uFFFD"}},
 		"escaped reference":       {"{\"a\": \"{env:B}\",\n\"b\": \"\\u007bfile:./c}\"}", 2, "{file:", map[string]any{"a": "{env:B}", "b": "{file:./c}"}},
+		"escaped variable":        {"{\"a\": \"{file:B}\",\n\"b\": \"\\u007benv:C}\"}", 2, "{env:", map[string]any{"a": "{file:B}", "b": "{env:C}"}},
 		"key twice after 1e400":   {"{\"n\": 1e400,\n\"b\": 1, \"b\": 2}", 2, `"b" twice`, map[string]any{"n": json.Number("1e400"), "b": 2.0}},
 		"key twice in a list":     {"{\"a\": [{\"b\": 1}, {\"b\": [],\n\"\\u0062\": 2}]}", 2, `"b" twice`, map[string]any{"a": []any{map[string]any{"b": 1.0}, map[string]any{"b": 2.0}}}},
 		"no comma":                {"{\n  \"a\": 1\n  \"b\": 2\n}", 3, "not valid JSON", nil},

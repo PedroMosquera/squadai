@@ -404,6 +404,8 @@ func TestPlan_AC_12_KeepsRulesOutThatWeakenAnotherFile(t *testing.T) {
 		"a variable behind a real deny":              {map[string]string{globalFile: `{"permission": {"*": "{env:RULE}", "read": "deny"}}`, projectFile: `{"permission": {"bash": "deny"}}`}, []string{shown + fromElsewhere}},
 		"a variable in the name of the rules":        {map[string]string{globalFile: `{"{env:PREFIX}permission": {"bash": "deny"}}`}, []string{shown + fromElsewhere}},
 		"a comment with half a variable":             {map[string]string{globalFile: "{\n// from {file:name\n\"permission\": {\"bash\": \"deny\"}\n}"}, []string{shown + fromElsewhere}},
+		"half a variable at the end of a text":       {map[string]string{globalFile: `{"username": "{env:NAME\\", "permission": "deny", "x": "}"}`}, []string{shown + fromElsewhere}},
+		"half a file named by a variable":            {map[string]string{globalFile: `{"username": "{file:{env:HOME}/key", "permission": "deny", "x": "}"}`}, []string{shown + fromElsewhere}},
 		"a variable beside the rules": {map[string]string{globalFile: `{"mcp": {"jira": {"url": "{env:JIRA}"}}, // {env:JIRA}` + "\n" + `"permission": {"bash": "deny"}}`},
 			[]string{` deny, such as bash "*" in ` + shown}},
 		"no JSON": {map[string]string{globalFile: `{"permission": {"bash": "deny"`}, []string{shown + ` may deny (the file is not valid JSON)`}},
@@ -663,6 +665,8 @@ func TestPlan_AC_12_WritesRulesThatWeakenNothing(t *testing.T) {
 		"a long list and another deny":       {globalFile: longList("npm publish*")},
 		"many switches for other tools":      {globalFile: `{"tools": {` + manySwitches(5000) + `}}`},
 		"variables outside of the rules":     {globalFile: `{"model": "{env:MODEL}", "mcp": {"jira": {"url": "https://{env:JIRA}/{file:./path}"}}, "permission": {"edit": "deny"}}`},
+		"a file named by a variable":         {globalFile: `{"agent": {"review": {"prompt": "{file:{env:HOME}/key}"}}, "permission": {"edit": "deny"}}`},
+		"a quote in a text like a variable":  {globalFile: `{"command": {"x": {"template": "use {env: \"prod\"} and {file: \"a\\\\b\"}"}}, "permission": {"edit": "deny"}}`},
 		"a file named like a placeholder":    {globalFile: `{"permission": {"read": {"**/VARIABLES.md": "deny", "*/VARIABLE": "deny"}}}`},
 		"many words between stars":           {globalFile: `{"permission": {"bash": {"*curl*": "ask", "*wget*": "ask", "*ssh*": "ask", "*nc *": "ask", "*sudo*": "ask", "*docker*": "ask", "*kubectl*": "ask", "*helm*": "ask", "*aws*": "ask", "*gcloud*": "ask", "*npm publish*": "ask", "*terraform*": "ask", "*psql*": "ask", "*mysql*": "ask"}}}`},
 	} {

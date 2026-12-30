@@ -27,12 +27,18 @@ type openCodeFile struct {
 	own   bool   // the project's opencode.json
 }
 
-// replaced is what OpenCode puts something else in for, before it reads a file as JSON. It does
-// that in most comments too, and one without an end can take rules with it.
-var (
-	replaced = regexp.MustCompile(`\{(env|file):[^}]+\}`)
-	endless  = regexp.MustCompile(`\{(env|file):[^}]*["{\r\n]`)
-)
+// references is what OpenCode puts something else in for, in this order, before it reads a file as
+// JSON. It does that in most comments too, and one without an end can take rules with it.
+var references = []reference{newReference("env"), newReference("file")}
+
+type reference struct{ whole, endless *regexp.Regexp }
+
+func newReference(kind string) reference {
+	return reference{
+		whole:   regexp.MustCompile(`\{` + kind + `:[^}]+\}`),
+		endless: regexp.MustCompile(`\{` + kind + `:(\\["\\]|\\?[^}"{\r\n\\])*("|\\?[{\r\n])`),
+	}
+}
 
 const hasVariables = "has {env:...} or {file:...} in its rules"
 
@@ -78,17 +84,20 @@ func (v openCodeVersion) files(homeDir, projectDir string, own *openCodeFile) (f
 			continue
 		}
 		file := openCodeFile{path: path}
-		if endless.Match(data) {
-			file.bad = hasVariables
-		}
-		variables := replaced.Match(data)
-		data = replaced.ReplaceAllFunc(data, func(variable []byte) []byte {
-			name, _ := strings.CutPrefix(strings.TrimSuffix(string(variable), "}"), "{env:")
-			if value := os.Getenv(name); value == "true" || value == "false" {
-				return []byte(value) // as in "enabled": {env:NAME}
+		variables := false
+		for _, reference := range references {
+			if reference.endless.Match(data) {
+				file.bad = hasVariables
 			}
-			return []byte(placeholder)
-		})
+			variables = variables || reference.whole.Match(data)
+			data = reference.whole.ReplaceAllFunc(data, func(variable []byte) []byte {
+				name, _ := strings.CutPrefix(strings.TrimSuffix(string(variable), "}"), "{env:")
+				if value := os.Getenv(name); value == "true" || value == "false" {
+					return []byte(value) // as in "enabled": {env:NAME}
+				}
+				return []byte(placeholder)
+			})
+		}
 		// The rules in a file with comments count too, and it is not written here.
 		if file.doc, _ = fileutil.DecodeJSONObject(data); file.doc == nil {
 			file.bad = "is not valid JSON"
@@ -171,7 +180,7 @@ func (f openCodeFile) unclear() string {
 	}
 	sections := slices.Collect(maps.Keys(f.doc))
 	rules, err := json.Marshal([]any{sections, f.doc["permission"], f.doc["tools"], f.doc["permissions"]})
-	if err != nil || replaced.Match(rules) || bytes.Contains(rules, []byte(placeholder)) {
+	if err != nil || slices.ContainsFunc(references, func(r reference) bool { return r.whole.Match(rules) }) || bytes.Contains(rules, []byte(placeholder)) {
 		return hasVariables
 	}
 	return ""
