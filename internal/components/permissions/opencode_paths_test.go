@@ -349,6 +349,7 @@ func TestInstaller_AC_4_AnOldPatternThatTheSetupAsksForStays(t *testing.T) {
 }
 
 func TestInstaller_C_1_AC_4_TheUpgradeNeverMakesOpenCodeLessStrict(t *testing.T) {
+	t.Parallel()
 	strength := map[string]int{"allow": 0, "ask": 1, "deny": 2}
 	effects := []string{"allow", "ask", "deny"}
 	globs := []string{"*", "**/*", "a/*", "*.env*", "*.env.example", ".env.example", ".env*", "**/.env*", oldEnv, "./*", "secrets/**", "**/secrets/**", "*secrets*",

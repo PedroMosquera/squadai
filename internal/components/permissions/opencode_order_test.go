@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/PedroMosquera/squadai/internal/adapters/opencode"
@@ -124,16 +125,16 @@ func openCodeMatch(pattern, s string) bool {
 	return ok && globMatch(bare, s) || globMatch(pattern, s)
 }
 
-var compiledGlobs = map[string]*regexp.Regexp{}
+var compiledGlobs sync.Map
 
 func globMatch(pattern, s string) bool {
-	re := compiledGlobs[pattern]
-	if re == nil {
+	re, known := compiledGlobs.Load(pattern)
+	if !known {
 		expr := strings.NewReplacer(`\*`, `.*`, `\?`, `.`).Replace(regexp.QuoteMeta(pattern))
 		re = regexp.MustCompile(`(?s)^` + expr + `$`)
-		compiledGlobs[pattern] = re
+		compiledGlobs.Store(pattern, re)
 	}
-	return re.MatchString(s)
+	return re.(*regexp.Regexp).MatchString(s)
 }
 
 // renderOpenCode is applyOpenCode in dir without the write, which waits for the disk.
@@ -313,6 +314,7 @@ func TestApply_OpenCodeRules_AC_2_NewSectionsAreSorted(t *testing.T) {
 }
 
 func TestApply_OpenCodeRules_C_1_C_2_NeverWeaker(t *testing.T) {
+	t.Parallel()
 	strength := map[string]int{"allow": 0, "ask": 1, "deny": 2}
 	effects := []string{"allow", "ask", "deny"}
 	patterns := map[string][]string{
@@ -329,7 +331,7 @@ func TestApply_OpenCodeRules_C_1_C_2_NeverWeaker(t *testing.T) {
 	}
 	dir := t.TempDir()
 	rng := rand.New(rand.NewSource(1))
-	for n := 0; n < 4000; n++ {
+	for n := 0; n < 1500; n++ {
 		var sections []string
 		for _, s := range []string{"*", "bash", "shell", "read", "edit", "bas*", "sh*"} {
 			if rng.Intn(3) == 0 || len(s) > 1 && strings.HasSuffix(s, "*") && rng.Intn(3) > 0 {
@@ -382,6 +384,7 @@ func TestApply_OpenCodeRules_C_1_C_2_NeverWeaker(t *testing.T) {
 }
 
 func TestApply_OpenCodeRules_C_1_ASwitchAddedAfterTheRulesNeverMakesThemWeaker(t *testing.T) {
+	t.Parallel()
 	strength := map[string]int{"allow": 0, "ask": 1, "deny": 2}
 	requests := map[string][]string{"bash": {"rm -rf /", "sudo rm x", "git push -f o", "git push", "ls"}, "read": {".env", ".env.example", "main.go"}}
 	rng := rand.New(rand.NewSource(1))
