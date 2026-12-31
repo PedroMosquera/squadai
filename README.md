@@ -199,7 +199,7 @@ Outside a session:
 ```sh
 squadai token-usage                    # real usage from Claude Code, OpenCode and Pi, sub-agents included
 squadai token-usage --against-budget   # exits 9 when over budget under block
-squadai token-budget                   # per-session token cost of the installed agent files
+squadai token-budget                   # per-session token cost of the installed agent files, with the largest files listed first
 ```
 
 The orchestrator gets the full memory protocol and sub-agents get a short stub, which keeps the per-session cost of a full install down.
