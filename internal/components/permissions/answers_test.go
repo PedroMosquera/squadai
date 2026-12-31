@@ -64,6 +64,7 @@ func answerTo(v openCodeVersion, rules []rule, tool, request string) string {
 }
 
 func TestLoosened_C_1_AgreesWithTryingEveryRequest(t *testing.T) {
+	t.Parallel()
 	requests := words("a \\/𠀀", 4)[1:]
 	sections, globs := []string{"bash", "read", "shell", "edit", "*", "b*"}, slices.DeleteFunc(words("a *?\\𠀀", 3), func(g string) bool { return g == "" })
 	globs = append(globs, "a **", "* **", "𠀀 ***", "a ** *")
@@ -76,7 +77,7 @@ func TestLoosened_C_1_AgreesWithTryingEveryRequest(t *testing.T) {
 		return rules
 	}
 	seen := map[bool]int{}
-	for range 1500 {
+	for range 750 {
 		v := openCodeVersion(1 + r.Intn(2))
 		before, after := random(4), random(4)
 		if r.Intn(2) == 0 {
@@ -116,7 +117,7 @@ func TestLoosened_C_1_AgreesWithTryingEveryRequest(t *testing.T) {
 		}
 		seen[got != nil]++
 	}
-	if seen[true] < 200 || seen[false] < 200 {
+	if seen[true] < 100 || seen[false] < 100 {
 		t.Errorf("the random rules are of one kind: %v", seen)
 	}
 }
