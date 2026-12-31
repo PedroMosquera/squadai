@@ -167,6 +167,9 @@ func (c *comparison) read(v openCodeVersion, own openCodeFile) []openCodeFile {
 	if c.others[v] == nil {
 		c.others[v] = v.files(c.homeDir, c.projectDir, &openCodeFile{})
 	}
+	if data, err := own.order.Marshal(own.doc); err == nil {
+		own = asRead(data)
+	}
 	files, now := slices.Clone(c.others[v]), own.deciding()
 	for i, f := range files {
 		if f.own {
@@ -266,7 +269,7 @@ const toAccept = "To accept SquadAI's rules, run 'squadai apply' in a terminal a
 func (c *comparison) goWithout(file openCodeFile, unclear bool) (string, error) {
 	text := "To go without SquadAI's permission rules, in every tool and for everybody on the project, set \"enabled\" to false for \"permissions\" under \"components\" in .squadai/project.json"
 	if unclear {
-		text = "SquadAI can compare when each file is valid JSON that it can read, without {env:...} and {file:...} in its rules or outside quotes. " + text
+		text = "SquadAI can compare when each file is valid JSON that it can read, without {env:...} and {file:...} in its rules or where they can change them, such as outside quotes. " + text
 	}
 	_, gone, err := c.withOurs(file)
 	if err != nil {

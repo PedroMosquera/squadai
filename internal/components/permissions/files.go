@@ -34,11 +34,13 @@ var (
 	fileText = regexp.MustCompile(`\{file:[^}]+\}`)
 )
 
+const maxFile = 1 << 20
+
 const hasVariables = "has {env:...} or {file:...} in its rules"
 
-// placeholder is valid JSON only inside quotes. Outside, or in a comment that it can end, the
-// real value decides whether version 2 reads the file at all. U+FDD0 is in no text that people write.
-const placeholder = "*/\uFDD0"
+// unknown stands for text that is not known here. It is valid JSON only inside quotes, and is in no
+// text that people write.
+const unknown = "\uFDD0"
 
 // readRules returns the content of path, or why it is not known. A repository can hold a link to
 // a file that never ends.
@@ -48,7 +50,7 @@ func readRules(path string) (data []byte, bad string, err error) {
 	case err != nil || info.IsDir():
 	case !info.Mode().IsRegular():
 		return nil, "is not a regular file", nil
-	case info.Size() > 1<<20:
+	case info.Size() > maxFile:
 		return nil, "is larger than 1 MB", nil
 	}
 	if err == nil {
@@ -77,33 +79,83 @@ func (v openCodeVersion) files(homeDir, projectDir string, own *openCodeFile) (f
 		if bad != "" || err != nil {
 			continue
 		}
-		file := openCodeFile{path: path}
-		written := data
-		data = replaced(data)
-		// The rules in a file with comments count too, and it is not written here.
-		if file.doc, _ = fileutil.DecodeJSONObject(data); file.doc == nil {
-			file.bad = "is not valid JSON"
-			if !bytes.Equal(data, written) {
-				file.bad += " without the values of {env:...} and {file:...}"
-			}
-		}
-		file.order = fileutil.ReadKeyOrder(data)
-		files = append(files, file.deciding())
+		file := asRead(data).deciding()
+		file.path = path
+		files = append(files, file)
 	}
 	return files
 }
 
-// replaced does with data what both versions do: first the variables, everywhere, and then the
-// files, but not on a line that starts with "//". The value of a variable is used where it can
-// change what the file says around it, as in "enabled": {env:NAME}.
-func replaced(data []byte) []byte {
-	data = variable.ReplaceAllFunc(data, func(reference []byte) []byte {
-		value := os.Getenv(string(reference[len("{env:") : len(reference)-1]))
-		if value == "true" || value == "false" || strings.Contains(value, `"`) {
-			return []byte(value)
+// asRead returns what OpenCode reads in a file with data. Its rules count with comments too. The
+// value of a variable can hold a secret, so it is in no rule here and only decides whether the
+// rules are known.
+func asRead(data []byte) openCodeFile {
+	file := parsed(replaced(data, func(name string) string {
+		if v := os.Getenv(name); v == "true" || v == "false" {
+			return v // as in "enabled": {env:NAME}
 		}
-		return []byte(placeholder)
+		return unknown
+	}))
+	switch hasVariable := variable.Match(data); {
+	case file.bad != "" && (hasVariable || fileText.Match(data)):
+		file.bad += " without the values of {env:...} and {file:...}"
+		return file
+	case file.unclear() != "" || !hasVariable:
+		return file
+	}
+	// Version 2 tries again with the values as JSON writes them, and version 1 gives up.
+	inJSON := func(name string) string {
+		text, _ := json.Marshal(os.Getenv(name))
+		return string(text[1 : len(text)-1])
+	}
+	for _, with := range []func(string) string{os.Getenv, inJSON} {
+		text := replaced(data, with)
+		if text == nil {
+			file.bad = "is larger than 1 MB with the values of {env:...}"
+			return file
+		}
+		if actual := parsed(text); actual.bad == "" {
+			if !actual.sameRules(file) {
+				file.bad = "has rules that depend on the value of {env:...}"
+			}
+			return file
+		}
+	}
+	file.bad = "is not valid JSON with the values of {env:...}"
+	return file
+}
+
+func parsed(text []byte) (file openCodeFile) {
+	if file.doc, _ = fileutil.DecodeJSONObject(text); file.doc == nil {
+		file.bad = "is not valid JSON"
+	}
+	file.order = fileutil.ReadKeyOrder(text)
+	return file
+}
+
+func (f openCodeFile) sameRules(other openCodeFile) bool {
+	f, other = f.deciding(), other.deciding()
+	a, err := f.order.Marshal(f.doc)
+	b, err2 := other.order.Marshal(other.doc)
+	return err == nil && err2 == nil && bytes.Equal(a, b)
+}
+
+// replaced does with data what both versions do: first the variables, everywhere, and then the
+// files, but not on a line that starts with "//". Files are not read, and one can hold the end of
+// a comment. It returns nil when the values make too much of a file.
+func replaced(data []byte, value func(name string) string) []byte {
+	size := len(data)
+	data = variable.ReplaceAllFunc(data, func(reference []byte) []byte {
+		if size > maxFile {
+			return nil
+		}
+		text := value(string(reference[len("{env:") : len(reference)-1]))
+		size += len(text) - len(reference)
+		return []byte(text)
 	})
+	if size > maxFile {
+		return nil
+	}
 	var out []byte
 	from, seen, comment := 0, 0, false
 	for _, at := range fileText.FindAllIndex(data, -1) {
@@ -112,7 +164,7 @@ func replaced(data []byte) []byte {
 			comment = bytes.HasPrefix(line, []byte("//"))
 		}
 		if seen = at[0]; !comment {
-			out = append(append(out, data[from:at[0]]...), placeholder...)
+			out = append(append(out, data[from:at[0]]...), "*/"+unknown...)
 			from = at[1]
 		}
 	}
@@ -188,7 +240,7 @@ func (f openCodeFile) unclear() string {
 	}
 	sections := slices.Collect(maps.Keys(f.doc))
 	rules, err := json.Marshal([]any{sections, f.doc["permission"], f.doc["tools"], f.doc["permissions"]})
-	if err != nil || variable.Match(rules) || fileText.Match(rules) || bytes.Contains(rules, []byte(placeholder)) {
+	if err != nil || bytes.Contains(rules, []byte(unknown)) {
 		return hasVariables
 	}
 	return ""

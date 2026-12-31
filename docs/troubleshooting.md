@@ -431,7 +431,7 @@ Do one of these before you commit. Until then the project's `opencode.json` lack
 
 A global `"bash": "ask"` or `"read": "ask"` is a special case. OpenCode 1 drops such a single word, also `"deny"`, as soon as the project has any rules for the same tool, and then allows almost everything that they do not name. Written as a list in your global file, such as `"bash": {"*": "ask"}`, it stays, and SquadAI's rules can go in without a question. For `"deny"` the question stays, because SquadAI's rules ask. The list counts in all your projects. In OpenCode 1 its `"*"` comes before every other rule of a project, so where a project has `"ls *": "allow"` above its own `"*": "deny"`, `ls` is allowed from then on. Delete such a rule there if you do not want it.
 
-When a file is not valid JSON, cannot be read, is larger than 1 MB, or has `{env:NAME}` or `{file:path}` in its rules or outside quotes, SquadAI cannot compare. It then names that file instead of a rule, and asks to be safe.
+When a file is not valid JSON, cannot be read, is larger than 1 MB, or has `{env:NAME}` or `{file:path}` in its rules or where they can change them, such as outside quotes, SquadAI cannot compare. It then names that file instead of a rule, and asks to be safe.
 
 When you take a setting such as `"bash": {"*": "ask"}` for OpenCode out of `project.json`, SquadAI's rules can be what is left in the project's `opencode.json`, and be looser than your own file. `apply` then leaves the settings and rules in that file as they are and exits 6 until you confirm in the review, put the setting back or go without SquadAI's rules.
 

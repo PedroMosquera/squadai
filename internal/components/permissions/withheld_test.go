@@ -542,12 +542,47 @@ func TestPlan_AC_12_ASwitchFromAVariableIsAsClearAsItsValue(t *testing.T) {
 	}
 }
 
-func TestPlan_AC_12_AValueCanHoldRules(t *testing.T) {
-	for value, clear := range map[string]bool{"dev": true, `dev", "permission": {"bash": "deny"}, "model": "a/b`: false} {
-		home, project := layers(t, true, map[string]string{globalFile: `{"username": "{env:SOME_NAME}"}`})
-		t.Setenv("SOME_NAME", value)
-		if a := planOpenCode(t, New(), home, project); a.NeedsYes() == clear {
-			t.Errorf("with %q it planned %s %q", value, a.Action, a.Description)
+func TestPlan_AC_12_AValueCanChangeTheFileAroundIt(t *testing.T) {
+	const inText, inLine, inBlock, asName = `{"username": "{env:SOME_NAME}"}`, "{// {env:SOME_NAME} \"permission\": {\"bash\": \"deny\"}\n}",
+		`{/* "username": "{env:SOME_NAME}", */ "username": "me"}`, `{"permission": {"*": "allow", "bash": {{env:SOME_NAME}: "deny"}}}`
+	for name, tc := range map[string]struct {
+		content, value string
+		clear          bool
+	}{
+		"a word":                       {inText, "dev", true},
+		"a switch":                     {`{"autoupdate": {env:SOME_NAME}}`, "false", true},
+		"no switch":                    {`{"autoupdate": {env:SOME_NAME}}`, "dev", false},
+		"far more than the file":       {`{"username": "` + strings.Repeat("{env:SOME_NAME}", 300) + `"}`, strings.Repeat("a", 4096), false},
+		"a pattern":                    {inText, "**/*.go", true},
+		"rules":                        {inText, `dev", "permission": {"bash": "deny"}, "model": "a/b`, false},
+		"a word in a comment":          {inLine, "dev", true},
+		"a line end in a comment":      {inLine, "\n", false},
+		"an old line end in a comment": {inLine, "\r", false},
+		"two lines in a comment":       {inLine, "a\nb", true},
+		"a credential":                 {inText, `{"type": "SECRET"}`, true},
+		"a credential in lines":        {inText, "{\n  \"type\": \"SECRET\"\n}", true},
+		"quotes":                       {inText, `Jo "J" S`, true},
+		"a folder on Windows":          {inText, `C:\Users\`, true},
+		"a word in a block":            {inBlock, "dev", true},
+		"nothing in a block":           {inBlock, "", true},
+		"the end of a block":           {inBlock, "*/", false},
+		"rules behind a block":         {inBlock, `*/ "permission": {"bash": "deny"}, /*`, false},
+		"a name in quotes":             {asName, `"SECRET"`, false},
+		"a part of a name":             {`{"permission": {"bash": {"rm -rf /{env:SOME_NAME}": "deny"}}}`, `SECRET\"1`, false},
+	} {
+		for _, file := range []string{globalFile, projectFile, "p/sub/opencode.jsonc"} {
+			if file == projectFile && tc.content != inText {
+				continue // not plain JSON
+			}
+			home, project := layers(t, true, map[string]string{file: tc.content})
+			t.Setenv("SOME_NAME", tc.value)
+			a := planOpenCode(t, New(), home, project)
+			if a.NeedsYes() == tc.clear {
+				t.Errorf("%s in %s: planned %s %q", name, file, a.Action, a.Description)
+			}
+			if told := fmt.Sprintf("%+v %+v", a, a.Waits); strings.Contains(told, "SECRET") {
+				t.Errorf("%s: the plan tells the value: %s", name, told)
+			}
 		}
 	}
 }
@@ -564,6 +599,7 @@ func TestPlan_AC_12_SmallFilesTakeLittleWork(t *testing.T) {
 		"nested":     `{"permission": ` + strings.Repeat(`{"a":`, 2000) + "1" + strings.Repeat("}", 2000) + "}",
 		"sections":   `{"permission": {` + many(`"s%d": {"*": "deny"}`) + `}}`,
 		"switches":   `{"tools": {` + many(`"s%d": false`) + `}}`,
+		"variables":  `{"username": "` + strings.Repeat("{env:SOME_NAME}", 60000) + `"}`,
 		"references": strings.Repeat(" ", 1<<18) + `{"username": "` + strings.Repeat("{file:a}", 80000) + `"}`,
 		"a name":     `{"permission": {"b` + strings.Repeat("*", 100000) + `h": {` + many(`"p%d": "deny"`) + `}}}`,
 	} {
@@ -573,6 +609,7 @@ func TestPlan_AC_12_SmallFilesTakeLittleWork(t *testing.T) {
 				files[file] = content
 			}
 			home, project := layers(t, true, files)
+			t.Setenv("SOME_NAME", strings.Repeat(`"`, 4096))
 			var before, after runtime.MemStats
 			runtime.ReadMemStats(&before)
 			start := time.Now()
@@ -678,6 +715,7 @@ func TestPlan_AC_12_WritesRulesThatWeakenNothing(t *testing.T) {
 		"code in a text":                     {globalFile: `{"command": {"x": {"template": "use {env: {NODE_ENV: \"production\"}} and {file: \"a\"}"}}, "permission": {"edit": "deny"}}`},
 		"rules that a reference takes away":  {globalFile: "{\"model\": \"a/b\", // from {file:name\n\"permission\": {\"bash\": \"deny\"},\n\"username\": \"me\"}"},
 		"code in a comment":                  {globalFile: "{// {env:A or {env:B}\n\"command\": {\"x\": {\"template\": \"return {env: {\\\"A\\\": 1}} as JSON\"}}}"},
+		"an escaped reference in a rule":     {globalFile: `{"permission": {"read": {"\u007benv:X}": "deny", "\u007bfile:y}": "deny"}}}`},
 		"a file named like a placeholder":    {globalFile: `{"permission": {"read": {"**/VARIABLES.md": "deny", "*/VARIABLE": "deny"}}}`},
 		"many words between stars":           {globalFile: `{"permission": {"bash": {"*curl*": "ask", "*wget*": "ask", "*ssh*": "ask", "*nc *": "ask", "*sudo*": "ask", "*docker*": "ask", "*kubectl*": "ask", "*helm*": "ask", "*aws*": "ask", "*gcloud*": "ask", "*npm publish*": "ask", "*terraform*": "ask", "*psql*": "ask", "*mysql*": "ask"}}}`},
 	} {

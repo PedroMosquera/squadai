@@ -121,7 +121,12 @@ func TestReadJSONFile_KeepsWhatOpenCodeReplacesInItsOwnFile(t *testing.T) {
 		`{"a": "{file:B}", "\u007benv:C}": 1}`:                                  "line 1 has",
 		`{"a": "{env:FO\u004f}"}`:                                               "line 1 has",
 		`{"a": "{file:.\/b}"}`:                                                  "line 1 has",
-		`{"a": "{env:USER", "b": true, "c": "{env:MODEL}"}`:                     "has a {env:...}",
+		`{"n": 1e400, "a": "\u007bfile:b}"}`:                                    "line 1 has",
+		`{"a": "{env:\u007d", "b": "}"}`:                                        "line 1 has",
+		`{"a": "say \u007bfile: here"}`:                                         "line 1 has",
+		`{"a": "{file:{env:HOME}/\u006eame}"}`:                                  "line 1 has",
+		`{"a": "{file:{env:HOME}/name"}`:                                        "line 1 has",
+		`{"a": "{env:USER", "b": true, "c": "{env:MODEL}"}`:                     "line 1 has",
 	} {
 		for _, name := range []string{"opencode.json", "settings.json"} {
 			path := filepath.Join(t.TempDir(), name)

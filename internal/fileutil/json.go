@@ -62,22 +62,24 @@ func DecodeJSONFile(path string, data []byte) (map[string]any, error) {
 	return doc, err
 }
 
-var reference = regexp.MustCompile(`\{(env|file):[^}]+\}`)
+// A variable can be part of the path of a file.
+var (
+	reference = regexp.MustCompile(`\{(env|file):(\{env:[^}]+\}|[^}])+\}`)
+	endless   = regexp.MustCompile(`\{(env|file):(\{env:[^}]+\}|[^}])*$`)
+)
 
 // changesReference finds a reference in the valid JSON data that rewriting would
 // change or make. OpenCode looks for them before it reads a file as JSON, so an
 // escape counts as it is written, and one without a "}" goes on behind its text.
 func changesReference(data []byte) *JSONProblem {
-	const reason = "has a {env:...} or {file:...} that rewriting the file would change"
 	data = bytes.TrimPrefix(data, []byte(byteOrderMark))
 	dec := json.NewDecoder(bytes.NewReader(data))
-	same := func(a, b [][]byte) bool { return slices.EqualFunc(a, b, bytes.Equal) }
-	var inTexts [][]byte
+	dec.UseNumber() // a number can be too large for the decoder
 	for {
 		from := dec.InputOffset()
 		token, err := dec.Token()
 		if err != nil {
-			break
+			return nil
 		}
 		text, isText := token.(string)
 		if !isText {
@@ -85,18 +87,14 @@ func changesReference(data []byte) *JSONProblem {
 		}
 		var after bytes.Buffer
 		if err := writeCompact(&after, text); err != nil {
-			break
+			return nil
 		}
-		now := reference.FindAll(data[from:dec.InputOffset()], -1)
-		if !same(now, reference.FindAll(after.Bytes(), -1)) {
-			return &JSONProblem{Line: lineOf(data, int(dec.InputOffset())), Reason: reason}
+		written := data[from:dec.InputOffset()]
+		same := slices.EqualFunc(reference.FindAll(written, -1), reference.FindAll(after.Bytes(), -1), bytes.Equal)
+		if !same || endless.Match(written) || endless.MatchString(text) {
+			return &JSONProblem{Line: lineOf(data, int(dec.InputOffset())), Reason: "has a {env:...} or {file:...} that rewriting the file would change"}
 		}
-		inTexts = append(inTexts, now...)
 	}
-	if !same(inTexts, reference.FindAll(data, -1)) {
-		return &JSONProblem{Reason: reason}
-	}
-	return nil
 }
 
 // DecodeJSONObject decodes data into a generic map. A byte order mark is
