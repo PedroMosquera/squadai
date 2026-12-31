@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -140,6 +141,25 @@ url = "http://docs.example.com/mcp"
 	for _, secret := range []string{fakeGHP, fakeGeneric} {
 		if strings.Contains(string(data), secret) {
 			t.Fatalf("serialized report leaks a secret: %s", data)
+		}
+	}
+}
+
+func TestScan_ReadsSkillsInFoldersWithAnyName(t *testing.T) {
+	for _, name := range []string{"plain", "[client]", "a[b", "a*b"} {
+		dir := filepath.Join(t.TempDir(), name)
+		want := []string{".claude/skills/x/SKILL.md", ".pi/extensions/one.ts", ".pi/extensions/two/index.ts"}
+		for _, file := range want {
+			writeFile(t, dir, file, "token: "+fakeGHP+"\n")
+		}
+		report, err := Scan(dir, AllAdapters(), Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range want {
+			if !slices.ContainsFunc(report.Findings, func(f Finding) bool { return f.File == file }) {
+				t.Errorf("%s: nothing found in %s, scanned %q", name, file, report.Scanned)
+			}
 		}
 	}
 }

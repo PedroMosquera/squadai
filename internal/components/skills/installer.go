@@ -242,11 +242,7 @@ func (i *Installer) planLegacyRemoval(adapter domain.Adapter, projectDir, skills
 		if hasLegacy {
 			candidates = append(candidates, filepath.Join(legacyDir, skillName(rel), "SKILL.md"))
 			// Any group: v0.8 wrote custom skills grouped too, under shared/.
-			grouped, err := filepath.Glob(filepath.Join(legacyDir, "*", skillName(rel), "SKILL.md"))
-			if err != nil {
-				return nil, err
-			}
-			candidates = append(candidates, grouped...)
+			candidates = append(candidates, fileutil.Find(legacyDir, "*", skillName(rel), "SKILL.md")...)
 		}
 		for _, targetPath := range candidates {
 			if seen[targetPath] || fileutil.SameFile(targetPath, filepath.Join(skillsDir, skillName(rel), "SKILL.md")) {
