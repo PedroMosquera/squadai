@@ -26,6 +26,7 @@ type openCodeFile struct {
 	path  string // empty for an object
 	bad   string // why its rules are not known, or empty
 	own   bool   // the project's opencode.json
+	newer bool   // version 1 does not start with it
 }
 
 // variable and fileText are what OpenCode puts something else in for, before it reads a file as JSON.
@@ -260,7 +261,7 @@ func (v openCodeVersion) paths(homeDir, projectDir string, real func(path string
 		config = filepath.Join(xdg, "opencode")
 	}
 	if v == 1 {
-		add(config, "config.json")
+		add(config, "config", "config.json") // it turns an old config into config.json when it starts
 	} else {
 		add(config)
 	}
@@ -341,7 +342,7 @@ func hasOpenCodeFileAbove(dir string) bool {
 // deciding returns f with only what can decide about the tools that SquadAI has rules for, so that
 // nothing else in a file costs work each time it is compared.
 func (f openCodeFile) deciding() openCodeFile {
-	f.bad = f.unclear()
+	f.bad, f.newer = f.unclear(), onlyVersion2(f.doc)
 	tools := ruledTools()
 	doc, order := map[string]any{}, &fileutil.KeyOrder{}
 	for _, key := range []string{"tools", "permission", "permissions"} {
@@ -368,6 +369,22 @@ func (f openCodeFile) deciding() openCodeFile {
 	}
 	f.doc, f.order = doc, order
 	return f
+}
+
+// onlyVersion2 reports whether doc has "permissions", at the top or for an agent. Version 1
+// refuses such a file.
+func onlyVersion2(doc map[string]any) bool {
+	_, found := doc["permissions"]
+	for _, key := range []string{"agents", "agent", "mode"} {
+		agents, _ := doc[key].(map[string]any)
+		for _, agent := range agents {
+			settings, _ := agent.(map[string]any)
+			if _, has := settings["permissions"]; has {
+				found = true
+			}
+		}
+	}
+	return found
 }
 
 // isAbout reports whether the section or switch name can be for one of tools.

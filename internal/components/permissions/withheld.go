@@ -173,7 +173,8 @@ func (c *comparison) read(v openCodeVersion, own openCodeFile) []openCodeFile {
 	files, now := slices.Clone(c.others[v]), own.deciding()
 	for i, f := range files {
 		if f.own {
-			files[i].doc, files[i].order, files[i].bad = now.doc, now.order, now.bad
+			now.path, now.own = f.path, true
+			files[i] = now
 		}
 	}
 	return files
@@ -183,8 +184,8 @@ func (c *comparison) read(v openCodeVersion, own openCodeFile) []openCodeFile {
 func (c *comparison) weakens(before, after openCodeFile) (weaker weakened) {
 	for _, v := range []openCodeVersion{1, 2} {
 		files := c.read(v, before)
-		if v == 1 && slices.ContainsFunc(files, func(f openCodeFile) bool { return f.doc["permissions"] != nil }) {
-			continue // version 1 does not start with such a file
+		if v == 1 && slices.ContainsFunc(files, func(f openCodeFile) bool { return f.newer }) {
+			continue
 		}
 		if n := slices.IndexFunc(files, func(f openCodeFile) bool { return f.bad != "" }); n >= 0 {
 			weaker = weaker.with(loss{rule: c.short(files[n].path) + " may deny (the file " + files[n].bad + ")", unclear: true}, answer{version: v})
