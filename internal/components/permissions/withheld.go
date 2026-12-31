@@ -184,8 +184,8 @@ func (c *comparison) read(v openCodeVersion, own openCodeFile) []openCodeFile {
 func (c *comparison) weakens(before, after openCodeFile) (weaker weakened) {
 	for _, v := range []openCodeVersion{1, 2} {
 		files := c.read(v, before)
-		if v == 1 && slices.ContainsFunc(files, func(f openCodeFile) bool { return f.newer }) {
-			continue
+		if v == 1 && slices.ContainsFunc(files, func(f openCodeFile) bool { return f.newer && f.bad == "" && !f.own }) {
+			continue // the project's own file does not count, its settings can go while SquadAI's rules stay
 		}
 		if n := slices.IndexFunc(files, func(f openCodeFile) bool { return f.bad != "" }); n >= 0 {
 			weaker = weaker.with(loss{rule: c.short(files[n].path) + " may deny (the file " + files[n].bad + ")", unclear: true}, answer{version: v})

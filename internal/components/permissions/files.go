@@ -81,6 +81,9 @@ func (v openCodeVersion) files(homeDir, projectDir string, own *openCodeFile) (f
 			continue
 		}
 		file := asRead(data).deciding()
+		if filepath.Base(path) == "config" && file.bad == "" {
+			continue // version 1 takes it for TOML, which JSON is not, and ignores it
+		}
 		file.path = path
 		files = append(files, file)
 	}
@@ -138,7 +141,7 @@ func (f openCodeFile) sameRules(other openCodeFile) bool {
 	f, other = f.deciding(), other.deciding()
 	a, err := f.order.Marshal(f.doc)
 	b, err2 := other.order.Marshal(other.doc)
-	return err == nil && err2 == nil && bytes.Equal(a, b)
+	return err == nil && err2 == nil && bytes.Equal(a, b) && f.newer == other.newer
 }
 
 // replaced does with data what both versions do: first the variables, everywhere, and then the
@@ -377,9 +380,9 @@ func onlyVersion2(doc map[string]any) bool {
 	_, found := doc["permissions"]
 	for _, key := range []string{"agents", "agent", "mode"} {
 		agents, _ := doc[key].(map[string]any)
-		for _, agent := range agents {
+		for name, agent := range agents {
 			settings, _ := agent.(map[string]any)
-			if _, has := settings["permissions"]; has {
+			if _, has := settings["permissions"]; has && name != "__proto__" { // no name in JavaScript
 				found = true
 			}
 		}

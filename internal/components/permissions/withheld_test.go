@@ -358,6 +358,7 @@ func TestPlan_AC_12_AsksWhenAFileCannotBeRead(t *testing.T) {
 }
 
 func TestPlan_AC_12_KeepsRulesOutThatWeakenAnotherFile(t *testing.T) {
+	t.Setenv("AGENT_NAME", "build")
 	for name, tc := range map[string]struct {
 		files map[string]string
 		want  []string
@@ -366,6 +367,16 @@ func TestPlan_AC_12_KeepsRulesOutThatWeakenAnotherFile(t *testing.T) {
 			[]string{`OpenCode 1 allows and OpenCode 2 asks about some of what`, ` deny, such as bash "*" in ` + shown}},
 		"the old file that OpenCode 1 still takes over": {map[string]string{"home/.config/opencode/config": "[permission]\nbash = \"deny\"\n"},
 			[]string{`with them, OpenCode 1 may allow some of what ~/.config/opencode/config may deny (the file is not valid JSON)`}},
+		"a config that OpenCode 1 ignores": {map[string]string{"home/.config/opencode/config": `{"permissions": [], "permission": "ask"}`, globalFile: `{"permission": {"bash": "deny"}}`},
+			[]string{`OpenCode 1 allows and OpenCode 2 asks about some of what`, ` deny, such as bash "*" in ` + shown}},
+		"an agent from a variable": {map[string]string{globalFile: `{"agent": {"{env:AGENT_NAME}": {"permissions": []}, "build": {}}, "permission": {"bash": "deny"}}`},
+			[]string{`with them, OpenCode 1 and OpenCode 2 may allow some of what ` + shown + ` may deny`}},
+		"an agent that is none": {map[string]string{globalFile: `{"agent": {"__proto__": {"permissions": []}}, "permission": {"bash": "deny"}}`},
+			[]string{`OpenCode 1 allows and OpenCode 2 asks about some of what`}},
+		"a project that OpenCode 1 may read again": {map[string]string{globalFile: `{"permission": {"bash": "ask"}}`, projectFile: `{"agents": {"build": {"permissions": []}}}`},
+			[]string{`with them, OpenCode 1 allows some of what`, ` ask about, such as bash "*" in ` + shown}},
+		"a project with a list that may go": {map[string]string{globalFile: `{"permission": {"bash": "ask"}}`, projectFile: `{"permissions": []}`},
+			[]string{`with them, OpenCode 1 allows some of what`, ` ask about, such as bash "*" in ` + shown}},
 		"agents of version 2 for no tool": {map[string]string{globalFile: `{"permission": {"bash": "deny"}, "agents": {"build": {"permissions": []}}}`},
 			[]string{`with them, OpenCode 2 asks about some of what`}},
 		"one command": {map[string]string{globalFile: `{"permission": {"bash": {"git push*": "deny"}}}`},
@@ -734,7 +745,8 @@ func TestPlan_AC_12_WritesRulesThatWeakenNothing(t *testing.T) {
 		"OpenCode 1 stops at an agent":       {globalFile: `{"permission": {"bash": "ask"}, "agents": {"build": {"permissions": []}}}`},
 		"OpenCode 1 stops at an old agent":   {globalFile: `{"permission": {"bash": "ask"}, "agent": {"mine": {"permissions": [{"action": "shell", "resource": "*", "effect": "deny"}]}}}`},
 		"OpenCode 1 stops at a mode":         {globalFile: `{"permission": {"bash": "ask"}, "mode": {"mine": {"permissions": null}}}`},
-		"OpenCode 1 stops at the project":    {globalFile: `{"permission": {"bash": "ask"}}`, projectFile: `{"agents": {"build": {"permissions": []}}}`},
+		"a config in JSON, which is no TOML": {"home/.config/opencode/config": `{"permission": {"bash": "deny"}}`},
+		"an empty config":                    {"home/.config/opencode/config": "\n"},
 		"a folder called config":             {"home/.config/opencode/config/notes.md": "bash = \"deny\""},
 		"many allowed commands":              {globalFile: `{"permission": {"bash": {` + manyCommands(400) + `}}}`},
 		"a long list and another deny":       {globalFile: longList("npm publish*")},
@@ -1147,7 +1159,9 @@ func answersNow(home, project string, own *openCodeFile) answers {
 	now := answers{}
 	for _, v := range []openCodeVersion{1, 2} {
 		files := v.files(home, project, own)
-		if v == 1 && slices.ContainsFunc(files, func(f openCodeFile) bool { return f.doc["permissions"] != nil }) {
+		if v == 1 && slices.ContainsFunc(files, func(f openCodeFile) bool {
+			return f.doc["permissions"] != nil && f.path != filepath.Join(project, "opencode.json")
+		}) {
 			continue // it does not start with such a file
 		}
 		now[v] = (&comparison{Installer: &Installer{homeDir: home}}).answering(v, files)
