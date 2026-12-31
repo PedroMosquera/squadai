@@ -359,6 +359,7 @@ func TestPlan_AC_12_AsksWhenAFileCannotBeRead(t *testing.T) {
 
 func TestPlan_AC_12_KeepsRulesOutThatWeakenAnotherFile(t *testing.T) {
 	t.Setenv("AGENT_NAME", "build")
+	t.Setenv("AGENT_NOTE", "\n\"steps\": 1 /*")
 	for name, tc := range map[string]struct {
 		files map[string]string
 		want  []string
@@ -370,6 +371,10 @@ func TestPlan_AC_12_KeepsRulesOutThatWeakenAnotherFile(t *testing.T) {
 		"a config that OpenCode 1 ignores": {map[string]string{"home/.config/opencode/config": `{"permissions": [], "permission": "ask"}`, globalFile: `{"permission": {"bash": "deny"}}`},
 			[]string{`OpenCode 1 allows and OpenCode 2 asks about some of what`, ` deny, such as bash "*" in ` + shown}},
 		"an agent from a variable": {map[string]string{globalFile: `{"agent": {"{env:AGENT_NAME}": {"permissions": []}, "build": {}}, "permission": {"bash": "deny"}}`},
+			[]string{`OpenCode 1 allows and OpenCode 2 asks about some of what`}},
+		"an agent from a file": {map[string]string{globalFile: `{"agent": {"build": {"permissions": []}, "{file:./name}": {}}, "permission": {"bash": "deny"}}`},
+			[]string{`OpenCode 1 allows and OpenCode 2 asks about some of what`}},
+		"an agent that a value comments out": {map[string]string{globalFile: "{\"permission\": {\"bash\": \"deny\"}, // {env:AGENT_NOTE}\n\"agent\": {\"mine\": {\"permissions\": []}} /**/}"},
 			[]string{`with them, OpenCode 1 and OpenCode 2 may allow some of what ` + shown + ` may deny`}},
 		"an agent that is none": {map[string]string{globalFile: `{"agent": {"__proto__": {"permissions": []}}, "permission": {"bash": "deny"}}`},
 			[]string{`OpenCode 1 allows and OpenCode 2 asks about some of what`}},

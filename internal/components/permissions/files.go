@@ -374,18 +374,20 @@ func (f openCodeFile) deciding() openCodeFile {
 	return f
 }
 
-// onlyVersion2 reports whether doc has "permissions", at the top or for an agent. Version 1
-// refuses such a file.
+// onlyVersion2 reports whether doc is sure to have "permissions", at the top or for an agent.
+// Version 1 refuses such a file.
 func onlyVersion2(doc map[string]any) bool {
 	_, found := doc["permissions"]
 	for _, key := range []string{"agents", "agent", "mode"} {
 		agents, _ := doc[key].(map[string]any)
+		refused, sure := false, true
 		for name, agent := range agents {
 			settings, _ := agent.(map[string]any)
-			if _, has := settings["permissions"]; has && name != "__proto__" { // no name in JavaScript
-				found = true
-			}
+			_, has := settings["permissions"]
+			refused = refused || has && name != "__proto__" // no name in JavaScript
+			sure = sure && !strings.Contains(name, unknown) // it may be the name of another one
 		}
+		found = found || refused && sure
 	}
 	return found
 }
