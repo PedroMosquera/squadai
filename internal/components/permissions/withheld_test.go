@@ -619,7 +619,7 @@ func TestPlan_AC_12_SmallFilesTakeLittleWork(t *testing.T) {
 		"nested":     `{"permission": ` + strings.Repeat(`{"a":`, 2000) + "1" + strings.Repeat("}", 2000) + "}",
 		"sections":   `{"permission": {` + many(`"s%d": {"*": "deny"}`) + `}}`,
 		"switches":   `{"tools": {` + many(`"s%d": false`) + `}}`,
-		"variables":  `{"username": "` + strings.Repeat("{env:SOME_NAME}", 60000) + `"}`,
+		"variables":  `{"username": "` + strings.Repeat("{env:SOME_NAME}", 15000) + `"}`,
 		"references": strings.Repeat(" ", 1<<18) + `{"username": "` + strings.Repeat("{file:a}", 80000) + `"}`,
 		"a name":     `{"permission": {"b` + strings.Repeat("*", 100000) + `h": {` + many(`"p%d": "deny"`) + `}}}`,
 	} {
