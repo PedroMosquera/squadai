@@ -587,6 +587,26 @@ func TestPlan_AC_12_AValueCanChangeTheFileAroundIt(t *testing.T) {
 	}
 }
 
+func TestPlan_AC_12_TheProjectsFileCountsAtAnySize(t *testing.T) {
+	const global = `{"permission": {"bash": {"rm *": "deny", "git push*": "deny"}}}`
+	for name, content := range map[string]string{
+		"a long text":                 `{"command": {"big": {"template": "` + strings.Repeat("x", 1100000) + `"}}}`,
+		"a long text and a variable":  `{"username": "{env:SOME_NAME}", "command": {"big": {"template": "` + strings.Repeat("x", 1100000) + `"}}}`,
+		"small, but long with indent": `{"username": ` + strings.Repeat(`{"a":`, 800) + "1" + strings.Repeat("}", 800) + "}",
+	} {
+		t.Setenv("SOME_NAME", "a value longer than its reference")
+		home, project := layers(t, true, map[string]string{globalFile: global, projectFile: content})
+		a := planOpenCode(t, New(), home, project)
+		if !a.NeedsYes() || !strings.Contains(a.Description, `bash "rm *"`) {
+			t.Errorf("%s: planned %s %.300q, want a question about the global denies", name, a.Action, a.Description)
+		}
+		home, project = layers(t, true, map[string]string{projectFile: content})
+		if a := planOpenCode(t, New(), home, project); a.NeedsYes() {
+			t.Errorf("%s, nothing global: planned %s %.300q", name, a.Action, a.Description)
+		}
+	}
+}
+
 func TestPlan_AC_12_SmallFilesTakeLittleWork(t *testing.T) {
 	many := func(format string) string {
 		var all []string

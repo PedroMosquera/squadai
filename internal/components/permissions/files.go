@@ -111,7 +111,7 @@ func asRead(data []byte) openCodeFile {
 	for _, with := range []func(string) string{os.Getenv, inJSON} {
 		text := replaced(data, with)
 		if text == nil {
-			file.bad = "is larger than 1 MB with the values of {env:...}"
+			file.bad = "gets more than 1 MB larger with the values of {env:...}"
 			return file
 		}
 		if actual := parsed(text); actual.bad == "" {
@@ -142,18 +142,18 @@ func (f openCodeFile) sameRules(other openCodeFile) bool {
 
 // replaced does with data what both versions do: first the variables, everywhere, and then the
 // files, but not on a line that starts with "//". Files are not read, and one can hold the end of
-// a comment. It returns nil when the values make too much of a file.
+// a comment. It returns nil when the values add more than maxFile.
 func replaced(data []byte, value func(name string) string) []byte {
-	size := len(data)
+	added := 0
 	data = variable.ReplaceAllFunc(data, func(reference []byte) []byte {
-		if size > maxFile {
+		if added > maxFile {
 			return nil
 		}
 		text := value(string(reference[len("{env:") : len(reference)-1]))
-		size += len(text) - len(reference)
+		added += len(text) - len(reference)
 		return []byte(text)
 	})
-	if size > maxFile {
+	if added > maxFile {
 		return nil
 	}
 	var out []byte
