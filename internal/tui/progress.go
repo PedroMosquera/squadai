@@ -1,12 +1,15 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/PedroMosquera/squadai/internal/cli"
 	"github.com/PedroMosquera/squadai/internal/domain"
+	"github.com/PedroMosquera/squadai/internal/exitcode"
 )
 
 func (m Model) runningPage() page {
@@ -37,7 +40,7 @@ func (m Model) applyBranches() []branch {
 	for _, g := range m.review.groups {
 		total := 0
 		for _, i := range g.entries {
-			if e := m.review.shown[i]; e.Action != domain.ActionSkip && !m.applyKept[e.TargetPath] {
+			if e := m.review.shown[i]; e.Action != domain.ActionSkip && !m.applyKept[i] {
 				total++
 			}
 		}
@@ -70,7 +73,10 @@ func progressBar(done, total, width int) string {
 func (m Model) resultPage() page {
 	width := m.canvas().inner()
 	p := page{title: m.task.done, side: projectName(), scrolls: true, keys: []keyHint{{"enter", "menu"}, {"↑↓", "scroll"}}}
-	if m.err != nil {
+	if waiting := m.waitingRules(width); waiting != nil {
+		p.add(successStyle.Bold(true).Render("✓ Applied all but what waits for your yes"))
+		p.add(waiting...)
+	} else if m.err != nil {
 		p.title = m.task.failed
 		p.add(styled(errorStyle, wrap("✗ "+visible(m.err.Error()), width))...)
 	} else {
@@ -92,6 +98,15 @@ func (m Model) resultPage() page {
 		p.add(styled(mutedStyle, outputLines(m.output, width))...)
 	}
 	return p
+}
+
+// waitingRules says which rules wait for a yes and what to do, or nothing.
+func (m Model) waitingRules(width int) []string {
+	var known *exitcode.AppError
+	if !errors.Is(m.err, cli.ErrRulesLeftOut) || !errors.As(m.err, &known) {
+		return nil
+	}
+	return append(append(styled(warnStyle, wrap("! "+visible(known.Msg), width)), ""), wrap(visible(known.Hint), width)...)
 }
 
 func (m Model) doneText() string {

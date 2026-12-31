@@ -113,3 +113,13 @@ func TestKeyOrder_ChangesToACloneLeaveTheOriginalAlone(t *testing.T) {
 		t.Errorf("keys of z in the clone = %v", got)
 	}
 }
+
+func TestReadKeyOrder_ANumberThatIsTooLargeKeepsTheOrder(t *testing.T) {
+	order := ReadKeyOrder([]byte(`{"b": {"limit": 1e400, "a": 1}, "a": [-1e999]}`))
+	if got, want := order.Keys(), []string{"b", "a"}; !slices.Equal(got, want) {
+		t.Errorf("got the keys %v, want %v", got, want)
+	}
+	if got, want := order.Child("b").Keys(), []string{"limit", "a"}; !slices.Equal(got, want) {
+		t.Errorf("got the keys %v in b, want %v", got, want)
+	}
+}

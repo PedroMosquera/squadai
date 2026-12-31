@@ -11,11 +11,9 @@ import (
 // Preview implements domain.Previewer for the permissions installer. It
 // returns one entry per planned action with a unified diff.
 //
-// Permissions does not surface top-level key conflicts here: its Apply is
-// already user-preserving (Claude's `permissions.deny` / `permissions.ask`
-// arrays are appended to, not overwritten; OpenCode's `permission` map is
-// deep-merged). The diff is enough for the review screen — the user can
-// see exactly what Apply would change.
+// Nothing here is a conflict: Apply adds to what the user has (Claude's
+// `permissions.deny` and `permissions.ask`, OpenCode's `permission`). An action
+// that needs a yes of the user carries its question itself.
 func (i *Installer) Preview(adapter domain.Adapter, homeDir, projectDir string) ([]domain.PreviewEntry, error) {
 	actions, err := i.Plan(adapter, homeDir, projectDir)
 	if err != nil {
@@ -29,7 +27,6 @@ func (i *Installer) Preview(adapter domain.Adapter, homeDir, projectDir string) 
 			Action:     action.Action,
 			TargetPath: action.TargetPath,
 		}
-
 		if action.Action == domain.ActionSkip {
 			entries = append(entries, entry)
 			continue

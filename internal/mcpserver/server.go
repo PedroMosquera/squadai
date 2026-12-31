@@ -7,10 +7,13 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+
+	"github.com/PedroMosquera/squadai/internal/exitcode"
 )
 
 // ─── JSON-RPC 2.0 wire types ──────────────────────────────────────────────────
@@ -181,8 +184,13 @@ func (s *Server) handleToolCall(base response, rawParams json.RawMessage) respon
 	output := buf.String()
 
 	if runErr != nil {
+		text := fmt.Sprintf("Error: %v\n", runErr)
+		var known *exitcode.AppError
+		if errors.As(runErr, &known) && known.Hint != "" {
+			text += known.Hint + "\n"
+		}
 		base.Result = callResult{
-			Content: []textContent{{Type: "text", Text: fmt.Sprintf("Error: %v\n\n%s", runErr, output)}},
+			Content: []textContent{{Type: "text", Text: text + "\n" + output}},
 			IsError: true,
 		}
 		return base

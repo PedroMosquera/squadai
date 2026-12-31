@@ -110,14 +110,14 @@ func inspectData(projectDir, path string, data []byte, all bool, parts []string)
 	}
 	if stale.Unreadable {
 		if isJSON {
-			return notWritable(data), nil
+			return notWritable(path, data), nil
 		}
 		return Removal{Kind: Keep, Why: NotPlainTOML + stale.Problem.Error()}, nil
 	}
 	content, found, empty := stale.Stripped, stale.Found, stale.OnlySquadAI
 	if len(parts) == 0 && isJSON {
 		if hidesHooks(data) {
-			return notWritable(data), nil
+			return notWritable(path, data), nil
 		}
 		if content, found, empty, err = stripHooks(data, stale); err != nil {
 			return Removal{}, fmt.Errorf("read %s: %w", path, err)
@@ -152,8 +152,8 @@ func hidesHooks(data []byte) bool {
 	return err != nil && hooks.MentionsOwned(data)
 }
 
-func notWritable(data []byte) Removal {
-	_, err := fileutil.DecodeJSONObject(data)
+func notWritable(path string, data []byte) Removal {
+	_, err := fileutil.DecodeJSONFile(path, data)
 	return Removal{Kind: Keep, Why: fmt.Sprintf("%v, so SquadAI cannot take its entries out", err)}
 }
 

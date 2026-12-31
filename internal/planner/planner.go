@@ -175,7 +175,7 @@ func (p *Planner) planComponents(cfg *domain.MergedConfig, adapters []domain.Ada
 			}
 			actions = append(actions, settingsActions...)
 			for _, a := range settingsActions {
-				if a.Action != domain.ActionUpdate || a.Stays() {
+				if a.Action == domain.ActionSkip {
 					continue
 				}
 				if settled[a.TargetPath], err = p.settingsInstaller.RenderContent(a); err != nil {
@@ -192,10 +192,23 @@ func (p *Planner) planComponents(cfg *domain.MergedConfig, adapters []domain.Ada
 			}
 			for i, a := range permActions {
 				if content := settled[a.TargetPath]; content != nil {
-					permActions[i] = p.permissionsInstaller.After(a, content)
+					if permActions[i], err = p.permissionsInstaller.After(a, content); err != nil {
+						return nil, fmt.Errorf("plan permissions for %s: %w", adapter.ID(), err)
+					}
+					permissions.HoldSettings(actions, permActions[i])
 				}
 			}
 			actions = append(actions, permActions...)
+		} else {
+			for _, a := range actions {
+				if content := settled[a.TargetPath]; content != nil && a.Component == domain.ComponentSettings {
+					rules, err := p.permissionsInstaller.AfterSettingsOnly(a, homeDir, projectDir, content)
+					if err != nil {
+						return nil, fmt.Errorf("plan settings for %s: %w", adapter.ID(), err)
+					}
+					permissions.HoldSettings(actions, rules)
+				}
+			}
 		}
 
 		// MCP component.

@@ -422,7 +422,7 @@ func TestInstaller_C_1_AC_4_TheUpgradeNeverMakesOpenCodeLessStrict(t *testing.T)
 				}
 				var last writtenRule
 				for _, r := range old {
-					if openCodeMatch(version, r.action, "read") && openCodeMatch(version, r.pattern, file) {
+					if openCodeMatch(r.action, "read") && openCodeMatch(r.pattern, file) {
 						last = r
 					}
 				}

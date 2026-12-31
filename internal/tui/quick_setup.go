@@ -298,10 +298,15 @@ func (m Model) styleName() string {
 func (m Model) quickDonePage() page {
 	width := m.canvas().inner()
 	p := page{title: "Setup done", side: projectName(), scrolls: true, keys: []keyHint{{"enter", "menu"}}}
-	if m.blocked == 0 {
-		p.add(successStyle.Bold(true).Render("✓ You're all set"))
-	} else {
+	waiting := m.waitingRules(width)
+	if waiting != nil {
+		p.add(warnStyle.Bold(true).Render("! Set up, except for SquadAI's permission rules"))
+		p.add(append(waiting, "")...)
+	}
+	if m.blocked > 0 {
 		p.add(warnStyle.Bold(true).Render("! Set up, except for " + count(m.blocked, "file", "files")))
+	} else if waiting == nil {
+		p.add(successStyle.Bold(true).Render("✓ You're all set"))
 	}
 	p.add(wrap("Open your AI tool in this folder and start working. SquadAI made "+count(m.writes, "change", "changes")+" and a backup.", width)...)
 	if done := m.applyBranches(); len(done) > 0 {

@@ -1,15 +1,19 @@
 package permissions
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 
 	"github.com/PedroMosquera/squadai/internal/domain"
 	"github.com/PedroMosquera/squadai/internal/fileutil"
@@ -107,6 +111,7 @@ func init() {
 // It merges a security overlay into each supported adapter's project settings
 // file (deep-merge, preserving user keys).
 type Installer struct {
+	homeDir    string
 	projectDir string
 	declared   map[string]domain.AdapterConfig
 }
@@ -130,7 +135,7 @@ func (i *Installer) ID() domain.ComponentID {
 // Plan computes what actions are needed for the permissions component on the
 // given adapter.
 func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]domain.PlannedAction, error) {
-	i.projectDir = projectDir
+	i.homeDir, i.projectDir = homeDir, projectDir
 
 	if !adapter.SupportsComponent(domain.ComponentPermissions) {
 		return nil, nil
@@ -172,7 +177,13 @@ func (i *Installer) Plan(adapter domain.Adapter, homeDir, projectDir string) ([]
 	case hasPermissionsMarker(existing) && len(missing)+len(against) == 0:
 		action.Action, action.Description = domain.ActionSkip, "permissions overlay already present"+keptNotes(adapter.ID(), existing, orderOf(projectDir, targetPath))
 	}
-	return []domain.PlannedAction{managed.LeaveAsIs(action, err)}, nil
+	if err != nil {
+		return []domain.PlannedAction{managed.LeaveAsIs(action, err)}, nil
+	}
+	if action, err = i.withhold(action, existing, orderOf(projectDir, targetPath)); err != nil {
+		return nil, err
+	}
+	return []domain.PlannedAction{action}, nil
 }
 
 // readSettings is fileutil.ReadJSONFile, with a *fileutil.JSONProblem also for
@@ -188,18 +199,31 @@ func readSettings(projectDir, path string, agent domain.AgentID) (map[string]any
 	return doc, nil
 }
 
-// After returns action, one of Plan, for a file that gets content first. A rule
-// that the settings drop can leave room for one of the overlay.
-func (i *Installer) After(action domain.PlannedAction, content []byte) domain.PlannedAction {
+// After returns action, one of Plan, for a file that gets content first. The settings can
+// drop a rule and leave room for one of the overlay, or add one that it has to respect.
+func (i *Installer) After(action domain.PlannedAction, content []byte) (domain.PlannedAction, error) {
+	if action.NeedsYes() {
+		action = action.AfterYes()
+	}
 	doc, err := fileutil.DecodeJSONObject(content)
-	if action.Action != domain.ActionSkip || action.Stays() || err != nil {
-		return action
+	if action.Stays() || err != nil {
+		return action, nil // Apply says what is wrong with the file
 	}
-	missing, against, err := i.missingFrom(i.projectDir, doc, fileutil.ReadKeyOrder(content), action.TargetPath, action.Agent)
-	if err == nil && len(missing)+len(against) > 0 {
-		action.Action, action.Description = domain.ActionUpdate, planDescription(action.Agent, doc, fileutil.ReadKeyOrder(content))
+	order := fileutil.ReadKeyOrder(content)
+	missing, against, err := i.missingFrom(i.projectDir, doc, order, action.TargetPath, action.Agent)
+	if err != nil {
+		return action, err
 	}
-	return action
+	if len(missing)+len(against) > 0 {
+		if action.Action == domain.ActionSkip {
+			action.Action = domain.ActionUpdate
+		}
+		action.Description = planDescription(action.Agent, doc, order)
+	}
+	if action, err = i.withhold(action, doc, order); err != nil {
+		return action, err
+	}
+	return i.uncovers(action, doc, order)
 }
 
 // orderOf returns the order of the file at path, or an empty one when it cannot be read.
@@ -222,7 +246,7 @@ func (i *Installer) missingRules(projectDir string, doc map[string]any, path str
 }
 
 func (i *Installer) missingFrom(projectDir string, doc map[string]any, order *fileutil.KeyOrder, path string, agent domain.AgentID) (missing, against []string, err error) {
-	before, merged, gone, err := i.withOverlay(projectDir, path, doc, order, agent)
+	before, merged, gone, err := i.withOverlay(projectDir, path, doc, order.Clone(), agent)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -570,7 +594,8 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 
 	existing, err := readSettings(projectDir, targetPath, adapter.ID())
 	if managed.Unwritable(err) {
-		return SetByUser(projectDir, targetPath, adapter.ID()), nil
+		left, err := i.VerifyLeft(adapter, homeDir, projectDir)
+		return append(SetByUser(projectDir, targetPath, adapter.ID()), left...), err
 	}
 	if err != nil || existing == nil {
 		return []domain.VerifyResult{
@@ -603,7 +628,24 @@ func (i *Installer) Verify(adapter domain.Adapter, homeDir, projectDir string) (
 		}
 		present.Passed, present.Severity, present.Message = false, domain.SeverityWarning, goes
 	}
-	return append([]domain.VerifyResult{present}, SetByUser(projectDir, targetPath, adapter.ID())...), nil
+	results := append([]domain.VerifyResult{present}, SetByUser(projectDir, targetPath, adapter.ID())...)
+	left, err := i.VerifyLeft(adapter, homeDir, projectDir)
+	return append(results, left...), err
+}
+
+// VerifyLeft checks the rules that are in the settings file, also when the setup does without the
+// permissions, because they stay there.
+func (i *Installer) VerifyLeft(adapter domain.Adapter, homeDir, projectDir string) ([]domain.VerifyResult, error) {
+	if adapter.ID() != domain.AgentOpenCode {
+		return nil, nil
+	}
+	i.homeDir, i.projectDir = homeDir, projectDir
+	path := settingsPath(adapter, projectDir)
+	doc, err := readSettings(projectDir, path, adapter.ID())
+	if err != nil && !managed.Unwritable(err) || doc == nil {
+		return nil, nil // a file that cannot be read has no rules to compare
+	}
+	return i.weakenedByOurs(path, doc)
 }
 
 // SetByUser warns about each setting in the file at path that has one value, and
@@ -722,6 +764,21 @@ func (i *Installer) merge(action domain.PlannedAction) (before, merged map[strin
 		return nil, nil, nil, nil, err
 	}
 	return before, merged, gone, content, nil
+}
+
+// RenderOver is RenderContent for a file that gets content first.
+func (i *Installer) RenderOver(action domain.PlannedAction, content []byte) ([]byte, error) {
+	doc, err := fileutil.DecodeJSONObject(content)
+	if err != nil {
+		return nil, err
+	}
+	order := fileutil.ReadKeyOrder(content)
+	_, merged, _, err := i.withOverlay(i.projectDir, action.TargetPath, doc, order, action.Agent)
+	if err != nil {
+		return nil, err
+	}
+	merged[metaKey] = metaValue
+	return order.Marshal(merged)
 }
 
 // withOverlay returns doc, read from path, with the overlay merged in, and order follows. before
@@ -992,7 +1049,7 @@ func mergeClaudePermissions(existing interface{}, overlay interface{}) interface
 }
 
 // openCodeVersion is how one major version of OpenCode reads its permission file: 2 has other
-// names for some tools and treats a backslash as a slash.
+// names for some tools.
 type openCodeVersion int
 
 // versionsWith returns the versions that have a tool with this name.
@@ -1018,11 +1075,9 @@ func (v openCodeVersion) switched(name string) string {
 	return name
 }
 
-func (v openCodeVersion) glob(pattern string) string {
-	if v == 2 {
-		return strings.ReplaceAll(pattern, `\`, "/")
-	}
-	return pattern
+// slashes returns pattern as OpenCode compares it.
+func slashes(pattern string) string {
+	return strings.ReplaceAll(pattern, `\`, "/")
 }
 
 // toolSwitches is what "tools" in an OpenCode file switches on and off, as the word of a rule
@@ -1130,8 +1185,8 @@ func (t toolSwitches) deny(permission map[string]any, order *fileutil.KeyOrder, 
 				switch {
 				case !isRule:
 				case effect == "deny":
-					denied = denied || Covers(v.glob(glob), v.glob(pattern))
-				case overlaps(v.glob(glob), v.glob(pattern)):
+					denied = denied || Covers(slashes(glob), slashes(pattern))
+				case overlaps(slashes(glob), slashes(pattern)):
 					denied = false
 				}
 			}
@@ -1416,13 +1471,13 @@ func placeRule(sections map[string]map[string]any, order *fileutil.KeyOrder, too
 				case !isRule:
 				case glob == pattern && effect != want:
 					return 0, false
-				case Covers(v.glob(glob), v.glob(pattern)):
+				case Covers(slashes(glob), slashes(pattern)):
 					denied = effect == "deny"
 					weakens = denied && (!reached || isTarget)
 					if isTarget {
 						place = i + 1
 					}
-				case !reached && effect == "deny" && overlaps(v.glob(glob), v.glob(pattern)):
+				case !reached && effect == "deny" && overlaps(slashes(glob), slashes(pattern)):
 					weakens = true
 				}
 			}
@@ -1458,7 +1513,7 @@ func SameTool(a, b string) bool {
 
 // Overlap reports whether some command matches both patterns, in a version of OpenCode.
 func Overlap(a, b string) bool {
-	return overlaps(a, b) || overlaps(openCodeVersion(2).glob(a), openCodeVersion(2).glob(b))
+	return overlaps(a, b) || overlaps(slashes(a), slashes(b))
 }
 
 // Weakens reports whether the rules under the name section, read after those
@@ -1578,16 +1633,30 @@ func inOrder(permission any, order *fileutil.KeyOrder) []rule {
 	order = order.Clone()
 	var rules []rule
 	sections := openCodeSection(permission, order)
-	for _, name := range order.Keys() {
+	for _, name := range asEntries(order) {
 		globs := order.Child(name)
 		section := openCodeSection(sections[name], globs)
-		for _, glob := range globs.Keys() {
+		for _, glob := range asEntries(globs) {
 			if effect, isRule := section[glob].(string); isRule {
 				rules = append(rules, rule{name, glob, effect})
 			}
 		}
 	}
 	return rules
+}
+
+// asEntries returns the keys of order as a JavaScript program lists them: whole numbers first and
+// by size, and without "__proto__".
+func asEntries(order *fileutil.KeyOrder) []string {
+	place := func(key string) uint64 {
+		if n, err := strconv.ParseUint(key, 10, 32); err == nil && strconv.FormatUint(n, 10) == key {
+			return n
+		}
+		return math.MaxUint32 // the first number that is a name like any other
+	}
+	keys := slices.DeleteFunc(order.Keys(), func(key string) bool { return key == "__proto__" })
+	slices.SortStableFunc(keys, func(a, b string) int { return cmp.Compare(place(a), place(b)) })
+	return keys
 }
 
 // overlaps reports whether some string matches both globs.
@@ -1600,8 +1669,8 @@ func overlaps(a, b string) bool {
 // compareGlobs matches one glob against another. When expand is set, "*" and "?" in narrow stand
 // for any text and any letter. Otherwise they stand for themselves: only "*" matches "*".
 func compareGlobs(broad, narrow string, expand bool) bool {
-	a, b := []rune(broad), []rune(narrow)
-	next, cur := make([]bool, len(b)+1), make([]bool, len(b)+1) // next[j]: a[i+1:] matches b[j:]
+	a, b := utf16.Encode([]rune(broad)), utf16.Encode([]rune(narrow)) // OpenCode's "?" is one unit of it
+	next, cur := make([]bool, len(b)+1), make([]bool, len(b)+1)       // next[j]: a[i+1:] matches b[j:]
 	for i := len(a); i >= 0; i-- {
 		for j := len(b); j >= 0; j-- {
 			switch {

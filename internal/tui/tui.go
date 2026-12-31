@@ -128,7 +128,7 @@ type Model struct {
 	reviewReply chan<- domain.ReviewDecision
 	writes      int               // changes made
 	applyBefore map[string]string // what the listed files held
-	applyKept   map[string]bool   // listed files that did not change
+	applyKept   map[int]bool      // indexes of the listed changes that were not made
 	blocked     int               // files that the last apply could not set up
 
 	applyProgressCh <-chan pipeline.Event
@@ -263,8 +263,12 @@ func (m Model) startApply() (Model, tea.Cmd) {
 		err := cli.RunApplyWithProgress(nil, &buf, sink)
 		close(ch)
 		result := commandResult{output: buf.String(), err: err}
-		if err == nil {
+		left := errors.Is(err, cli.ErrRulesLeftOut)
+		if err == nil || left {
 			result.blocked = len(loadHomeState(m.homeDir).blocked)
+		}
+		if left {
+			result.blocked-- // the page names the file that waits for a yes by itself
 		}
 		return result
 	}
@@ -351,14 +355,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			for ev := range m.applyProgressCh { // closed when the apply ended
 				m = m.addEvent(ev)
 			}
-			if msg.err == nil {
+			if msg.err == nil || errors.Is(msg.err, cli.ErrRulesLeftOut) {
 				m = m.forgetUnchanged()
 			}
 		}
 		switch {
 		case errors.Is(msg.err, cli.ErrApplyCanceled):
 			return m.show(screenApplyCanceled), nil
-		case m.setupFlow && msg.err == nil:
+		case m.setupFlow && (msg.err == nil || errors.Is(msg.err, cli.ErrRulesLeftOut)):
 			m = m.show(screenQuickDone)
 		default:
 			m = m.show(screenResult)
@@ -403,13 +407,14 @@ func (m Model) addEvent(ev pipeline.Event) Model {
 	return m
 }
 
-// forgetUnchanged takes the files out of the result in which the user kept
-// everything.
+// forgetUnchanged takes the changes out of the result that wait for a yes, and
+// those of files in which the user kept everything.
 func (m Model) forgetUnchanged() Model {
-	m.applyKept = make(map[string]bool)
-	for _, e := range m.review.shown {
-		if before, listed := m.applyBefore[e.TargetPath]; listed && before == contentOf(e.TargetPath) {
-			m.applyKept[e.TargetPath] = true
+	m.applyKept = make(map[int]bool)
+	for i, e := range m.review.shown {
+		before, listed := m.applyBefore[e.TargetPath]
+		if waitsForYes(e) && errors.Is(m.err, cli.ErrRulesLeftOut) || listed && before == contentOf(e.TargetPath) {
+			m.applyKept[i] = true
 			m.writes--
 		}
 	}

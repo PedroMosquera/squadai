@@ -228,6 +228,8 @@ Dry run: 2 action(s) would be executed.
 
 On failure, the output includes the backup ID and instructions for manual restore.
 
+When SquadAI's rules in `opencode.json` would weaken a stricter rule in another OpenCode file, `apply` asks in its review. Without a yes it leaves them out, writes the rest and exits 6 (`E-601`), with `"success": false` in `--json`. See [Troubleshooting](troubleshooting.md).
+
 Ctrl-C (or `SIGTERM`) stops `apply` after the step it is in and puts every file back, as after a failed step, and removes the folders it made. It then exits 2 (`E-304`). A second Ctrl-C ends the program at once and can leave files half updated.
 
 > **`apply` is idempotent** — re-running it is safe and skips up-to-date files automatically.
@@ -254,7 +256,7 @@ Ctrl-C (or `SIGTERM`) stops `apply` after the step it is in and puts every file 
 - Files that SquadAI has no record of stay. The record is `.squadai/managed.json`, so commit it with the project and do not delete it. After a merge conflict in it, run `apply`: it keeps what both sides have on record. Do not take one side alone, or SquadAI loses track of what the other one added. `verify` and `remove` name each server that is as the setup wants it but not on record. They leave it, because it may be yours. If it is not, take it out of the file and run `apply`, which writes it again and records it
 - Only `project.json` and `policy.json` decide. A tool or part they do not mention stays, even when your personal settings switch it off, because a teammate may use it. To clear the files of a tool nobody uses, set it to `"enabled": false` in `project.json`. SquadAI knows about a teammate's own tool from the first `apply` they run with this version
 - Nothing outside the project goes because of a symbolic link in it
-- Permission rules stay when you switch the `permissions` part off
+- Permission rules stay when you switch the `permissions` part off. To go without them, delete them from the file too
 
 **Files you share with SquadAI.** Your text and settings stay in files such as `AGENTS.md`, `.mcp.json` and `.vscode/settings.json`.
 

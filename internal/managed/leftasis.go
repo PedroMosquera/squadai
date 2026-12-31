@@ -103,13 +103,19 @@ func LeftAsIsResults(projectDir string, actions []domain.PlannedAction, strict b
 			Path:      path,
 			Message:   strings.ReplaceAll(a.Description, a.TargetPath, path),
 		}
+		way := "Change that by hand, or make room for it and run 'squadai apply'"
+		if a.Waits != nil {
+			way = a.Waits.Instead
+		}
 		var problem *fileutil.JSONProblem
 		if _, err := fileutil.ReadJSONFile(a.TargetPath); errors.As(err, &problem) && problem.Broken {
 			r.Passed, r.Severity = false, domain.SeverityError
 			r.Message += ". Fix it and run 'squadai apply' again"
 		} else if strict && len(a.Unmet) > 0 {
 			r.Passed, r.Severity = false, domain.SeverityError
-			r.Message += ". Change that by hand, or make room for it and run 'squadai apply'"
+			r.Message += ". " + way
+		} else if a.Waits != nil {
+			r.Message += ". " + way
 		}
 		results = append(results, r)
 	}

@@ -1,6 +1,7 @@
 package fileutil
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -69,21 +70,30 @@ func TestDecodeJSONObject_SaysWhereAndWhyAFileCannotBeRewritten(t *testing.T) {
 		doc    map[string]any
 	}{
 		"line comment":            {"{\n  // why\n  " + rest + "\n}", 2, "comment", mine},
+		"comment of an old Mac":   {"{\n  // why\r  " + rest + "\n}", 2, "comment", mine},
 		"comment after a value":   {"{\n  " + rest + " // why, }\n}", 3, "comment", mine},
 		"block comment":           {"{\n  " + rest + "\n/* a\n , b */}", 4, "comment", mine},
 		"comment before the file": {"\uFEFF// mine\n{" + rest + "}", 1, "comment", mine},
 		"comma before a brace":    {"{\n  " + rest + ",\n}", 3, "comma", mine},
 		"comma before a bracket":  {"{\"a\": [\n1,\n2,\n]}", 3, "comma", map[string]any{"a": []any{1.0, 2.0}}},
+		"comma after a text":      {"{\"a\": [\n\"x\",]}", 2, "comma", map[string]any{"a": []any{"x"}}},
 		"comma, comment, brace":   {"{\n  " + rest + ", // why\n}", 3, "comma", mine},
 		"only a comment":          {"\n// {}\n", 2, "comment", map[string]any{}},
 		"key twice":               {"{\n  \"b\": {\"a\": 1},\n  \"a\": 1,\n  \"b\":\n 2}", 4, `"b" twice`, map[string]any{"a": 1.0, "b": 2.0}},
 		"another encoding":        {"{\n  \"a\": \"Jos\xe9\"\n}", 2, "not in UTF-8", map[string]any{"a": "Jos\uFFFD"}},
 		"half a character":        {"{\"a\":\n\"\\ud83d\"}", 2, "not in UTF-8", map[string]any{"a": "\uFFFD"}},
+		"half beside a whole":     {"{\"a\":\n\"\\ufffd\\ud83d\"}", 2, "not in UTF-8", map[string]any{"a": "\uFFFD\uFFFD"}},
+		"half beside a backslash": {`{"a": "\\ufffd\ud83d"}`, 1, "not in UTF-8", map[string]any{"a": `\ufffd` + "\uFFFD"}},
+		"key twice after 1e400":   {"{\"n\": 1e400,\n\"b\": 1, \"b\": 2}", 2, `"b" twice`, map[string]any{"n": json.Number("1e400"), "b": 2.0}},
 		"key twice in a list":     {"{\"a\": [{\"b\": 1}, {\"b\": [],\n\"\\u0062\": 2}]}", 2, `"b" twice`, map[string]any{"a": []any{map[string]any{"b": 1.0}, map[string]any{"b": 2.0}}}},
 		"no comma":                {"{\n  \"a\": 1\n  \"b\": 2\n}", 3, "not valid JSON", nil},
 		"comment and no comma":    {"{ // why\n  \"a\": 1\n  \"b\": 2\n}", 3, "not valid JSON", nil},
 		"ends too early":          {"{\n  \"a\": 1,\n", 2, "not valid JSON", nil},
 		"open comment":            {"{\n  \"a\": 1 /* why\n}", 2, "not valid JSON", nil},
+		"open comment at the end": {"{\n  \"a\": 1\n}\n/* why *\n", 4, "not valid JSON", nil},
+		"no end of a comment":     {"{\n  \"a\": 1\n}\n/*/", 4, "not valid JSON", nil},
+		"only a comma in braces":  {"{\n  \"a\": {,}\n}", 2, "not valid JSON", nil},
+		"only a comma in a list":  {"{\n  \"a\": [ // why\n,]\n}", 3, "not valid JSON", nil},
 		"two values":              {"{}\n{}", 2, "not valid JSON", nil},
 		"list":                    {"\n[1]", 2, "no JSON object", nil},
 		"text":                    {"\"a\"", 1, "no JSON object", nil},
@@ -99,6 +109,39 @@ func TestDecodeJSONObject_SaysWhereAndWhyAFileCannotBeRewritten(t *testing.T) {
 		}
 		if !reflect.DeepEqual(doc, tc.doc) || problem.Broken != (tc.doc == nil) {
 			t.Errorf("%s: doc = %v, broken = %v, want %v", name, doc, problem.Broken, tc.doc)
+		}
+	}
+}
+
+func TestReadJSONFile_KeepsWhatOpenCodeReplacesInItsOwnFile(t *testing.T) {
+	for data, want := range map[string]string{
+		`{"a": "{env:B} {file:./c.md} {file:{env:HOME}/<d>.md}", "{env:E}": 1}`: "",
+		`{"a": "use {env: {NODE_ENV: \"production\"}} \u00e9"}`:                 "",
+		"{\"a\": \"{env:B}\",\n\"b\": \"\\u007bfile:./c}\"}":                    "line 2 has",
+		`{"a": "{file:B}", "\u007benv:C}": 1}`:                                  "line 1 has",
+		`{"a": "{env:FO\u004f}"}`:                                               "line 1 has",
+		`{"a": "{file:.\/b}"}`:                                                  "line 1 has",
+		`{"n": 1e400, "a": "\u007bfile:b}"}`:                                    "line 1 has",
+		`{"a": "{env:\u007d", "b": "}"}`:                                        "line 1 has",
+		`{"a": "say \u007bfile: here"}`:                                         "line 1 has",
+		`{"a": "{file:{env:HOME}/\u006eame}"}`:                                  "line 1 has",
+		`{"a": "{file:{env:HOME}/name"}`:                                        "line 1 has",
+		`{"a": "{env:USER", "b": true, "c": "{env:MODEL}"}`:                     "line 1 has",
+	} {
+		for _, name := range []string{"opencode.json", "settings.json"} {
+			path := filepath.Join(t.TempDir(), name)
+			if err := os.WriteFile(path, []byte("\uFEFF"+data), 0644); err != nil {
+				t.Fatal(err)
+			}
+			_, err := ReadJSONFile(path)
+			_, second := MarshalForFile("", path, map[string]any{"a": 1})
+			if want == "" || name != "opencode.json" {
+				if err != nil || second != nil {
+					t.Errorf("%s with %s: %v, %v, want no problem", name, data, err, second)
+				}
+			} else if err == nil || second == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s with %s: %v, %v, want %q", name, data, err, second, want)
+			}
 		}
 	}
 }

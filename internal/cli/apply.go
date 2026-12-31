@@ -21,6 +21,7 @@ import (
 	"github.com/PedroMosquera/squadai/internal/components/hooks"
 	"github.com/PedroMosquera/squadai/internal/components/legacyinstructions"
 	"github.com/PedroMosquera/squadai/internal/components/mcp"
+	"github.com/PedroMosquera/squadai/internal/components/permissions"
 	"github.com/PedroMosquera/squadai/internal/components/plugins"
 	"github.com/PedroMosquera/squadai/internal/components/settings"
 	"github.com/PedroMosquera/squadai/internal/config"
@@ -243,6 +244,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 			fmt.Fprintln(stdout, "                         The review starts with these keys on overwrite; its answers count.")
 			fmt.Fprintln(stdout, "                         Also replaces roles, skills, commands and workflows of yours that")
 			fmt.Fprintln(stdout, "                         have the name of one of SquadAI's, or that you changed.")
+			fmt.Fprintln(stdout, "                         OpenCode rules that would weaken yours still need a yes in the review.")
 			fmt.Fprintln(stdout, "  --agent=<csv>       Explicitly select agents to apply (e.g. opencode,cursor). Bypasses state filter.")
 			fmt.Fprintln(stdout, "  --model=role=tier,... Override model tier per role for this run (in-memory only).")
 			fmt.Fprintln(stdout, "                      Tiers: premium, standard, cheap. Example: --model=orchestrator=premium,implementer=cheap")
@@ -356,7 +358,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		}
 		for _, e := range entries {
 			for i := range e.Conflicts {
-				e.Conflicts[i].Overwrite = overwriteUnmanaged
+				e.Conflicts[i].Overwrite = overwriteUnmanaged && e.Conflicts[i].Key != permissions.ConsentKey
 			}
 		}
 		if len(entries) > 0 || len(selection) > 0 {
@@ -526,7 +528,9 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 	}
 
 	if jsonOut {
-		data, err := json.MarshalIndent(report, "", "  ")
+		printed := *report
+		printed.Success = report.Success && withheldError(actions) == nil
+		data, err := json.MarshalIndent(printed, "", "  ")
 		if err != nil {
 			return fmt.Errorf("marshal apply report: %w", err)
 		}
@@ -546,7 +550,7 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		if !report.Success {
 			return exitcode.ErrApplyFailed(fmt.Sprintf("rolled back, backup: %s — run 'squadai restore %s' if needed", report.BackupID, report.BackupID))
 		}
-		return nil
+		return withheldError(actions)
 	}
 
 	if report.BackupID != "" {
@@ -591,7 +595,9 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		}
 	}
 	for _, a := range managed.LeftAsIs(actions) {
-		fmt.Fprintln(stdout, "Note: "+a.Description+".")
+		if !a.NeedsYes() { // the error says it
+			fmt.Fprintln(stdout, "Note: "+a.Description+".")
+		}
 	}
 	said := map[string]bool{}
 	for _, a := range serversNotAsSetUp(actions) {
@@ -630,6 +636,20 @@ func runApplyImpl(args []string, stdout io.Writer, externalSink pipeline.EventSi
 		fmt.Fprintln(stdout, "Tip: run 'squadai install-hooks' to check every commit, and to hear when a merge or checkout changed .squadai.")
 	}
 
+	return withheldError(actions)
+}
+
+// ErrRulesLeftOut is behind the error of an apply that wrote everything but the
+// rules that the user has not agreed to.
+var ErrRulesLeftOut = errors.New("SquadAI's permission rules are left out")
+
+func withheldError(actions []domain.PlannedAction) error {
+	for _, a := range actions {
+		if a.NeedsYes() {
+			return exitcode.Wrap(exitcode.Precondition, "E-601", a.Description,
+				"Everything else is written. "+a.Waits.Instead+"\n  More ways: https://github.com/PedroMosquera/squadai/blob/main/docs/troubleshooting.md", ErrRulesLeftOut)
+		}
+	}
 	return nil
 }
 

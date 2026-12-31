@@ -164,8 +164,12 @@ func (v *Verifier) VerifyWithSet(set *bundle.Set, cfg *domain.MergedConfig, adap
 			collectResults(report, results)
 		}
 
-		if permCfg, ok := cfg.Components[string(domain.ComponentPermissions)]; ok && permCfg.Enabled && set.Permissions != nil {
-			results, err := set.Permissions.Verify(adapter, homeDir, projectDir)
+		if set.Permissions != nil {
+			check := set.Permissions.Verify
+			if !cfg.Components[string(domain.ComponentPermissions)].Enabled {
+				check = set.Permissions.VerifyLeft
+			}
+			results, err := check(adapter, homeDir, projectDir)
 			if err != nil {
 				return nil, err
 			}
